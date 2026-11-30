@@ -1215,7 +1215,8 @@ Base.@nospecializeinfer @noinline function dot_general(
     res = MLIR.IR.result(
         stablehlo.dot_general(
             lhs.mlir_data,
-            rhs.mlir_data;
+            rhs.mlir_data,
+            MLIR.IR.Value[];
             result_0=mlir_type(TracedRArray{resT,length(ressize)}, ressize),
             dot_dimension_numbers,
             precision_config,
