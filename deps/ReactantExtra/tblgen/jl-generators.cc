@@ -183,26 +183,85 @@ const std::set<std::string> bodyReservedNames = {"location",
                                                  "operandsegmentsizes",
                                                  "resultsegmentsizes"};
 
-// Turn an arbitrary MLIR name into a valid Julia identifier that does not
-// collide with any of the `reserved` names.
+// The long-standing mapping from MLIR names to Julia names: `.` and `-` become
+// `_`, and a leading digit gets a `_` prefix.
+std::string baseName(std::string name) {
+  std::replace(name.begin(), name.end(), '.', '_');
+  std::replace(name.begin(), name.end(), '-', '_');
+  if (name.empty() || std::isdigit(static_cast<unsigned char>(name[0])))
+    name = "_" + name;
+  return name;
+}
+
+// Whether `name` can be written as a plain Julia identifier (Julia also allows
+// e.g. Unicode, but this covers everything MLIR names use in practice).
+bool isPlainIdentifier(const std::string &name) {
+  if (name.empty() || std::isdigit(static_cast<unsigned char>(name[0])) ||
+      name[0] == '!')
+    return false;
+  return llvm::all_of(name, [](char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '!';
+  });
+}
+
+// Names made only of underscores are write-only in Julia and can't name a
+// function, not even with `var"..."`.
+std::string avoidAllUnderscores(std::string name) {
+  if (name.find_first_not_of('_') == std::string::npos)
+    name = "op" + name;
+  return name;
+}
+
+// Turn an MLIR argument name (always [A-Za-z0-9_]+ in ODS) into a Julia
+// identifier that does not collide with any of the `reserved` names.
 std::string sanitizeName(std::string name,
                          const std::set<std::string> &reserved = {}) {
-  // Julia identifiers allow more than this, but MLIR names may contain any
-  // character (e.g. "unsafe block", "list_for_each()", "setfield!", "a$b"),
-  // so map everything outside [A-Za-z0-9_] to an underscore.
+  name = baseName(name);
   for (char &c : name) {
     if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_')
       c = '_';
   }
-  if (name.empty() || std::isdigit(static_cast<unsigned char>(name[0])))
-    name = "_" + name;
-  // A name made only of underscores (e.g. from "===") is not a valid function
-  // name in Julia.
-  if (name.find_first_not_of('_') == std::string::npos)
-    name = "op" + name;
+  name = avoidAllUnderscores(name);
   while (juliaReservedNames.count(name) || reserved.count(name))
     name += "_";
   return name;
+}
+
+// Turn an MLIR op name (which may contain any character, e.g. "preview$call",
+// "unsafe block", "===") into the name of the generated Julia function,
+// avoiding the `reserved` names. Returns the function's name as a string; use
+// juliaFunctionRef to write it in Julia source.
+std::string sanitizeFunctionName(std::string name,
+                                 const std::set<std::string> &reserved) {
+  name = avoidAllUnderscores(baseName(name));
+  while (juliaReservedNames.count(name) || reserved.count(name))
+    name += "_";
+  return name;
+}
+
+// How to refer to a function named `name` in Julia source: the name itself if
+// it's a plain identifier, `var"..."` otherwise (e.g. `var"preview$call"`).
+std::string juliaFunctionRef(const std::string &name) {
+  if (isPlainIdentifier(name))
+    return name;
+  // `var"..."` is a raw string: only `"`, and backslashes right before a `"`
+  // or the closing quote, need escaping.
+  std::string escaped;
+  size_t backslashes = 0;
+  for (char c : name) {
+    if (c == '\\') {
+      backslashes++;
+      escaped += c;
+      continue;
+    }
+    if (c == '"') {
+      escaped.append(backslashes + 1, '\\');
+    }
+    backslashes = 0;
+    escaped += c;
+  }
+  escaped.append(backslashes, '\\');
+  return "var\"" + escaped + "\"";
 }
 
 // The generated function body assigns its locals in this order (see
@@ -315,20 +374,23 @@ end
     // sanitize to the same name (e.g. "a.b" and "a_b") don't silently
     // overwrite each other.
     std::string functionname =
-        sanitizeName(unprefixedname, functionReservedNames);
+        sanitizeFunctionName(unprefixedname, functionReservedNames);
     if (emittedFunctionNames.count(
-            sanitizeName(unprefixedname, moduleReservedNames)))
+            sanitizeFunctionName(unprefixedname, moduleReservedNames)))
       llvm::errs() << "mlir-jl-tblgen: warning: op '" << opname
                    << "' collides with another op after sanitization; "
                       "emitting it as Julia function '"
-                   << functionname << "'\n";
+                   << juliaFunctionRef(functionname) << "'\n";
     functionReservedNames.insert(functionname);
     emittedFunctionNames.insert(functionname);
 
     std::string description = "";
     if (op.hasDescription()) {
-      description = "\"\"\"\n`" + functionname + "`\n" + formatDescription(op) +
-                    "\n\"\"\"";
+      // The header goes inside a docstring, where `$` and `\` are special.
+      std::string header = std::regex_replace(
+          juliaFunctionRef(functionname), std::regex(R"(([\\$]))"), R"(\$1)");
+      description =
+          "\"\"\"\n`" + header + "`\n" + formatDescription(op) + "\n\"\"\"";
     }
     bool inferrable = canInferType(op);
 
@@ -562,8 +624,9 @@ end
         regioncontainer, successorcontainer, attributecontainer, optionals,
         escapedopname, resultsexpression, resultinference);
 
-    modulecontents += llvm::formatv(functiontemplate, functionname, arguments,
-                                    functionbody, description);
+    modulecontents +=
+        llvm::formatv(functiontemplate, juliaFunctionRef(functionname),
+                      arguments, functionbody, description);
   }
 
   if (disableModuleWrap) {
