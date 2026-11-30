@@ -191,6 +191,27 @@ end
     return nothing
 end
 
+@noinline function sync(
+    request::TracedRequest; location=mlir_stacktrace("comm.mpi.sync", @__FILE__, @__LINE__)
+)
+    buffer = request.buffer
+    alias_value = comm.mpi_sync(get_mlir_data(request), get_mlir_data(buffer); location)
+    set_mlir_data!(buffer, alias_value)
+    return nothing
+end
+
+@noinline function syncall(
+    requests::Vector{TracedRequest};
+    location=mlir_stacktrace("comm.mpi.syncall", @__FILE__, @__LINE__),
+)
+    buffers = [req.buffer for req in requests]
+    aliased_values = comm.mpi_syncall(get_mlir_data.(requests), get_mlir_data.(buffers); location)
+    for (buffer, alias) in zip(buffers, aliased_values)
+        set_mlir_data!(buffer, alias)
+    end
+    return nothing
+end
+
 # TODO inplace and outplace versions?
 @noinline function allreduce!(
     sendbuff::TracedRArray,
