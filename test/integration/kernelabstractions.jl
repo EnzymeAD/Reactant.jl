@@ -355,3 +355,21 @@ end
         end
     end
 end
+
+@kernel function fill_linear_indices_kernel!(out)
+    I = @index(Global, Cartesian)
+    @inbounds out[I] = LinearIndices(out)[I]
+end
+
+function fill_linear_indices!(out)
+    fill_linear_indices_kernel!(get_backend(out))(out; ndrange=size(out))
+    return out
+end
+
+@testset "Raised Cartesian kernel spanning multiple workgroups" begin
+    for sz in ((2048, 2), (2047, 2), (49, 44, 15, 2))
+        out = Reactant.to_rarray(zeros(Int32, sz))
+        @jit raise = true raise_first = true fill_linear_indices!(out)
+        @test vec(Array(out)) == 1:prod(sz)
+    end
+end
