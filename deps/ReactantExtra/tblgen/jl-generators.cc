@@ -164,15 +164,11 @@ const std::set<std::string> moduleReservedNames = {"IR",
                                                    "Base",
                                                    "Core"};
 
-// Names referenced inside a generated op function body: its locals, the
-// MLIR types and helpers it calls. An argument with one of these names would
-// shadow them, so it gets renamed.
+// Names referenced inside a generated op function body besides the locals
+// listed in BodyStep: the MLIR types and helpers it calls. An argument with
+// one of these names would shadow them, so it gets renamed.
 const std::set<std::string> bodyReservedNames = {"location",
                                                  "op_ty_results",
-                                                 "op_operands",
-                                                 "op_owned_regions",
-                                                 "op_successors",
-                                                 "op_attributes",
                                                  "IR",
                                                  "Value",
                                                  "Region",
@@ -209,8 +205,33 @@ std::string sanitizeName(std::string name,
   return name;
 }
 
-std::string sanitizeArgName(const std::string &name) {
-  return sanitizeName(name, bodyReservedNames);
+// The generated function body assigns its locals in this order (see
+// functionbodytemplate). Each local is assigned at the step of the same name.
+enum class BodyStep {
+  Results = 1, // op_ty_results = IR.Type[...]
+  Operands,    // operands = Value[...]
+  Regions,     // owned_regions = Region[...]
+  Successors,  // successors = Block[...]
+  Attributes,  // attributes = NamedAttribute[...]
+  Optionals,   // optional arguments and segment sizes
+};
+
+// Sanitize an op argument name. `lastRead` is the last step at which the body
+// reads the argument. An argument may share its name with a body local (e.g.
+// an operand named `operands`) as long as the body never reads it after that
+// local has been assigned; otherwise it is renamed.
+std::string sanitizeArgName(const std::string &name, BodyStep lastRead) {
+  static const std::pair<const char *, BodyStep> locals[] = {
+      {"operands", BodyStep::Operands},
+      {"owned_regions", BodyStep::Regions},
+      {"successors", BodyStep::Successors},
+      {"attributes", BodyStep::Attributes}};
+  std::set<std::string> reserved = bodyReservedNames;
+  for (const auto &[local, assignedAt] : locals) {
+    if (assignedAt < lastRead)
+      reserved.insert(local);
+  }
+  return sanitizeName(name, reserved);
 }
 
 } // namespace
@@ -249,18 +270,18 @@ function {0}({1}location=Location())
     {2}
 end
 )"; // 0: functionname, 1: functionarguments, 2: functionbody
-  // Everything the body refers to is listed in bodyReservedNames, so op
-  // arguments that would shadow it are renamed by sanitizeArgName.
+  // The order of these assignments must match BodyStep: op arguments that
+  // would be read after a local with the same name is assigned are renamed by
+  // sanitizeArgName.
   const char *functionbodytemplate = R"(op_ty_results = IR.Type[{0}]
-    op_operands = Value[{1}]
-    op_owned_regions = Region[{2}]
-    op_successors = Block[{3}]
-    op_attributes = NamedAttribute[{4}]
+    operands = Value[{1}]
+    owned_regions = Region[{2}]
+    successors = Block[{3}]
+    attributes = NamedAttribute[{4}]
     {5}
     create_operation(
         "{6}", location;
-        operands=op_operands, owned_regions=op_owned_regions,
-        successors=op_successors, attributes=op_attributes,
+        operands, owned_regions, successors, attributes,
         results={7},
         result_inference={8}
     ))"; // 0: results, 1: operands, 2: owned_regions, 3: successors, 4:
@@ -311,6 +332,22 @@ end
     }
     bool inferrable = canInferType(op);
 
+    bool operandsegments =
+        op.getTrait("::mlir::OpTrait::AttrSizedOperandSegments");
+    // Optional operands, and variadic ones whose length goes into the segment
+    // sizes, are read after all locals have been assigned.
+    auto operandArgName = [&](int i) {
+      const auto &named_operand = op.getOperand(i);
+      std::string operandname = named_operand.name.str();
+      if (operandname.empty()) {
+        operandname = "operand_" + std::to_string(i);
+      }
+      bool readLate = named_operand.isOptional() ||
+                      (operandsegments && named_operand.isVariadic());
+      return sanitizeArgName(operandname, readLate ? BodyStep::Optionals
+                                                   : BodyStep::Operands);
+    };
+
     bool alreadykeyword =
         false; // set to true when first optional argument is encountered. This
                // is used to insert a single semicolon (;) instead of a comma
@@ -318,11 +355,7 @@ end
     for (int i = 0; i < op.getNumOperands(); i++) {
       const auto &named_operand = op.getOperand(i);
       std::string defaultvalue = "";
-      std::string operandname = named_operand.name.str();
-      if (operandname.empty()) {
-        operandname = "operand_" + std::to_string(i);
-      }
-      operandname = sanitizeArgName(operandname);
+      std::string operandname = operandArgName(i);
 
       std::string type = "Value";
 
@@ -335,10 +368,9 @@ end
 
       std::string separator = ", ";
       if (optional) {
-        optionals +=
-            llvm::formatv(R"(!isnothing({0}) && push!(op_operands, {0}{1})
+        optionals += llvm::formatv(R"(!isnothing({0}) && push!(operands, {0}{1})
     )",
-                          operandname, (variadic ? "..." : ""));
+                                   operandname, (variadic ? "..." : ""));
         type = "Union{Nothing, " + type + "}";
         defaultvalue = "=nothing";
 
@@ -358,15 +390,11 @@ end
       operandarguments = "; ";
     }
 
-    if (op.getTrait("::mlir::OpTrait::AttrSizedOperandSegments")) {
+    if (operandsegments) {
       std::string operandsegmentsizes = "";
       for (int i = 0; i < op.getNumOperands(); i++) {
         const auto &named_operand = op.getOperand(i);
-        std::string operandname = named_operand.name.str();
-        if (operandname.empty()) {
-          operandname = "operand_" + std::to_string(i);
-        }
-        operandname = sanitizeArgName(operandname);
+        std::string operandname = operandArgName(i);
         if (named_operand.isOptional()) {
           operandsegmentsizes += "Int(!isnothing(" + operandname + ")), ";
           continue;
@@ -376,21 +404,33 @@ end
                                    : "1, ";
       }
       optionals +=
-          llvm::formatv(R"(push!(op_attributes, operandsegmentsizes([{0}]))
+          llvm::formatv(R"(push!(attributes, operandsegmentsizes([{0}]))
     )",
                         operandsegmentsizes);
     }
+
+    bool resultsegments =
+        op.getTrait("::mlir::OpTrait::AttrSizedResultSegments");
+    // Same as for operands: optional results, and variadic ones whose length
+    // goes into the segment sizes, are read after all locals are assigned.
+    auto resultArgName = [&](int i) {
+      const auto &named_result = op.getResult(i);
+      std::string resultname = named_result.name.str();
+      if (resultname.empty()) {
+        resultname = "result_" + std::to_string(i);
+      }
+      bool readLate = named_result.isOptional() || inferrable ||
+                      (resultsegments && named_result.isVariadic());
+      return sanitizeArgName(resultname, readLate ? BodyStep::Optionals
+                                                  : BodyStep::Results);
+    };
 
     std::string resultarguments = "";
     std::string resultcontainer = "";
     for (int i = 0; i < op.getNumResults(); i++) {
       const auto &named_result = op.getResult(i);
       std::string defaultvalue = "";
-      std::string resultname = named_result.name.str();
-      if (resultname.empty()) {
-        resultname = "result_" + std::to_string(i);
-      }
-      resultname = sanitizeArgName(resultname);
+      std::string resultname = resultArgName(i);
       std::string type = "IR.Type";
 
       bool optional = named_result.isOptional() || inferrable;
@@ -413,15 +453,11 @@ end
       resultarguments += resultname + defaultvalue + "::" + type + ", ";
     }
 
-    if (op.getTrait("::mlir::OpTrait::AttrSizedResultSegments")) {
+    if (resultsegments) {
       std::string resultsegmentsizes = "";
       for (int i = 0; i < op.getNumResults(); i++) {
         const auto &named_result = op.getResult(i);
-        std::string resultname = named_result.name.str();
-        if (resultname.empty()) {
-          resultname = "result_" + std::to_string(i);
-        }
-        resultname = sanitizeArgName(resultname);
+        std::string resultname = resultArgName(i);
         if (named_result.isOptional() || inferrable) {
           resultsegmentsizes += "Int(!isnothing(" + resultname + ")), ";
           continue;
@@ -429,10 +465,9 @@ end
         resultsegmentsizes +=
             named_result.isVariadic() ? "length(" + resultname + "), " : "1, ";
       }
-      optionals +=
-          llvm::formatv(R"(push!(op_attributes, resultsegmentsizes([{0}]))
+      optionals += llvm::formatv(R"(push!(attributes, resultsegmentsizes([{0}]))
     )",
-                        resultsegmentsizes);
+                                 resultsegmentsizes);
     }
 
     std::string resultsexpression =
@@ -455,14 +490,14 @@ end
       std::string attributename = named_attr.name.str();
       assert(!attributename.empty() &&
              "expected NamedAttribute to have a name");
-      std::string sanitizedname = sanitizeArgName(attributename);
-
       bool optional =
           named_attr.attr.isOptional() || named_attr.attr.hasDefaultValue();
+      std::string sanitizedname = sanitizeArgName(
+          attributename, optional ? BodyStep::Optionals : BodyStep::Attributes);
 
       if (optional) {
         optionals += llvm::formatv(
-            R"(!isnothing({1}) && push!(op_attributes, NamedAttribute("{0}", {1}))
+            R"(!isnothing({1}) && push!(attributes, NamedAttribute("{0}", {1}))
     )",
             attributename, sanitizedname);
         defaultvalue = "=nothing";
@@ -482,7 +517,7 @@ end
       if (regionname.empty()) {
         regionname = "region_" + std::to_string(i);
       }
-      regionname = sanitizeArgName(regionname);
+      regionname = sanitizeArgName(regionname, BodyStep::Regions);
       std::string type = "Region";
 
       bool variadic = named_region.isVariadic();
@@ -504,7 +539,7 @@ end
       if (successorname.empty()) {
         successorname = "successor_" + std::to_string(i);
       }
-      successorname = sanitizeArgName(successorname);
+      successorname = sanitizeArgName(successorname, BodyStep::Successors);
       std::string type = "Block";
 
       bool variadic = named_successor.isVariadic();
