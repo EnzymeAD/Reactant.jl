@@ -10,7 +10,9 @@ struct ConcreteComm
     data::Reactant.AbstractConcreteNumber{Int64}
 end
 
-ConcreteComm(x::MPI.Comm) = ConcreteComm(ConcreteRNumber{Int64}(mpi_convert_to_int(Int64, x.val)))
+function ConcreteComm(x::MPI.Comm)
+    return ConcreteComm(ConcreteRNumber{Int64}(mpi_convert_to_int(Int64, x.val)))
+end
 
 mutable struct TracedComm
     paths::Tuple
@@ -29,10 +31,10 @@ function Base.show(io::IOty, X::TracedComm) where {IOty<:Union{IO,IOContext}}
 end
 
 get_mlir_data(x::TracedComm) = x.mlir_data
-set_mlir_data!(x::TracedComm, data) = (x.mlir_data=data; return x)
+set_mlir_data!(x::TracedComm, data) = (x.mlir_data = data; return x)
 
 get_paths(x::TracedComm) = x.paths
-set_paths!(x::TracedComm, paths) = (x.paths=paths; return x)
+set_paths!(x::TracedComm, paths) = (x.paths = paths; return x)
 
 function traced_type_inner(
     ::Type{MPI.Comm},
@@ -97,7 +99,15 @@ function make_tracer(
         haskey(seen, prev) && return seen[prev]::ConcreteComm
         track_numbers = Union{Int64,track_numbers}
         res = ConcreteComm(
-            make_tracer(seen, mpi_convert_to_int(Int64, prev.val), path, mode; kwargs..., sharding, track_numbers)
+            make_tracer(
+                seen,
+                mpi_convert_to_int(Int64, prev.val),
+                path,
+                mode;
+                kwargs...,
+                sharding,
+                track_numbers,
+            ),
         )
         seen[prev] = res
         return res
@@ -218,7 +228,6 @@ function make_tracer(
     end
 end
 
-
 function Reactant.Compiler.create_result(
     tocopy::ConcreteComm,
     @nospecialize(path::Tuple),
@@ -265,7 +274,9 @@ function Reactant.Compiler.create_result(
     return result_cache[tocopy]
 end
 
-function Reactant.Compiler.traced_setfield!(@nospecialize(obj::ConcreteComm), field, val, path)
+function Reactant.Compiler.traced_setfield!(
+    @nospecialize(obj::ConcreteComm), field, val, path
+)
     # Reactant.Compiler.check_aliased_buffer_assignment(obj, field, val, path)
     # return Base.setproperty!(obj, field, val)
     return Reactant.Compiler.traced_setfield!(obj.data, field, val, path)

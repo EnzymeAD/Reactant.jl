@@ -60,8 +60,7 @@ end
 end
 
 @noinline function comm_rank(
-    c::TracedComm;
-    location=mlir_stacktrace("comm.mpi.comm_rank", @__FILE__, @__LINE__),
+    c::TracedComm; location=mlir_stacktrace("comm.mpi.comm_rank", @__FILE__, @__LINE__)
 )
     type_rank = mlir_type(TracedRArray{Int32,0}, ())
     op = comm.mpi_comm_rank(get_mlir_data(c); rank=type_rank, location)
@@ -69,8 +68,7 @@ end
 end
 
 @noinline function comm_size(
-    c::TracedComm;
-    location=mlir_stacktrace("comm.mpi.comm_size", @__FILE__, @__LINE__),
+    c::TracedComm; location=mlir_stacktrace("comm.mpi.comm_size", @__FILE__, @__LINE__)
 )
     type_size = mlir_type(TracedRArray{Int32,0}, ())
     op = comm.mpi_comm_size(get_mlir_data(c); size=type_size, location)
@@ -95,8 +93,7 @@ end
 end
 
 @noinline function barrier(
-    c::TracedComm;
-    location=mlir_stacktrace("comm.mpi.barrier", @__FILE__, @__LINE__),
+    c::TracedComm; location=mlir_stacktrace("comm.mpi.barrier", @__FILE__, @__LINE__)
 )
     comm.mpi_barrier(get_mlir_data(c); location)
     return nothing
