@@ -165,13 +165,27 @@ const std::set<std::string> moduleReservedNames = {"IR",
                                                    "Core"};
 
 // Names referenced inside a generated op function body: its locals, the
-// helpers it calls, and `IR`, through which the MLIR types are qualified. An
-// argument with one of these names would shadow them, so it gets renamed.
-const std::set<std::string> bodyReservedNames = {
-    "location",          "op_ty_results", "op_operands", "op_owned_regions",
-    "op_successors",     "op_attributes", "IR",          "nothing",
-    "isnothing",         "length",        "Int",         "operandsegmentsizes",
-    "resultsegmentsizes"};
+// MLIR types and helpers it calls. An argument with one of these names would
+// shadow them, so it gets renamed.
+const std::set<std::string> bodyReservedNames = {"location",
+                                                 "op_ty_results",
+                                                 "op_operands",
+                                                 "op_owned_regions",
+                                                 "op_successors",
+                                                 "op_attributes",
+                                                 "IR",
+                                                 "Value",
+                                                 "Region",
+                                                 "Block",
+                                                 "Location",
+                                                 "NamedAttribute",
+                                                 "create_operation",
+                                                 "nothing",
+                                                 "isnothing",
+                                                 "length",
+                                                 "Int",
+                                                 "operandsegmentsizes",
+                                                 "resultsegmentsizes"};
 
 // Turn an arbitrary MLIR name into a valid Julia identifier that does not
 // collide with any of the `reserved` names.
@@ -231,20 +245,19 @@ end # {0}
 
   const char *functiontemplate = R"(
 {3}
-function {0}({1}location=IR.Location())
+function {0}({1}location=Location())
     {2}
 end
 )"; // 0: functionname, 1: functionarguments, 2: functionbody
-  // Everything the body refers to is either listed in bodyReservedNames or
-  // qualified with `IR.`, so op arguments (which can have any name, e.g.
-  // `operands`, `Value`, `Region`) never shadow it.
+  // Everything the body refers to is listed in bodyReservedNames, so op
+  // arguments that would shadow it are renamed by sanitizeArgName.
   const char *functionbodytemplate = R"(op_ty_results = IR.Type[{0}]
-    op_operands = IR.Value[{1}]
-    op_owned_regions = IR.Region[{2}]
-    op_successors = IR.Block[{3}]
-    op_attributes = IR.NamedAttribute[{4}]
+    op_operands = Value[{1}]
+    op_owned_regions = Region[{2}]
+    op_successors = Block[{3}]
+    op_attributes = NamedAttribute[{4}]
     {5}
-    IR.create_operation(
+    create_operation(
         "{6}", location;
         operands=op_operands, owned_regions=op_owned_regions,
         successors=op_successors, attributes=op_attributes,
@@ -311,7 +324,7 @@ end
       }
       operandname = sanitizeArgName(operandname);
 
-      std::string type = "IR.Value";
+      std::string type = "Value";
 
       bool optional = named_operand.isOptional();
       bool variadic = named_operand.isVariadic();
@@ -449,12 +462,12 @@ end
 
       if (optional) {
         optionals += llvm::formatv(
-            R"(!isnothing({1}) && push!(op_attributes, IR.NamedAttribute("{0}", {1}))
+            R"(!isnothing({1}) && push!(op_attributes, NamedAttribute("{0}", {1}))
     )",
             attributename, sanitizedname);
         defaultvalue = "=nothing";
       } else {
-        attributecontainer += "IR.NamedAttribute(\"" + attributename + "\", " +
+        attributecontainer += "NamedAttribute(\"" + attributename + "\", " +
                               sanitizedname + "), ";
       }
       attributearguments += sanitizedname + defaultvalue + ", ";
@@ -470,7 +483,7 @@ end
         regionname = "region_" + std::to_string(i);
       }
       regionname = sanitizeArgName(regionname);
-      std::string type = "IR.Region";
+      std::string type = "Region";
 
       bool variadic = named_region.isVariadic();
 
@@ -492,7 +505,7 @@ end
         successorname = "successor_" + std::to_string(i);
       }
       successorname = sanitizeArgName(successorname);
-      std::string type = "IR.Block";
+      std::string type = "Block";
 
       bool variadic = named_successor.isVariadic();
       if (variadic) {
