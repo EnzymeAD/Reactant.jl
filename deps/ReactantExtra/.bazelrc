@@ -15,7 +15,7 @@ common --noincompatible_enable_cc_toolchain_resolution
 common --@rules_ml_toolchain//common:enable_hermetic_cc=False
 common --repo_env USE_HERMETIC_CC_TOOLCHAIN=0
 common --experimental_repo_remote_exec
-common --cxxopt=-std=c++17 --host_cxxopt=-std=c++17
+common --cxxopt=-std=c++20 --host_cxxopt=-std=c++20
 common --cxxopt=-w --host_cxxopt=-w
 common --define=grpc_no_ares=true
 common --noenable_bzlmod
