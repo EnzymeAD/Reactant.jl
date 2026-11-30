@@ -156,13 +156,11 @@ end
 
 Base.size(x::AbstractConcreteArray) = x.shape
 
-"""
-    is_buffer_deleted(x)
-
-Return `true` if the device buffer(s) backing the concrete array or number `x` have been
-freed (e.g. after donation). This is unrelated to `isempty`, which follows Julia semantics
-and is `true` only for arrays with zero elements.
-"""
+#     is_buffer_deleted(x)
+#
+# Return `true` if the device buffer(s) backing the concrete array or number # `x` have been
+# freed (e.g. after donation). This is unrelated to `isempty`, which follows # Julia semantics
+# and is `true` only for arrays with zero elements.
 function is_buffer_deleted(x::Union{AbstractConcreteArray,AbstractConcreteNumber})
     data = x.data
     data isa Tuple && return any(isempty, data)
