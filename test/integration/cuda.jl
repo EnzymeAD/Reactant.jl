@@ -432,7 +432,7 @@ end
 
 @kernel function fill_cartesian_indices_kernel!(out)
     i, j = @index(Global, NTuple)
-    out[i, j] = i + 1000j
+    return out[i, j] = i + 1000j
 end
 
 function fill_cartesian_indices!(out)
