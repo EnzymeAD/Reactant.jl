@@ -5,7 +5,7 @@ using Reactant.MLIR: IR
 using Reactant.MLIR.Dialects: comm
 using Reactant.Ops: mlir_stacktrace, mlir_type
 using MPI: MPI
-using ..ReactantMPIExt: TracedCommunicator, TracedRequest
+using ..ReactantMPIExt: TracedComm, TracedRequest
 
 const MPI_OP_MAP = Dict{MPI.API.MPI_Request,MLIR.API.EnzymeXlaCommMpiOp}()
 
@@ -53,14 +53,14 @@ end
     if c != MPI.COMM_WORLD && c != MPI.COMM_SELF && c != MPI.COMM_NULL
         throw(ArgumentError("Only MPI communicator constants are supported currently"))
     end
-    type_result = mlir_type(TracedCommunicator)
+    type_result = mlir_type(TracedComm)
     value = MLIR.API.enzymexlaCommMpiCommAttrGet(IR.current_context(), map_mpi_comm(c))
     op = comm.mpi_constant(; result=type_result, value, location)
-    return TracedCommunicator((), IR.result(op))
+    return TracedComm((), IR.result(op))
 end
 
 @noinline function comm_rank(
-    c::TracedCommunicator;
+    c::TracedComm;
     location=mlir_stacktrace("comm.mpi.comm_rank", @__FILE__, @__LINE__),
 )
     type_rank = mlir_type(TracedRArray{Int32,0}, ())
@@ -69,7 +69,7 @@ end
 end
 
 @noinline function comm_size(
-    c::TracedCommunicator;
+    c::TracedComm;
     location=mlir_stacktrace("comm.mpi.comm_size", @__FILE__, @__LINE__),
 )
     type_size = mlir_type(TracedRArray{Int32,0}, ())
@@ -78,12 +78,12 @@ end
 end
 
 @noinline function comm_split(
-    c::TracedCommunicator,
+    c::TracedComm,
     color::TracedRNumber,
     key::TracedRNumber;
     location=mlir_stacktrace("comm.mpi.comm_split", @__FILE__, @__LINE__),
 )
-    type_newcomm = mlir_type(TracedCommunicator)
+    type_newcomm = mlir_type(TracedComm)
     op = comm.mpi_comm_split(
         get_mlir_data(c),
         get_mlir_data(color),
@@ -91,11 +91,11 @@ end
         newcomm=type_newcomm,
         location,
     )
-    return TracedCommunicator((), IR.result(op))
+    return TracedComm((), IR.result(op))
 end
 
 @noinline function barrier(
-    c::TracedCommunicator;
+    c::TracedComm;
     location=mlir_stacktrace("comm.mpi.barrier", @__FILE__, @__LINE__),
 )
     comm.mpi_barrier(get_mlir_data(c); location)
@@ -106,7 +106,7 @@ end
     buf::TracedRArray,
     dest::TracedRNumber,
     tag::TracedRNumber,
-    c::TracedCommunicator;
+    c::TracedComm;
     location=mlir_stacktrace("comm.mpi.send", @__FILE__, @__LINE__),
 )
     comm.mpi_send(
@@ -123,7 +123,7 @@ end
     buf::TracedRArray,
     dest::TracedRNumber,
     tag::TracedRNumber,
-    c::TracedCommunicator;
+    c::TracedComm;
     location=mlir_stacktrace("comm.mpi.isend", @__FILE__, @__LINE__),
 )
     type_request = mlir_type(TracedRequest)
@@ -135,14 +135,14 @@ end
         request=type_request,
         location,
     )
-    return TracedRequest((), IR.result(op))
+    return TracedRequest((), IR.result(op), buf)
 end
 
 @noinline function recv!(
     buf::TracedRArray,
     src::TracedRNumber,
     tag::TracedRNumber,
-    c::TracedCommunicator;
+    c::TracedComm;
     location=mlir_stacktrace("comm.mpi.recv", @__FILE__, @__LINE__),
 )
     op = comm.mpi_recv(
@@ -160,7 +160,7 @@ end
     buf::TracedRArray,
     src::TracedRNumber,
     tag::TracedRNumber,
-    c::TracedCommunicator;
+    c::TracedComm;
     location=mlir_stacktrace("comm.mpi.irecv", @__FILE__, @__LINE__),
 )
     op = comm.mpi_irecv(
@@ -173,7 +173,7 @@ end
     )
     set_mlir_data!(buf, IR.result(op, 1))
 
-    return TracedRequest((), IR.result(op, 2))
+    return TracedRequest((), IR.result(op, 2), buf)
 end
 
 @noinline function wait(
@@ -184,7 +184,7 @@ end
 end
 
 @noinline function waitall(
-    requests::Vector{TracedRequest};
+    requests::AbstractVector{TracedRequest};
     location=mlir_stacktrace("comm.mpi.waitall", @__FILE__, @__LINE__),
 )
     comm.mpi_waitall(get_mlir_data.(requests); location)
@@ -195,19 +195,19 @@ end
     request::TracedRequest; location=mlir_stacktrace("comm.mpi.sync", @__FILE__, @__LINE__)
 )
     buffer = request.buffer
-    alias_value = comm.mpi_sync(get_mlir_data(request), get_mlir_data(buffer); location)
-    set_mlir_data!(buffer, alias_value)
+    alias = comm.mpi_sync(get_mlir_data(request), get_mlir_data(buffer); location)
+    set_mlir_data!(buffer, IR.result(alias))
     return nothing
 end
 
 @noinline function syncall(
-    requests::Vector{TracedRequest};
+    requests::AbstractVector{TracedRequest};
     location=mlir_stacktrace("comm.mpi.syncall", @__FILE__, @__LINE__),
 )
     buffers = [req.buffer for req in requests]
-    aliased_values = comm.mpi_syncall(get_mlir_data.(requests), get_mlir_data.(buffers); location)
-    for (buffer, alias) in zip(buffers, aliased_values)
-        set_mlir_data!(buffer, alias)
+    aliases = comm.mpi_syncall(get_mlir_data.(requests), get_mlir_data.(buffers); location)
+    for (i, buffer) in enumerate(buffers)
+        set_mlir_data!(buffer, IR.result(aliases, i))
     end
     return nothing
 end
@@ -217,7 +217,7 @@ end
     sendbuff::TracedRArray,
     recvbuff::TracedRArray,
     mpi_op::MPI.Op,
-    c::TracedCommunicator;
+    c::TracedComm;
     location=mlir_stacktrace("comm.mpi.allreduce", @__FILE__, @__LINE__),
 )
     mapped_mpi_op = map_mpi_op(mpi_op)
@@ -238,7 +238,7 @@ end
 @noinline function bcast!(
     buf::TracedRArray,
     root::TracedRNumber,
-    c::TracedCommunicator;
+    c::TracedComm;
     location=mlir_stacktrace("comm.mpi.bcast", @__FILE__, @__LINE__),
 )
     op = comm.mpi_bcast(

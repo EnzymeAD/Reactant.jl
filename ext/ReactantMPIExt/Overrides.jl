@@ -7,7 +7,7 @@ using Reactant:
     MPI_OVERLAY_NATIVE_CALLS
 using MPI
 
-function MPI.Comm_rank(comm::TracedCommunicator)
+function MPI.Comm_rank(comm::TracedComm)
     return Ops.comm_rank(comm)
 end
 
@@ -19,7 +19,7 @@ end
     end
 end
 
-function MPI.Comm_size(comm::TracedCommunicator)
+function MPI.Comm_size(comm::TracedComm)
     return Ops.comm_size(comm)
 end
 
@@ -31,7 +31,7 @@ end
     end
 end
 
-function MPI.Barrier(comm::TracedCommunicator)
+function MPI.Barrier(comm::TracedComm)
     return Ops.barrier(comm)
 end
 
@@ -61,7 +61,7 @@ end
         buf_traced = buf isa TracedRArray ? buf : Reactant.Ops.constant(buf)
         dest_traced = Reactant.promote_to(TracedRNumber{Int32}, dest)
         tag_traced = Reactant.promote_to(TracedRNumber{Int32}, tag)
-        comm_traced = comm isa TracedCommunicator ? comm : Ops.constant(comm)
+        comm_traced = comm isa TracedComm ? comm : Ops.constant(comm)
         return Ops.send(buf_traced, dest_traced, tag_traced, comm_traced)
     end
 end
@@ -81,7 +81,7 @@ end
         buf_traced = buf isa TracedRArray ? buf : Reactant.Ops.constant(buf)
         dest_traced = Reactant.promote_to(TracedRNumber{Int32}, dest)
         tag_traced = Reactant.promote_to(TracedRNumber{Int32}, tag)
-        comm_traced = comm isa TracedCommunicator ? comm : Ops.constant(comm)
+        comm_traced = comm isa TracedComm ? comm : Ops.constant(comm)
         return Ops.isend(buf_traced, dest_traced, tag_traced, comm_traced)
     end
 end
@@ -97,7 +97,7 @@ end
         buf_traced = buf isa TracedRArray ? buf : Reactant.Ops.constant(buf)
         source_traced = Reactant.promote_to(TracedRNumber{Int32}, source)
         tag_traced = Reactant.promote_to(TracedRNumber{Int32}, tag)
-        comm_traced = comm isa TracedCommunicator ? comm : Ops.constant(comm)
+        comm_traced = comm isa TracedComm ? comm : Ops.constant(comm)
         return Ops.recv!(buf_traced, source_traced, tag_traced, comm_traced)
     end
 end
@@ -117,7 +117,7 @@ end
         buf_traced = buf isa TracedRArray ? buf : Reactant.Ops.constant(buf)
         source_traced = Reactant.promote_to(TracedRNumber{Int32}, source)
         tag_traced = Reactant.promote_to(TracedRNumber{Int32}, tag)
-        comm_traced = comm isa TracedCommunicator ? comm : Ops.constant(comm)
+        comm_traced = comm isa TracedComm ? comm : Ops.constant(comm)
         return Ops.irecv!(buf_traced, source_traced, tag_traced, comm_traced)
     end
 end
@@ -129,7 +129,7 @@ end
     else
         sendbuf_traced = sendbuf isa TracedRArray ? sendbuf : Reactant.Ops.constant(sendbuf)
         recvbuf_traced = recvbuf isa TracedRArray ? recvbuf : Reactant.Ops.constant(recvbuf)
-        comm_traced = comm isa TracedCommunicator ? comm : Ops.constant(comm)
+        comm_traced = comm isa TracedComm ? comm : Ops.constant(comm)
         return Ops.allreduce!(sendbuf_traced, recvbuf_traced, op, comm_traced)
     end
 end
@@ -140,7 +140,7 @@ end
     else
         buf_traced = buf isa TracedRArray ? buf : Reactant.Ops.constant(buf)
         root_traced = Reactant.promote_to(TracedRNumber{Int32}, root)
-        comm_traced = comm isa TracedCommunicator ? comm : Ops.constant(comm)
+        comm_traced = comm isa TracedComm ? comm : Ops.constant(comm)
         return Ops.bcast!(buf_traced, root_traced, comm_traced)
     end
 end
