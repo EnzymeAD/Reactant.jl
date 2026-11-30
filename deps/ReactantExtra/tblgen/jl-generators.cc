@@ -13,12 +13,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <cctype>
 #include <functional>
 #include <iostream>
 #include <optional>
 #include <regex>
-#include <set>
 
 #include "mlir/TableGen/Argument.h"
 #include "mlir/TableGen/Class.h"
@@ -133,116 +131,45 @@ std::string getDialectName(llvm::ArrayRef<const llvm::Record *> op_defs) {
   return dialect_name;
 }
 
-// Names that can never be used as a Julia identifier for a function or
-// argument: keywords (https://docs.julialang.org/en/v1/base/base/#Keywords)
-// and the `ccall`/`cglobal` intrinsics, which the parser treats specially.
-const std::set<std::string> juliaReservedNames = {
-    "baremodule", "begin",  "break", "catch",  "const",  "continue", "do",
-    "else",       "elseif", "end",   "export", "false",  "finally",  "for",
-    "function",   "global", "if",    "import", "let",    "local",    "macro",
-    "module",     "public", "quote", "return", "struct", "true",     "try",
-    "using",      "while",  "ccall", "cglobal"};
-
-// Names bound at the top level of a generated dialect module (imports and
-// implicit module bindings). A generated op function with one of these names
-// would extend or clash with the imported binding.
-const std::set<std::string> moduleReservedNames = {"IR",
-                                                   "API",
-                                                   "NamedAttribute",
-                                                   "Value",
-                                                   "Location",
-                                                   "Block",
-                                                   "Region",
-                                                   "Attribute",
-                                                   "IndexType",
-                                                   "context",
-                                                   "create_operation",
-                                                   "operandsegmentsizes",
-                                                   "resultsegmentsizes",
-                                                   "include",
-                                                   "eval",
-                                                   "Base",
-                                                   "Core"};
-
-// Names referenced inside a generated op function body besides the locals
-// listed in BodyStep: the MLIR types and helpers it calls. An argument with
-// one of these names would shadow them, so it gets renamed.
-const std::set<std::string> bodyReservedNames = {"location",
-                                                 "op_ty_results",
-                                                 "IR",
-                                                 "Value",
-                                                 "Region",
-                                                 "Block",
-                                                 "Location",
-                                                 "NamedAttribute",
-                                                 "create_operation",
-                                                 "nothing",
-                                                 "isnothing",
-                                                 "length",
-                                                 "Int",
-                                                 "operandsegmentsizes",
-                                                 "resultsegmentsizes"};
-
-// The long-standing mapping from MLIR names to Julia names: `.` and `-` become
-// `_`, and a leading digit gets a `_` prefix.
-std::string baseName(std::string name) {
+std::string sanitizeName(std::string name,
+                         std::optional<std::string> modulename = std::nullopt) {
+  // check if name starts with digit:
+  if (std::isdigit(name[0])) {
+    name = "_" + name;
+  }
+  // check if name colides with Julia keywords, generated module name, or
+  // "location": https://docs.julialang.org/en/v1/base/base/#Keywords
+  std::vector<std::string> reservedKeywords = {
+      "include", "location", "baremodule", "begin",  "break",    "catch",
+      "const",   "continue", "do",         "else",   "elseif",   "end",
+      "export",  "false",    "finally",    "for",    "function", "global",
+      "if",      "import",   "let",        "local",  "macro",    "module",
+      "public",  "quote",    "return",     "struct", "true",     "try",
+      "using",   "while"};
+  if (modulename.has_value()) {
+    reservedKeywords.push_back(modulename.value());
+  }
+  if (std::find(reservedKeywords.begin(), reservedKeywords.end(), name) !=
+      reservedKeywords.end()) {
+    name = name + "_";
+  }
+  // replace all .'s with _'s
   std::replace(name.begin(), name.end(), '.', '_');
   std::replace(name.begin(), name.end(), '-', '_');
-  if (name.empty() || std::isdigit(static_cast<unsigned char>(name[0])))
-    name = "_" + name;
   return name;
 }
 
-// Whether `name` can be written as a plain Julia identifier (Julia also allows
-// e.g. Unicode, but this covers everything MLIR names use in practice).
-bool isPlainIdentifier(const std::string &name) {
-  if (name.empty() || std::isdigit(static_cast<unsigned char>(name[0])) ||
-      name[0] == '!')
-    return false;
-  return llvm::all_of(name, [](char c) {
-    return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '!';
-  });
-}
-
-// Names made only of underscores are write-only in Julia and can't name a
-// function, not even with `var"..."`.
-std::string avoidAllUnderscores(std::string name) {
-  if (name.find_first_not_of('_') == std::string::npos)
-    name = "op" + name;
-  return name;
-}
-
-// Turn an MLIR argument name (always [A-Za-z0-9_]+ in ODS) into a Julia
-// identifier that does not collide with any of the `reserved` names.
-std::string sanitizeName(std::string name,
-                         const std::set<std::string> &reserved = {}) {
-  name = baseName(name);
-  for (char &c : name) {
-    if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_')
-      c = '_';
-  }
-  name = avoidAllUnderscores(name);
-  while (juliaReservedNames.count(name) || reserved.count(name))
-    name += "_";
-  return name;
-}
-
-// Turn an MLIR op name (which may contain any character, e.g. "preview$call",
-// "unsafe block", "===") into the name of the generated Julia function,
-// avoiding the `reserved` names. Returns the function's name as a string; use
-// juliaFunctionRef to write it in Julia source.
-std::string sanitizeFunctionName(std::string name,
-                                 const std::set<std::string> &reserved) {
-  name = avoidAllUnderscores(baseName(name));
-  while (juliaReservedNames.count(name) || reserved.count(name))
-    name += "_";
-  return name;
-}
-
-// How to refer to a function named `name` in Julia source: the name itself if
-// it's a plain identifier, `var"..."` otherwise (e.g. `var"preview$call"`).
+// How to write the function name `name` in Julia source: as is if it's a plain
+// identifier, `var"..."` otherwise (e.g. `var"preview$call"` for the op
+// `cuda_tile.preview$call`).
 std::string juliaFunctionRef(const std::string &name) {
-  if (isPlainIdentifier(name))
+  auto isIdentifierChar = [](char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '!';
+  };
+  bool plain = !name.empty() &&
+               !std::isdigit(static_cast<unsigned char>(name[0])) &&
+               name[0] != '!' && llvm::all_of(name, isIdentifierChar);
+  if (plain)
     return name;
   // `var"..."` is a raw string: only `"`, and backslashes right before a `"`
   // or the closing quote, need escaping.
@@ -254,9 +181,8 @@ std::string juliaFunctionRef(const std::string &name) {
       escaped += c;
       continue;
     }
-    if (c == '"') {
+    if (c == '"')
       escaped.append(backslashes + 1, '\\');
-    }
     backslashes = 0;
     escaped += c;
   }
@@ -264,33 +190,11 @@ std::string juliaFunctionRef(const std::string &name) {
   return "var\"" + escaped + "\"";
 }
 
-// The generated function body assigns its locals in this order (see
-// functionbodytemplate). Each local is assigned at the step of the same name.
-enum class BodyStep {
-  Results = 1, // op_ty_results = IR.Type[...]
-  Operands,    // operands = Value[...]
-  Regions,     // owned_regions = Region[...]
-  Successors,  // successors = Block[...]
-  Attributes,  // attributes = NamedAttribute[...]
-  Optionals,   // optional arguments and segment sizes
-};
-
-// Sanitize an op argument name. `lastRead` is the last step at which the body
-// reads the argument. An argument may share its name with a body local (e.g.
-// an operand named `operands`) as long as the body never reads it after that
-// local has been assigned; otherwise it is renamed.
-std::string sanitizeArgName(const std::string &name, BodyStep lastRead) {
-  static const std::pair<const char *, BodyStep> locals[] = {
-      {"operands", BodyStep::Operands},
-      {"owned_regions", BodyStep::Regions},
-      {"successors", BodyStep::Successors},
-      {"attributes", BodyStep::Attributes}};
-  std::set<std::string> reserved = bodyReservedNames;
-  for (const auto &[local, assignedAt] : locals) {
-    if (assignedAt < lastRead)
-      reserved.insert(local);
-  }
-  return sanitizeName(name, reserved);
+// Escape the characters that are special inside a Julia string literal
+// (`"` doesn't need escaping inside a triple-quoted docstring).
+std::string escapeJuliaString(const std::string &s, bool docstring = false) {
+  return std::regex_replace(
+      s, std::regex(docstring ? R"(([\\$]))" : R"((["\\$]))"), R"(\$1)");
 }
 
 } // namespace
@@ -328,10 +232,7 @@ end # {0}
 function {0}({1}location=Location())
     {2}
 end
-)"; // 0: functionname, 1: functionarguments, 2: functionbody
-  // The order of these assignments must match BodyStep: op arguments that
-  // would be read after a local with the same name is assigned are renamed by
-  // sanitizeArgName.
+)";      // 0: functionname, 1: functionarguments, 2: functionbody
   const char *functionbodytemplate = R"(op_ty_results = IR.Type[{0}]
     operands = Value[{1}]
     owned_regions = Region[{2}]
@@ -356,10 +257,6 @@ end
     modulename = getDialectName(opdefs);
   }
 
-  std::set<std::string> functionReservedNames = moduleReservedNames;
-  functionReservedNames.insert(modulename);
-  std::set<std::string> emittedFunctionNames;
-
   for (const auto *def : opdefs) {
     mlir::tblgen::Operator op(*def);
 
@@ -368,47 +265,17 @@ end
     std::string optionals = "";
 
     auto opname = op.getOperationName();
-    auto unprefixedname = opname.substr(op.getDialectName().str().length() +
-                                        1); // get rid of "dialect." prefix.
-    // Function names already emitted are reserved too, so two ops that
-    // sanitize to the same name (e.g. "a.b" and "a_b") don't silently
-    // overwrite each other.
-    std::string functionname =
-        sanitizeFunctionName(unprefixedname, functionReservedNames);
-    if (emittedFunctionNames.count(
-            sanitizeFunctionName(unprefixedname, moduleReservedNames)))
-      llvm::errs() << "mlir-jl-tblgen: warning: op '" << opname
-                   << "' collides with another op after sanitization; "
-                      "emitting it as Julia function '"
-                   << juliaFunctionRef(functionname) << "'\n";
-    functionReservedNames.insert(functionname);
-    emittedFunctionNames.insert(functionname);
+    auto functionname = opname.substr(op.getDialectName().str().length() +
+                                      1); // get rid of "dialect." prefix.
+    functionname = juliaFunctionRef(sanitizeName(functionname, modulename));
 
     std::string description = "";
     if (op.hasDescription()) {
-      // The header goes inside a docstring, where `$` and `\` are special.
-      std::string header = std::regex_replace(
-          juliaFunctionRef(functionname), std::regex(R"(([\\$]))"), R"(\$1)");
-      description =
-          "\"\"\"\n`" + header + "`\n" + formatDescription(op) + "\n\"\"\"";
+      description = "\"\"\"\n`" +
+                    escapeJuliaString(functionname, /*docstring=*/true) +
+                    "`\n" + formatDescription(op) + "\n\"\"\"";
     }
     bool inferrable = canInferType(op);
-
-    bool operandsegments =
-        op.getTrait("::mlir::OpTrait::AttrSizedOperandSegments");
-    // Optional operands, and variadic ones whose length goes into the segment
-    // sizes, are read after all locals have been assigned.
-    auto operandArgName = [&](int i) {
-      const auto &named_operand = op.getOperand(i);
-      std::string operandname = named_operand.name.str();
-      if (operandname.empty()) {
-        operandname = "operand_" + std::to_string(i);
-      }
-      bool readLate = named_operand.isOptional() ||
-                      (operandsegments && named_operand.isVariadic());
-      return sanitizeArgName(operandname, readLate ? BodyStep::Optionals
-                                                   : BodyStep::Operands);
-    };
 
     bool alreadykeyword =
         false; // set to true when first optional argument is encountered. This
@@ -417,7 +284,11 @@ end
     for (int i = 0; i < op.getNumOperands(); i++) {
       const auto &named_operand = op.getOperand(i);
       std::string defaultvalue = "";
-      std::string operandname = operandArgName(i);
+      std::string operandname = named_operand.name.str();
+      if (operandname.empty()) {
+        operandname = "operand_" + std::to_string(i);
+      }
+      operandname = sanitizeName(operandname);
 
       std::string type = "Value";
 
@@ -452,11 +323,14 @@ end
       operandarguments = "; ";
     }
 
-    if (operandsegments) {
+    if (op.getTrait("::mlir::OpTrait::AttrSizedOperandSegments")) {
       std::string operandsegmentsizes = "";
       for (int i = 0; i < op.getNumOperands(); i++) {
         const auto &named_operand = op.getOperand(i);
-        std::string operandname = operandArgName(i);
+        std::string operandname = named_operand.name.str();
+        if (operandname.empty()) {
+          operandname = "operand_" + std::to_string(i);
+        }
         if (named_operand.isOptional()) {
           operandsegmentsizes += "Int(!isnothing(" + operandname + ")), ";
           continue;
@@ -471,28 +345,16 @@ end
                         operandsegmentsizes);
     }
 
-    bool resultsegments =
-        op.getTrait("::mlir::OpTrait::AttrSizedResultSegments");
-    // Same as for operands: optional results, and variadic ones whose length
-    // goes into the segment sizes, are read after all locals are assigned.
-    auto resultArgName = [&](int i) {
-      const auto &named_result = op.getResult(i);
-      std::string resultname = named_result.name.str();
-      if (resultname.empty()) {
-        resultname = "result_" + std::to_string(i);
-      }
-      bool readLate = named_result.isOptional() || inferrable ||
-                      (resultsegments && named_result.isVariadic());
-      return sanitizeArgName(resultname, readLate ? BodyStep::Optionals
-                                                  : BodyStep::Results);
-    };
-
     std::string resultarguments = "";
     std::string resultcontainer = "";
     for (int i = 0; i < op.getNumResults(); i++) {
       const auto &named_result = op.getResult(i);
       std::string defaultvalue = "";
-      std::string resultname = resultArgName(i);
+      std::string resultname = named_result.name.str();
+      if (resultname.empty()) {
+        resultname = "result_" + std::to_string(i);
+      }
+      resultname = sanitizeName(resultname);
       std::string type = "IR.Type";
 
       bool optional = named_result.isOptional() || inferrable;
@@ -515,11 +377,14 @@ end
       resultarguments += resultname + defaultvalue + "::" + type + ", ";
     }
 
-    if (resultsegments) {
+    if (op.getTrait("::mlir::OpTrait::AttrSizedResultSegments")) {
       std::string resultsegmentsizes = "";
       for (int i = 0; i < op.getNumResults(); i++) {
         const auto &named_result = op.getResult(i);
-        std::string resultname = resultArgName(i);
+        std::string resultname = named_result.name.str();
+        if (resultname.empty()) {
+          resultname = "result_" + std::to_string(i);
+        }
         if (named_result.isOptional() || inferrable) {
           resultsegmentsizes += "Int(!isnothing(" + resultname + ")), ";
           continue;
@@ -552,10 +417,10 @@ end
       std::string attributename = named_attr.name.str();
       assert(!attributename.empty() &&
              "expected NamedAttribute to have a name");
+      std::string sanitizedname = sanitizeName(attributename);
+
       bool optional =
           named_attr.attr.isOptional() || named_attr.attr.hasDefaultValue();
-      std::string sanitizedname = sanitizeArgName(
-          attributename, optional ? BodyStep::Optionals : BodyStep::Attributes);
 
       if (optional) {
         optionals += llvm::formatv(
@@ -579,7 +444,7 @@ end
       if (regionname.empty()) {
         regionname = "region_" + std::to_string(i);
       }
-      regionname = sanitizeArgName(regionname, BodyStep::Regions);
+      regionname = sanitizeName(regionname);
       std::string type = "Region";
 
       bool variadic = named_region.isVariadic();
@@ -601,7 +466,7 @@ end
       if (successorname.empty()) {
         successorname = "successor_" + std::to_string(i);
       }
-      successorname = sanitizeArgName(successorname, BodyStep::Successors);
+      successorname = sanitizeName(successorname);
       std::string type = "Block";
 
       bool variadic = named_successor.isVariadic();
@@ -616,17 +481,13 @@ end
     std::string arguments = operandarguments + resultarguments +
                             attributearguments + regionarguments +
                             successorarguments;
-    // Escape characters that are special inside a Julia string literal.
-    std::string escapedopname =
-        std::regex_replace(opname, std::regex(R"((["\\$]))"), R"(\$1)");
     std::string functionbody = llvm::formatv(
         functionbodytemplate, resultcontainer, operandcontainer,
         regioncontainer, successorcontainer, attributecontainer, optionals,
-        escapedopname, resultsexpression, resultinference);
+        escapeJuliaString(opname), resultsexpression, resultinference);
 
-    modulecontents +=
-        llvm::formatv(functiontemplate, juliaFunctionRef(functionname),
-                      arguments, functionbody, description);
+    modulecontents += llvm::formatv(functiontemplate, functionname, arguments,
+                                    functionbody, description);
   }
 
   if (disableModuleWrap) {
