@@ -97,7 +97,9 @@ end
         oB = 100 .* oA
         A = Reactant.to_rarray(oA)
         B = Reactant.to_rarray(oB)
-        dA, dB = @jit optimize = :kernelad Enzyme.gradient(Reverse, square_sum, A, B)
+        dA, dB = withenv("POLYGEIST_GPU_KERNEL_BLOCK_SIZE" => "256") do
+            @jit optimize = :kernelad Enzyme.gradient(Reverse, square_sum, A, B)
+        end
         @test Array(dA) ≈ oB
         @test Array(dB) ≈ oA
         @test Array(A) == oA
