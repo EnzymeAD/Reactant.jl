@@ -430,10 +430,13 @@ end
     end
 end
 
+# KernelAbstractions forbids the explicit return JuliaFormatter would insert.
+#! format: off
 @kernel function fill_cartesian_indices_kernel!(out)
     i, j = @index(Global, NTuple)
-    return out[i, j] = i + 1000j
+    out[i, j] = i + 1000j
 end
+#! format: on
 
 function fill_cartesian_indices!(out)
     fill_cartesian_indices_kernel!(get_backend(out))(out; ndrange=size(out))
