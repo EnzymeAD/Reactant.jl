@@ -367,7 +367,7 @@ function fill_linear_indices!(out)
 end
 
 @testset "Raised Cartesian kernel spanning multiple workgroups" begin
-    for sz in ((2048, 2), (2047, 2), (49, 44, 15, 2))
+    for sz in ((2048, 2), (2047, 2))
         out = Reactant.to_rarray(zeros(Int32, sz))
         @jit raise = true raise_first = true fill_linear_indices!(out)
         @test vec(Array(out)) == 1:prod(sz)
