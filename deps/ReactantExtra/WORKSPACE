@@ -51,7 +51,39 @@ sed -i.bak0 "s,//:patches,@enzyme_ad//:patches,g" third_party/*/workspace.bzl
     urls = ["https://github.com/EnzymeAD/Enzyme-JAX/archive/{commit}.tar.gz".format(commit = ENZYMEXLA_COMMIT)],
 )
 
-NEW_XLA_PATCHES = []
+# rules_ml_toolchain's legacy nvcc wrapper strips -std=c++20 and hardcodes
+# `--std c++17`, causing an absl::SourceLocation ABI mismatch between .cu.cc
+# and C++20 .cc translation units. Mirror nvcc_wrapper.py's C++20 handling.
+NEW_XLA_PATCHES = [
+    r"""python3 - << 'PYEOF'
+import json
+p = "workspace3.bzl"
+s = open(p).read()
+inner = r'''python3 - << 'INNER_EOF'
+f = "gpu/cuda/legacy/crosstool/clang/bin/crosstool_wrapper_driver_is_not_gcc.tpl"
+t = open(f).read()
+t = t.replace(
+    'nvcc_allowed_std_options += ["c++17", "c++1z"]',
+    'nvcc_std_map["c++2a"] = "c++20"\n      nvcc_allowed_std_options += ["c++17", "c++1z", "c++20", "c++2a"]',
+)
+t = t.replace(
+    "  # Force C++17 dialect (note, everything in just one string!)\n  nvccopts += ' --std c++17 '",
+    "  if not std_options:\n    # Force C++17 dialect (note, everything in just one string!)\n    nvccopts += ' --std c++17 '",
+)
+if "-Dlifetimebound=__disabled_lifetimebound" not in t:
+    t = t.replace(
+        "  if USE_CLANG_COMPILER:\n    nvccopts += ' -allow-unsupported-compiler --expt-extended-lambda --expt-relaxed-constexpr '",
+        "  if USE_CLANG_COMPILER:\n    nvccopts += ' -allow-unsupported-compiler --expt-extended-lambda --expt-relaxed-constexpr '\n    if 'c++20' in std_options:\n      nvccopts += ' -Dconstinit= -Dlifetimebound=__disabled_lifetimebound '",
+    )
+open(f, "w").write(t)
+INNER_EOF'''
+marker = 'gpu/cuda/legacy/crosstool/cc_toolchain_config.bzl.tpl"]'
+if marker in s:
+    repl = 'gpu/cuda/legacy/crosstool/cc_toolchain_config.bzl.tpl", ' + json.dumps(inner) + ']'
+    open(p, "w").write(s.replace(marker, repl, 1))
+PYEOF
+""",
+]
 
 LLVM_TARGETS = [
     "AMDGPU",
