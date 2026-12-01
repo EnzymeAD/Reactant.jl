@@ -159,6 +159,44 @@ std::string sanitizeName(std::string name,
   return name;
 }
 
+// How to write the function name `name` in Julia source: as is if it's a plain
+// identifier, `var"..."` otherwise (e.g. `var"preview$call"` for the op
+// `cuda_tile.preview$call`).
+std::string juliaFunctionRef(const std::string &name) {
+  auto isIdentifierChar = [](char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '!';
+  };
+  bool plain = !name.empty() &&
+               !std::isdigit(static_cast<unsigned char>(name[0])) &&
+               name[0] != '!' && llvm::all_of(name, isIdentifierChar);
+  if (plain)
+    return name;
+  // `var"..."` is a raw string: only `"`, and backslashes right before a `"`
+  // or the closing quote, need escaping.
+  std::string escaped;
+  size_t backslashes = 0;
+  for (char c : name) {
+    if (c == '\\') {
+      backslashes++;
+      escaped += c;
+      continue;
+    }
+    if (c == '"')
+      escaped.append(backslashes + 1, '\\');
+    backslashes = 0;
+    escaped += c;
+  }
+  escaped.append(backslashes, '\\');
+  return "var\"" + escaped + "\"";
+}
+
+// Escape the characters that are special inside a Julia string literal
+// (`"` doesn't need escaping inside a triple-quoted docstring).
+std::string escapeJuliaString(const std::string &s, bool docstring = false) {
+  return std::regex_replace(
+      s, std::regex(docstring ? R"(([\\$]))" : R"((["\\$]))"), R"(\$1)");
+}
+
 } // namespace
 
 extern bool disableModuleWrap;
@@ -229,12 +267,13 @@ end
     auto opname = op.getOperationName();
     auto functionname = opname.substr(op.getDialectName().str().length() +
                                       1); // get rid of "dialect." prefix.
-    functionname = sanitizeName(functionname, modulename);
+    functionname = juliaFunctionRef(sanitizeName(functionname, modulename));
 
     std::string description = "";
     if (op.hasDescription()) {
-      description = "\"\"\"\n`" + functionname + "`\n" + formatDescription(op) +
-                    "\n\"\"\"";
+      description = "\"\"\"\n`" +
+                    escapeJuliaString(functionname, /*docstring=*/true) +
+                    "`\n" + formatDescription(op) + "\n\"\"\"";
     }
     bool inferrable = canInferType(op);
 
@@ -442,10 +481,10 @@ end
     std::string arguments = operandarguments + resultarguments +
                             attributearguments + regionarguments +
                             successorarguments;
-    std::string functionbody =
-        llvm::formatv(functionbodytemplate, resultcontainer, operandcontainer,
-                      regioncontainer, successorcontainer, attributecontainer,
-                      optionals, opname, resultsexpression, resultinference);
+    std::string functionbody = llvm::formatv(
+        functionbodytemplate, resultcontainer, operandcontainer,
+        regioncontainer, successorcontainer, attributecontainer, optionals,
+        escapeJuliaString(opname), resultsexpression, resultinference);
 
     modulecontents += llvm::formatv(functiontemplate, functionname, arguments,
                                     functionbody, description);
