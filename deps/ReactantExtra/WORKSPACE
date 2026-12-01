@@ -70,6 +70,11 @@ t = t.replace(
     "  # Force C++17 dialect (note, everything in just one string!)\n  nvccopts += ' --std c++17 '",
     "  if not std_options:\n    # Force C++17 dialect (note, everything in just one string!)\n    nvccopts += ' --std c++17 '",
 )
+if "-Dlifetimebound=__disabled_lifetimebound" not in t:
+    t = t.replace(
+        "  if USE_CLANG_COMPILER:\n    nvccopts += ' -allow-unsupported-compiler --expt-extended-lambda --expt-relaxed-constexpr '",
+        "  if USE_CLANG_COMPILER:\n    nvccopts += ' -allow-unsupported-compiler --expt-extended-lambda --expt-relaxed-constexpr '\n    if 'c++20' in std_options:\n      nvccopts += ' -Dconstinit= -Dlifetimebound=__disabled_lifetimebound '",
+    )
 open(f, "w").write(t)
 INNER_EOF'''
 marker = 'gpu/cuda/legacy/crosstool/cc_toolchain_config.bzl.tpl"]'
