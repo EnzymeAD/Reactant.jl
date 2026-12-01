@@ -729,7 +729,7 @@ function broadcast(source::Value; result::IR.Type, location=Location())
 end
 
 """
-`preview_call`
+`var"preview\$call"`
 
 The :code:`preview\$call` operation represents a SIMT interop call to an
 external function. When resolved, its callee must be an extern
@@ -749,7 +749,7 @@ results are continuation tokens for effects modeled at the call boundary.
 Multiple tokens are allowed so independent ordering chains can cross the
 same external call without forcing the verifier to join them.
 """
-function preview_call(
+function var"preview$call"(
     operands::Vector{Value};
     results::Vector{IR.Type},
     callee,
@@ -769,7 +769,7 @@ function preview_call(
     !isnothing(res_attrs) && push!(attributes, NamedAttribute("res_attrs", res_attrs))
 
     return create_operation(
-        "cuda_tile.preview$call",
+        "cuda_tile.preview\$call",
         location;
         operands,
         owned_regions,
@@ -1341,7 +1341,7 @@ function exti(from::Value; to::IR.Type, signedness, location=Location())
 end
 
 """
-`preview_extern_impl`
+`var"preview\$extern_impl"`
 
 The :code:`preview\$extern_impl` operation associates a tile-level
 :code:`preview\$func extern` declaration with a native device function.
@@ -1398,7 +1398,7 @@ apply only when the symbol resolves.
         fragmap = #cuda_tile.preview\$layout<(128, 1, 1):(1, 0, 0)>> {
           cuda_tile.preview\$access = #cuda_tile.preview\$access<inout>})
 """
-function preview_extern_impl(;
+function var"preview$extern_impl"(;
     sym_name,
     sym_visibility=nothing,
     implements,
@@ -1443,7 +1443,7 @@ function preview_extern_impl(;
         push!(attributes, NamedAttribute("provider_score", provider_score))
 
     return create_operation(
-        "cuda_tile.preview$extern_impl",
+        "cuda_tile.preview\$extern_impl",
         location;
         operands,
         owned_regions,
@@ -1833,7 +1833,7 @@ function for_(
 end
 
 """
-`preview_func`
+`var"preview\$func"`
 
 The :code:`preview\$func` operation declares an external function at the
 SIMT interop boundary. It must carry the :code:`extern` attribute and must
@@ -1844,7 +1844,7 @@ types, which may contain symbolic shapes and element types. The declaration
 may include compile-time constant parameters and must have at least one
 input or result. Calls to the function use :code:`preview\$call`.
 """
-function preview_func(;
+function var"preview$func"(;
     sym_name,
     is_extern=nothing,
     function_type,
@@ -1871,7 +1871,7 @@ function preview_func(;
     !isnothing(res_attrs) && push!(attributes, NamedAttribute("res_attrs", res_attrs))
 
     return create_operation(
-        "cuda_tile.preview$func",
+        "cuda_tile.preview\$func",
         location;
         operands,
         owned_regions,
