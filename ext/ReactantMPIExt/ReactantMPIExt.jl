@@ -25,7 +25,9 @@ function Distributed.get_coordinator_address(
         hostname = nothing
     end
 
-    return MPI.bcast(hostname, MPI.COMM_WORLD; root=0)
+    hostname = MPI.bcast(hostname, MPI.COMM_WORLD; root=0)
+    MPI.Barrier(MPI.COMM_WORLD)
+    return hostname
 end
 
 function Distributed.get_process_count(::Distributed.MPIEnvDetector)
