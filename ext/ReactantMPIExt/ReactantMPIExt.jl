@@ -26,10 +26,6 @@ function Distributed.get_coordinator_address(
     end
 
     hostname = MPI.bcast(hostname, MPI.COMM_WORLD; root=0)
-    # The root can return from `bcast` before the message reaches the other ranks, and it
-    # next blocks in the coordination service without driving MPI progress. With MPICH
-    # across nodes the other ranks then never receive the address. The barrier makes
-    # every rank wait until all of them have it.
     MPI.Barrier(MPI.COMM_WORLD)
     return hostname
 end
