@@ -33,6 +33,7 @@ julia --project build_local.jl --help
 
 which prints the following (note that the output may be out of date; you should run it locally to see the options available to you):
 
+```
 usage: build_local.jl [--debug] [--backend BACKEND]
                       [--gcc_host_compiler_path GCC_HOST_COMPILER_PATH]
                       [--cc CC]
