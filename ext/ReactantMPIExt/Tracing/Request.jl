@@ -1,5 +1,5 @@
 using Reactant
-using Reactant: MLIR, Sharding, TracedRArray, append_path
+using Reactant: MLIR, Sharding, TracedRArray, TracedRNumber, append_path
 using Reactant.MLIR: IR
 import ReactantCore: is_traced
 import Reactant: traced_type_inner, make_tracer
@@ -18,12 +18,18 @@ function ConcreteRequest(x::MPI.Request)
     )
 end
 
+# currently stored as a traced scalar so that control-flow ops linearize it like any other value
+# we reimplement traced types methods to adapt to the future custom tracer types proposal
 mutable struct TracedRequest <: MPI.AbstractRequest
     paths::Tuple
-    mlir_data::Union{Nothing,IR.Value}
+    data::Union{Nothing,TracedRNumber{RequestInt}}
     buffer::Union{Nothing,TracedRArray}
 
-    TracedRequest(paths, mlir_data, buffer=nothing) = new(paths, mlir_data, buffer)
+    TracedRequest(paths, data, buffer=nothing) = new(paths, data, buffer)
+end
+
+function TracedRequest(paths::Tuple, data::IR.Value, buffer=nothing)
+    TracedRequest(paths, TracedRNumber{RequestInt}(paths, data), buffer)
 end
 
 function Reactant.Ops.mlir_type(::Type{TracedRequest})
@@ -37,11 +43,11 @@ function Base.show(io::IOty, X::TracedRequest) where {IOty<:Union{IO,IOContext}}
     return print(io, TracedRequest, "(paths=", X.paths, ")")
 end
 
-get_mlir_data(x::TracedRequest) = x.mlir_data
-set_mlir_data!(x::TracedRequest, data) = (x.mlir_data = data; return x)
+get_mlir_data(x::TracedRequest) = get_mlir_data(x.data)
+set_mlir_data!(x::TracedRequest, data) = (set_mlir_data!(x.data, data); return x)
 
 get_paths(x::TracedRequest) = x.paths
-set_paths!(x::TracedRequest, paths) = (x.paths = paths; return x)
+set_paths!(x::TracedRequest, paths) = (x.paths=paths; return x)
 
 function traced_type_inner(
     T::Type{MPI.Request},
@@ -178,8 +184,9 @@ function make_tracer(
         # entering a region
         set_paths!(prev, (get_paths(prev)..., path))
         haskey(seen, prev) && return seen[prev]
+        data = make_tracer(seen, prev.data, append_path(path, :data), mode; kwargs...)
         buffer = make_tracer(seen, prev.buffer, append_path(path, :buffer), mode; kwargs...)
-        res = TracedRequest((path,), get_mlir_data(prev), buffer)
+        res = TracedRequest((path,), data, buffer)
         seen[prev] = res
         return res
 
@@ -187,6 +194,7 @@ function make_tracer(
         # writing back after the region
         set_paths!(prev, (get_paths(prev)..., path))
         haskey(seen, prev) && return seen[prev]
+        make_tracer(seen, prev.data, append_path(path, :data), mode; kwargs...)
         make_tracer(seen, prev.buffer, append_path(path, :buffer), mode; kwargs...)
         return seen[prev] = prev
 
@@ -196,6 +204,7 @@ function make_tracer(
         if !haskey(seen, prev)
             seen[prev] = prev # don't return!
         end
+        make_tracer(seen, prev.data, append_path(path, :data), mode; kwargs...)
         make_tracer(seen, prev.buffer, append_path(path, :buffer), mode; kwargs...)
         return prev
 
