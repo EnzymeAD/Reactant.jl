@@ -8,8 +8,12 @@ using MPI
 
 const RequestInt = sizeof(MPI.API.MPI_Request) == 4 ? Int32 : Int64
 
+# like `MPI.Request`, keeps a reference to the buffer so it outlives the in-flight operation
 struct ConcreteRequest
     data::Reactant.AbstractConcreteNumber{RequestInt}
+    buffer::Union{Nothing,Reactant.AbstractConcreteArray}
+
+    ConcreteRequest(data, buffer=nothing) = new(data, buffer)
 end
 
 function ConcreteRequest(x::MPI.Request)
@@ -144,13 +148,21 @@ function make_tracer(
     if mode == Reactant.ArrayToConcrete
         # here path should be () or nothing (not used)
         haskey(seen, prev) && return seen[prev]::ConcreteRequest
-        res = ConcreteRequest(make_tracer(seen, prev.data, path, mode; kwargs..., sharding))
+        data = make_tracer(seen, prev.data, path, mode; kwargs..., sharding)
+        buffer = make_tracer(seen, prev.buffer, path, mode; kwargs..., sharding)
+        res = ConcreteRequest(data, buffer)
         seen[prev] = res
         return res
 
     elseif mode == Reactant.ConcreteToTraced
         haskey(seen, prev) && return seen[prev]::TracedRequest
-        res = TracedRequest((path,), nothing)
+        data = make_tracer(
+            seen, prev.data, append_path(path, :data), mode; kwargs..., sharding
+        )
+        buffer = make_tracer(
+            seen, prev.buffer, append_path(path, :buffer), mode; kwargs..., sharding
+        )
+        res = TracedRequest((path,), data, buffer)
         seen[prev] = res
         return res
 
@@ -159,7 +171,6 @@ function make_tracer(
     end
 end
 
-# TODO(#2242) for this to work properly in finalize_mlir_fn(), need to add TracedRequest to TracedTypes, currently const
 function make_tracer(
     seen,
     @nospecialize(prev::TracedRequest),
@@ -209,37 +220,22 @@ function make_tracer(
         return prev
 
     elseif mode == Reactant.TracedToConcrete
-        if runtime isa Val{:PJRT}
-            haskey(seen, prev) && return seen[prev]::ConcreteRequest
-            if Sharding.is_sharded(sharding)
-                error("Attempting to use sharding and MPI simultaneously")
-            end
-
-            res = ConcreteRequest(
-                ConcretePJRTNumber{RequestInt,1}(
-                    (Reactant.XLA.PJRT.AsyncEmptyBuffer,), Sharding.NoShardInfo()
-                ),
-            )
-            seen[prev] = res
-            return res
-
-        elseif runtime isa Val{:IFRT}
-            haskey(seen, prev) && return seen[prev]::ConcreteRequest
-            if Sharding.is_sharded(sharding)
-                error("Attempting to use sharding and MPI simultaneously")
-            end
-
-            res = ConcreteRequest(
-                ConcreteIFRTNumber{RequestInt}(
-                    Reactant.XLA.IFRT.AsyncEmptyArray, Sharding.NoShardInfo()
-                ),
-            )
-            seen[prev] = res
-            return res
-
-        else
-            error("Unsupported runtime $runtime")
-        end
+        haskey(seen, prev) && return seen[prev]::ConcreteRequest
+        data = make_tracer(
+            seen, prev.data, append_path(path, :data), mode; kwargs..., sharding, runtime
+        )
+        buffer = make_tracer(
+            seen,
+            prev.buffer,
+            append_path(path, :buffer),
+            mode;
+            kwargs...,
+            sharding,
+            runtime,
+        )
+        res = ConcreteRequest(data, buffer)
+        seen[prev] = res
+        return res
 
     else
         throw("Trace mode $mode not implemented for TracedRequest")
@@ -259,37 +255,28 @@ function Reactant.Compiler.create_result(
     var_idx,
     resultgen_code,
 )
-    if haskey(result_cache, tocopy)
-        return result_cache[tocopy]
-    end
+    haskey(result_cache, tocopy) && return result_cache[tocopy]
 
-    if path_to_shard_info !== nothing && haskey(path_to_shard_info, path)
-        error("Attempting to use sharding and MPI simultaneously")
-    end
+    args = (
+        result_stores,
+        path_to_shard_info,
+        to_unreshard_results,
+        unresharded_code,
+        unresharded_arrays_cache,
+        used_shardinfo,
+        result_cache,
+        var_idx,
+        resultgen_code,
+    )
+    data = Reactant.Compiler.create_result(tocopy.data, append_path(path, :data), args...)
+    buffer = Reactant.Compiler.create_result(
+        tocopy.buffer, append_path(path, :buffer), args...
+    )
 
     sym = Symbol("result", var_idx[])
     var_idx[] += 1
-
-    result_cache[tocopy] = sym
-
-    restore = result_stores[path]
-    delete!(result_stores, path)
-
-    result = if tocopy.data isa ConcretePJRTNumber
-        :($ConcreteRequest(ConcretePJRTNumber{$RequestInt}($restore)))
-    elseif tocopy.data isa ConcreteIFRTNumber
-        :($ConcreteRequest(ConcreteIFRTNumber{$RequestInt}($restore)))
-    else
-        throw("Unknown runtime")
-    end
-    push!(
-        resultgen_code,
-        quote
-            $sym = $result
-        end,
-    )
-
-    return result_cache[tocopy]
+    push!(resultgen_code, :($sym = $ConcreteRequest($data, $buffer)))
+    return result_cache[tocopy] = sym
 end
 
 function Reactant.Compiler.traced_setfield!(
