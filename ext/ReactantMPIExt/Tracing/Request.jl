@@ -47,7 +47,7 @@ get_mlir_data(x::TracedRequest) = get_mlir_data(x.data)
 set_mlir_data!(x::TracedRequest, data) = (set_mlir_data!(x.data, data); return x)
 
 get_paths(x::TracedRequest) = x.paths
-set_paths!(x::TracedRequest, paths) = (x.paths = paths; return x)
+set_paths!(x::TracedRequest, paths) = (x.paths=paths; return x)
 
 function traced_type_inner(
     T::Type{MPI.Request},
