@@ -204,7 +204,9 @@ end
 )
     req_type = mlir_type(TracedRequest)
     reqs = map(requests) do request
-        cast_op = builtin.unrealized_conversion_cast(IR.Value[get_mlir_data(request)]; outputs=IR.Type[req_type], location)
+        cast_op = builtin.unrealized_conversion_cast(
+            IR.Value[get_mlir_data(request)]; outputs=IR.Type[req_type], location
+        )
         IR.result(cast_op)
     end
 
