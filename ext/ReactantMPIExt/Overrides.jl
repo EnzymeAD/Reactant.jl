@@ -45,12 +45,12 @@ end
 
 # TODO(#2241) status not supported yet
 function MPI.Wait(req::TracedRequest)
-    return Ops.sync(req)
+    return Ops.wait(req)
 end
 
 # TODO(#2241) status not supported yet
 function MPI.Waitall(req::AbstractVector{TracedRequest})
-    return Ops.syncall(req)
+    return Ops.waitall(req)
 end
 
 # TODO(#2241) use `make_tracer` to linearize arbitrary types? check out `MPI.Buffer`

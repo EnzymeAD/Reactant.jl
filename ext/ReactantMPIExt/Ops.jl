@@ -186,7 +186,8 @@ end
     cast_op = builtin.unrealized_conversion_cast(IR.Value[get_mlir_data(request)]; outputs=IR.Type[req_type], location)
     req = IR.result(cast_op)
 
-    alias = comm.mpi_wait(req, get_mlir_data(request.buffer); location)
+    buffer = get_mlir_data(request.buffer)
+    alias = comm.mpi_wait(req, buffer; aliasedBuffer=IR.type(buffer), location)
     set_mlir_data!(request.buffer, IR.result(alias))
     return nothing
 end
@@ -200,7 +201,8 @@ end
     reqs = IR.Value[IR.result(cast_op, i) for i in eachindex(requests)]
 
     buffers = [req.buffer for req in requests]
-    aliases = comm.mpi_waitall(reqs, get_mlir_data.(buffers); location)
+    buffer_values = get_mlir_data.(buffers)
+    aliases = comm.mpi_waitall(reqs, buffer_values; aliasedBuffers=IR.type.(buffer_values), location)
 
     for (i, buffer) in enumerate(buffers)
         set_mlir_data!(buffer, IR.result(aliases, i))
