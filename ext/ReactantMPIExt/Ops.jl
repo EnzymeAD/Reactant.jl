@@ -185,7 +185,9 @@ end
     req_type = mlir_type(TracedRequest)
     cast_op = builtin.unrealized_conversion_cast(IR.Value[get_mlir_data(request)]; outputs=IR.Type[req_type], location)
     req = IR.result(cast_op)
-    comm.mpi_wait(req; location)
+
+    alias = comm.mpi_wait(req, get_mlir_data(request.buffer); location)
+    set_mlir_data!(request.buffer, IR.result(alias))
     return nothing
 end
 
@@ -196,32 +198,9 @@ end
     req_type = mlir_type(TracedRequest)
     cast_op = builtin.unrealized_conversion_cast(get_mlir_data.(requests); outputs=IR.Type[req_type for _ in requests], location)
     reqs = IR.Value[IR.result(cast_op, i) for i in eachindex(requests)]
-    comm.mpi_waitall(reqs; location)
-    return nothing
-end
-
-@noinline function sync(
-    request::TracedRequest; location=mlir_stacktrace("comm.mpi.sync", @__FILE__, @__LINE__)
-)
-    req_type = mlir_type(TracedRequest)
-    cast_op = builtin.unrealized_conversion_cast(IR.Value[get_mlir_data(request)]; outputs=IR.Type[req_type], location)
-    req = IR.result(cast_op)
-
-    alias = comm.mpi_sync(req, get_mlir_data(request.buffer); location)
-    set_mlir_data!(request.buffer, IR.result(alias))
-    return nothing
-end
-
-@noinline function syncall(
-    requests::AbstractVector{TracedRequest};
-    location=mlir_stacktrace("comm.mpi.syncall", @__FILE__, @__LINE__),
-)
-    req_type = mlir_type(TracedRequest)
-    cast_op = builtin.unrealized_conversion_cast(get_mlir_data.(requests); outputs=IR.Type[req_type for _ in requests], location)
-    reqs = IR.Value[IR.result(cast_op, i) for i in eachindex(requests)]
 
     buffers = [req.buffer for req in requests]
-    aliases = comm.mpi_syncall(reqs, get_mlir_data.(buffers); location)
+    aliases = comm.mpi_waitall(reqs, get_mlir_data.(buffers); location)
 
     for (i, buffer) in enumerate(buffers)
         set_mlir_data!(buffer, IR.result(aliases, i))
