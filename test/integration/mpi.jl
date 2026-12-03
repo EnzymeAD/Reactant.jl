@@ -287,58 +287,57 @@ end
     end
 end
 
-# @testset "Isend / Irecv! / Waitall" begin
-#     comm = MPI.COMM_WORLD
-#     rank = MPI.Comm_rank(comm)
-#     tag = 42
+@testset "Isend / Irecv! / Waitall" begin
+    comm = MPI.COMM_WORLD
+    rank = MPI.Comm_rank(comm)
+    tag = 42
 
-#     # NOTE: currently don't allow a request to cross the compile boundary
-#     function IsendIrecvWaitall!(send_buf, recv_buf)
-#         reqs = []
+    # NOTE: currently don't allow a request to cross the compile boundary
+    function IsendIrecvWaitall!(send_buf, recv_buf)
+        reqs = []
 
-#         if rank == 0
-#             peer = 1
-#             req = MPI.Isend(send_buf, peer, tag + 1, comm)
-#             push!(reqs, req)
-#             req = MPI.Irecv!(recv_buf, peer, tag - 1, comm)
-#             push!(reqs, req)
-#         elseif rank == 1
-#             peer = 0
-#             req = MPI.Isend(send_buf, peer, tag - 1, comm)
-#             push!(reqs, req)
-#             req = MPI.Irecv!(recv_buf, peer, tag + 1, comm)
-#             push!(reqs, req)
-#         end
+        if rank == 0
+            peer = 1
+            req = MPI.Isend(send_buf, peer, tag + 1, comm)
+            push!(reqs, req)
+            req = MPI.Irecv!(recv_buf, peer, tag - 1, comm)
+            push!(reqs, req)
+        elseif rank == 1
+            peer = 0
+            req = MPI.Isend(send_buf, peer, tag - 1, comm)
+            push!(reqs, req)
+            req = MPI.Irecv!(recv_buf, peer, tag + 1, comm)
+            push!(reqs, req)
+        end
 
-#         reqs = vcat(reqs...)
-#         return MPI.Waitall(reqs)
-#     end
+        reqs = vcat(reqs...)
+        return MPI.Waitall(reqs)
+    end
 
-#     for T in DATATYPES
-#         @testset "Type: $T" begin
-#             send_buf = ConcreteRArray(ones(T, 5))
-#             recv_buf = ConcreteRArray(zeros(T, 5))
+    for T in DATATYPES
+        @testset "Type: $T" begin
+            send_buf = ConcreteRArray(ones(T, 5))
+            recv_buf = ConcreteRArray(zeros(T, 5))
 
-#             @show @code_hlo IsendIrecvWaitall!(send_buf, recv_buf)
-#             @jit sync = true IsendIrecvWaitall!(send_buf, recv_buf)
+            @jit sync = true IsendIrecvWaitall!(send_buf, recv_buf)
 
-#             # # debug
-#             # if rank==0
-#             #     println(T)
-#             #     println("\ncode_hlo optimize=false:\n",
-#             #             @code_hlo optimize=false IsendIrecvWaitall!(send_buf, recv_buf))
-#             #     println("\ncode_hlo optimize=\"lower-comm-to-jit{mpi_request_width=$(Reactant.MPI_REQUEST_WIDTH[])}\":\n",
-#             #             @code_hlo optimize="lower-comm-to-jit{mpi_request_width=$(Reactant.MPI_REQUEST_WIDTH[])}" IsendIrecvWaitall!(send_buf, recv_buf))
-#             #     println("\ncode_hlo:\n",
-#             #             @code_hlo IsendIrecvWaitall!(send_buf, recv_buf))
-#             # end
+            # # debug
+            # if rank==0
+            #     println(T)
+            #     println("\ncode_hlo optimize=false:\n",
+            #             @code_hlo optimize=false IsendIrecvWaitall!(send_buf, recv_buf))
+            #     println("\ncode_hlo optimize=\"lower-comm-to-jit{mpi_request_width=$(Reactant.MPI_REQUEST_WIDTH[])}\":\n",
+            #             @code_hlo optimize="lower-comm-to-jit{mpi_request_width=$(Reactant.MPI_REQUEST_WIDTH[])}" IsendIrecvWaitall!(send_buf, recv_buf))
+            #     println("\ncode_hlo:\n",
+            #             @code_hlo IsendIrecvWaitall!(send_buf, recv_buf))
+            # end
 
-#             @test recv_buf == send_buf
+            @test recv_buf == send_buf
 
-#             MPI.Barrier(comm)
-#         end
-#     end
-# end
+            MPI.Barrier(comm)
+        end
+    end
+end
 
 # @testset "Request through control-flow" begin
 #     comm = MPI.COMM_WORLD

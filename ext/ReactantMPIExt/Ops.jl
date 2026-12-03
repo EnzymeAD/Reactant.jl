@@ -203,10 +203,10 @@ end
     location=mlir_stacktrace("comm.mpi.waitall", @__FILE__, @__LINE__),
 )
     req_type = mlir_type(TracedRequest)
-    cast_op = builtin.unrealized_conversion_cast(
-        get_mlir_data.(requests); outputs=IR.Type[req_type for _ in requests], location
-    )
-    reqs = IR.Value[IR.result(cast_op, i) for i in eachindex(requests)]
+    reqs = map(requests) do request
+        cast_op = builtin.unrealized_conversion_cast(IR.Value[get_mlir_data(request)]; outputs=IR.Type[req_type], location)
+        IR.result(cast_op)
+    end
 
     buffers = [req.buffer for req in requests]
     buffer_values = get_mlir_data.(buffers)
