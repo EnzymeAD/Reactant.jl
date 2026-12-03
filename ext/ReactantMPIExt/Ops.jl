@@ -134,7 +134,9 @@ end
     )
     req = IR.result(op)
     tensor_type = IR.TensorType(Int[], IR.Type(RequestInt); location)
-    cast_op = builtin.unrealized_conversion_cast(IR.Value[req]; outputs=IR.Type[tensor_type], location)
+    cast_op = builtin.unrealized_conversion_cast(
+        IR.Value[req]; outputs=IR.Type[tensor_type], location
+    )
     return TracedRequest((), IR.result(cast_op), buf)
 end
 
@@ -175,7 +177,9 @@ end
 
     req = IR.result(op, 2)
     tensor_type = IR.TensorType(Int[], IR.Type(RequestInt); location)
-    cast_op = builtin.unrealized_conversion_cast(IR.Value[req]; outputs=IR.Type[tensor_type], location)
+    cast_op = builtin.unrealized_conversion_cast(
+        IR.Value[req]; outputs=IR.Type[tensor_type], location
+    )
     return TracedRequest((), IR.result(cast_op), buf)
 end
 
@@ -183,7 +187,9 @@ end
     request::TracedRequest; location=mlir_stacktrace("comm.mpi.wait", @__FILE__, @__LINE__)
 )
     req_type = mlir_type(TracedRequest)
-    cast_op = builtin.unrealized_conversion_cast(IR.Value[get_mlir_data(request)]; outputs=IR.Type[req_type], location)
+    cast_op = builtin.unrealized_conversion_cast(
+        IR.Value[get_mlir_data(request)]; outputs=IR.Type[req_type], location
+    )
     req = IR.result(cast_op)
 
     buffer = get_mlir_data(request.buffer)
@@ -197,12 +203,16 @@ end
     location=mlir_stacktrace("comm.mpi.waitall", @__FILE__, @__LINE__),
 )
     req_type = mlir_type(TracedRequest)
-    cast_op = builtin.unrealized_conversion_cast(get_mlir_data.(requests); outputs=IR.Type[req_type for _ in requests], location)
+    cast_op = builtin.unrealized_conversion_cast(
+        get_mlir_data.(requests); outputs=IR.Type[req_type for _ in requests], location
+    )
     reqs = IR.Value[IR.result(cast_op, i) for i in eachindex(requests)]
 
     buffers = [req.buffer for req in requests]
     buffer_values = get_mlir_data.(buffers)
-    aliases = comm.mpi_waitall(reqs, buffer_values; aliasedBuffers=IR.type.(buffer_values), location)
+    aliases = comm.mpi_waitall(
+        reqs, buffer_values; aliasedBuffers=IR.type.(buffer_values), location
+    )
 
     for (i, buffer) in enumerate(buffers)
         set_mlir_data!(buffer, IR.result(aliases, i))
