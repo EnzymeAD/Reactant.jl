@@ -442,14 +442,7 @@ end
     MPI.Barrier(comm)
 end
 
-# CPU backend failure:
-#
-# previously: Since received buffers come out of the Irecv! (not the Wait), the reads in the second
-# exchange can run before the first exchange's Waits complete.
-# fuse-jit{dag=true adjacent=false} doesn't fix this - since there are other MPI calls
-# between each dag-connected pair, Irecvs and Waits don't fuse.
-#
-# now: NOT Fixed with Wait/Waitall returning buffer...why???
+# CPU backend failure: See #3894
 if RUN_CPU_MPI_TESTS
     @testset "Isend / Irecv! / Wait - chained two-sided exchanges" begin
         # comm = MPI.COMM_WORLD
