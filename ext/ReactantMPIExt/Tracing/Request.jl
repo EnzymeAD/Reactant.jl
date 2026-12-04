@@ -21,7 +21,11 @@ function Reactant.Ops.mlir_type(::Type{TracedRequest})
     return IR.Type(MLIR.API.enzymexlaCommMpiRequestTypeGet(IR.current_context()))
 end
 
-function Reactant.make_tracer(seen, @nospecialize(prev::MPI.Request), @nospecialize(path), mode; kwargs...)
+function Reactant.make_tracer(
+    seen, @nospecialize(prev::MPI.Request), @nospecialize(path), mode; kwargs...
+)
     # TODO check whether buffer is not nothing or check whether (1) that buffer is a `ConcreteRArray` and (2) has already been traced
-    error("`MPI.Request` cannot be used with Reactant; start the operation inside `@jit` instead.")
+    return error(
+        "`MPI.Request` cannot be used with Reactant; start the operation inside `@jit` instead.",
+    )
 end

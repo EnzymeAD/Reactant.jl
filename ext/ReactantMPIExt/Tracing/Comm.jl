@@ -30,7 +30,9 @@ function traced_type_inner(
     @nospecialize(runtime)
 )
     if mode == Reactant.ArrayToConcrete
-        D = traced_type_inner(Int64, seen, mode, Union{Int64,track_numbers}, ndevices, runtime)
+        D = traced_type_inner(
+            Int64, seen, mode, Union{Int64,track_numbers}, ndevices, runtime
+        )
         return Comm{D}
     end
     return T
@@ -83,7 +85,9 @@ end
 
 function make_tracer(seen, @nospecialize(prev::Comm), @nospecialize(path), mode; kwargs...)
     if mode == Reactant.ArrayToConcrete
-        data = make_tracer(seen, prev.data, Reactant.append_path(path, :data), mode; kwargs...)
+        data = make_tracer(
+            seen, prev.data, Reactant.append_path(path, :data), mode; kwargs...
+        )
         return Comm(data, prev.orig)
     end
     return Reactant.make_tracer_unknown(seen, prev, path, mode; kwargs...)
