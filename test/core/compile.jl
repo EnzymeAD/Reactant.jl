@@ -1,6 +1,8 @@
 using Reactant, Test, Enzyme, InteractiveUtils, FileCheck
 
-const RunningOnTPU = contains(string(Reactant.devices()[1]), "TPU")
+const RunningOnTPU = Reactant.XLA.platform_name(Reactant.XLA.default_backend()) == "tpu"
+const RunningOnJuliaCPU =
+    Reactant.XLA.platform_name(Reactant.XLA.default_backend()) == "julia-cpu"
 
 Base.sum(x::NamedTuple{(:a,),Tuple{T}}) where {T<:Reactant.TracedRArray} = (; a=sum(x.a))
 
@@ -490,7 +492,7 @@ end
     @test begin
         Reactant.XLA.cost_analysis(mul_comp) isa
         Reactant.MLIR.API.JLHloCostAnalysisProperties
-    end broken = RunningOnTPU
+    end broken = RunningOnTPU || RunningOnJuliaCPU
 end
 
 function fractional_idx(times, t)
@@ -619,10 +621,23 @@ end
     end
 end
 
+@testset "kernel cache debug options" begin
+    # https://github.com/EnzymeAD/Reactant.jl/issues/3845
+    kernel_cache_old = Reactant.PersistentCompileCache.KERNEL_CACHE_ENABLED[]
+    Reactant.PersistentCompileCache.KERNEL_CACHE_ENABLED[] = true
+    try
+        debug_options = Reactant.XLA.get_debug_options()
+        @test debug_options.xla_gpu_kernel_cache_file ==
+            Reactant.PersistentCompileCache.get_kernel_cache_path()
+    finally
+        Reactant.PersistentCompileCache.KERNEL_CACHE_ENABLED[] = kernel_cache_old
+    end
+end
+
 # FIXME: this has too many intermittent failures. Re-enable once fixed
 # @testset "compilation cache" begin
 #     if Reactant.PersistentCompileCache.autotune_cache_enabled() &&
-#         contains(string(Reactant.devices()[1]), "CUDA")
+#         Reactant.XLA.platform_name(Reactant.XLA.default_backend()) == "cuda"
 #         A = Reactant.to_rarray(Reactant.TestUtils.construct_test_array(Float32, 2, 5))
 #         B = Reactant.to_rarray(Reactant.TestUtils.construct_test_array(Float32, 5, 1000))
 #         @jit A * B

@@ -348,7 +348,11 @@ Base.@nospecializeinfer function compile_mlir!(
     cuda_sm_major = 0
     cuda_sm_minor = 0
 
-    if backend == "cpu" || backend == "tpu" || backend == "neuron" || backend == "trainium"
+    if backend == "cpu" ||
+        backend == "tpu" ||
+        backend == "neuron" ||
+        backend == "trainium" ||
+        backend == "julia-cpu"
         kern = "lower-kernel{backend=cpu},canonicalize"
         if backend == "tpu" || backend == "neuron" || backend == "trainium"
             jit = "lower-affine,$(OpenMP[] ? "convert-scf-to-openmp" : "convert-scf-to-cf"),convert-polygeist-to-llvm{backend=cpu preserve-xla-funcs=true},lower-jit,symbol-dce,strip-debuginfo"
@@ -441,27 +445,31 @@ Base.@nospecializeinfer function compile_mlir!(
     end
 
     blas_int_width = sizeof(BlasInt) * 8
-    lower_enzymexla_linalg_pass = join(
-        [
-            "lower-enzymexla-linalg{backend=$backend blas_int_width=$blas_int_width}",
-            "lower-enzymexla-blas{backend=$backend blas_int_width=$blas_int_width}",
-            "lower-enzymexla-lapack{backend=$backend blas_int_width=$blas_int_width}",
-        ],
-        ",",
-    )
+    lower_enzymexla_linalg_pass = let backend = backend == "julia-cpu" ? "cpu" : backend
+        join(
+            [
+                "lower-enzymexla-linalg{backend=$backend blas_int_width=$blas_int_width}",
+                "lower-enzymexla-blas{backend=$backend blas_int_width=$blas_int_width}",
+                "lower-enzymexla-lapack{backend=$backend blas_int_width=$blas_int_width}",
+            ],
+            ",",
+        )
+    end
     # cuDNN fused SDPA (__cudnn$fmha*) requires SM80 (Ampere) or newer; fall back
     # to StableHLO decomposition on older CUDA architectures (e.g. V100/T4).
     math_backend = if backend == "cuda" && cuda_sm_major < 8
         "cuda_sm$(cuda_sm_major)$(cuda_sm_minor)"
+    elseif backend == "julia-cpu"
+        "cpu"
     else
         backend
     end
     lower_enzymexla_math_pass = "lower-enzymexla-math{backend=$math_backend}"
     lower_comm_pass = if compile_options.comm_options.lowering_target === :jit
         if backend == "cuda"
-            "legalize-mpi-to-nccl, lower-comm-to-jit{mpi_request_width=$(MPI_REQUEST_WIDTH[])}"
+            "legalize-mpi-to-nccl,lower-comm-to-jit{mpi_request_width=$(MPI_REQUEST_WIDTH[])},reconcile-unrealized-casts"
         else
-            "lower-comm-to-jit{mpi_request_width=$(MPI_REQUEST_WIDTH[])}"
+            "lower-comm-to-jit{mpi_request_width=$(MPI_REQUEST_WIDTH[])},reconcile-unrealized-casts"
         end
     elseif compile_options.comm_options.lowering_target === :ffi
         "lower-comm-to-stablehlo"
@@ -486,7 +494,7 @@ Base.@nospecializeinfer function compile_mlir!(
     # gpu_wrappers run on XLA's stream and are lowered to kernel launches; on the host, the
     # jit lowering compiles its parallel loops directly.
     kernelad_post_enzyme_passes = if kernelad_gpu
-        "lower-affine-atomic-rmw,canonicalize,jit-region-to-jit-call,lower-affine,convert-parallel-to-gpu1,symbol-dce,gpu-kernel-outlining,canonicalize,symbol-dce,convert-parallel-to-gpu2,lower-aligned-affine-accesses,lower-affine,parallel-serialization,symbol-dce,canonicalize,symbol-dce,arith-raise"
+        "lower-affine-atomic-rmw,canonicalize,jit-region-to-jit-call,lower-affine,convert-parallel-to-gpu1{block-size=256},symbol-dce,gpu-kernel-outlining,canonicalize,symbol-dce,convert-parallel-to-gpu2,lower-aligned-affine-accesses,lower-affine,parallel-serialization,symbol-dce,canonicalize,symbol-dce,arith-raise"
     else
         "lower-affine-atomic-rmw,canonicalize,jit-region-to-jit-call,symbol-dce,canonicalize,arith-raise"
     end

@@ -244,9 +244,17 @@ function mpi_send(buffer::Value, dest::Value, tag::Value, comm::Value; location=
     )
 end
 
-function mpi_wait(request::Value; location=Location())
-    op_ty_results = IR.Type[]
-    operands = Value[request,]
+"""
+`mpi_wait`
+
+It takes an input buffer and a request, and produces an output buffer that aliases the input buffer.
+This is required for guarding the use of the buffer after the wait, since using or freeing the buffer is not guaranteed to be valid before the wait operation.
+"""
+function mpi_wait(
+    request::Value, buffer::Value; aliasedBuffer::IR.Type, location=Location()
+)
+    op_ty_results = IR.Type[aliasedBuffer,]
+    operands = Value[request, buffer]
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[]
@@ -263,9 +271,20 @@ function mpi_wait(request::Value; location=Location())
     )
 end
 
-function mpi_waitall(requests::Vector{Value}; location=Location())
-    op_ty_results = IR.Type[]
-    operands = Value[requests...,]
+"""
+`mpi_waitall`
+
+It takes multiple input buffers and requests, and produces multiple output buffers that alias the input buffers.
+This is required for guarding the use of the buffers after the wait, since using or freeing the buffers is not guaranteed to be valid before the wait operation.
+"""
+function mpi_waitall(
+    requests::Vector{Value},
+    buffers::Vector{Value};
+    aliasedBuffers::Vector{IR.Type},
+    location=Location(),
+)
+    op_ty_results = IR.Type[aliasedBuffers...,]
+    operands = Value[requests..., buffers...]
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[]

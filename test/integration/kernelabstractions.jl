@@ -355,3 +355,21 @@ end
         end
     end
 end
+
+@kernel function fill_linear_indices_kernel!(out)
+    I = @index(Global, Cartesian)
+    @inbounds out[I] = LinearIndices(out)[I]
+end
+
+function fill_linear_indices!(out)
+    fill_linear_indices_kernel!(get_backend(out), (49, 20))(out; ndrange=size(out))
+    return out
+end
+
+@testset "Raised 4D kernel with partial workgroups" begin
+    # The workgroup does not divide the ndrange, so the kernel checks `I in ndrange`.
+    # With the NVPTX target machine that check stayed a loop which could not be raised.
+    out = Reactant.to_rarray(zeros(Int32, 49, 44, 15, 2))
+    @jit raise = true raise_first = true fill_linear_indices!(out)
+    @test vec(Array(out)) == 1:length(out)
+end

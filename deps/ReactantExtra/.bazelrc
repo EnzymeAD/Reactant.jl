@@ -15,7 +15,7 @@ common --noincompatible_enable_cc_toolchain_resolution
 common --@rules_ml_toolchain//common:enable_hermetic_cc=False
 common --repo_env USE_HERMETIC_CC_TOOLCHAIN=0
 common --experimental_repo_remote_exec
-common --cxxopt=-std=c++17 --host_cxxopt=-std=c++17
+common --cxxopt=-std=c++20 --host_cxxopt=-std=c++20
 common --cxxopt=-w --host_cxxopt=-w
 common --define=grpc_no_ares=true
 common --noenable_bzlmod
@@ -63,7 +63,7 @@ common:cuda12 --config=cuda_static
 common:cuda12 --repo_env=HERMETIC_CUDA_VERSION="12.9.1"
 common:cuda12 --repo_env=HERMETIC_CUDNN_VERSION="9.21.0"
 common:cuda12 --repo_env=HERMETIC_NVSHMEM_VERSION="3.3.9"
-common:cuda12 --repo_env=HERMETIC_NCCL_VERSION="2.28.9"
+common:cuda12 --repo_env=HERMETIC_NCCL_VERSION="2.30.7"
 # "sm" means we emit only cubin, which is forward compatible within a GPU generation.
 # "compute" means we emit both cubin and PTX, which is larger but also forward compatible to future GPU generations.
 common:cuda12 --repo_env HERMETIC_CUDA_COMPUTE_CAPABILITIES="sm_60,sm_70,sm_80,sm_90,sm_100,compute_120"
@@ -76,7 +76,7 @@ common:cuda13 --@rules_ml_toolchain//common:link_cudnn_static_libs=true
 common:cuda13 --repo_env=HERMETIC_CUDA_VERSION="13.1.1"
 common:cuda13 --repo_env=HERMETIC_CUDNN_VERSION="9.21.0"
 common:cuda13 --repo_env=HERMETIC_NVSHMEM_VERSION="3.3.20"
-common:cuda13 --repo_env=HERMETIC_NCCL_VERSION="2.28.9"
+common:cuda13 --repo_env=HERMETIC_NCCL_VERSION="2.30.7"
 # "sm" means we emit only cubin, which is forward compatible within a GPU generation.
 # "compute" means we emit both cubin and PTX, which is larger but also forward compatible to future GPU generations.
 common:cuda13 --repo_env HERMETIC_CUDA_COMPUTE_CAPABILITIES="sm_75,sm_80,sm_90,sm_100,compute_120"

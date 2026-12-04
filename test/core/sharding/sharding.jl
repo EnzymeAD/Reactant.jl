@@ -1,7 +1,7 @@
 using Reactant, Test, Enzyme, FileCheck
 
 const addressable_devices = Reactant.addressable_devices()
-const RunningOnTPU = contains(string(Reactant.devices()[1]), "TPU")
+const RunningOnTPU = Reactant.XLA.platform_name(Reactant.XLA.default_backend()) == "tpu"
 
 function fn_test1(x)
     y = x .+ x
@@ -20,6 +20,78 @@ end
 @testset "Device Addressability" begin
     for d in Reactant.devices()
         @test Reactant.XLA.is_addressable(d) isa Bool
+    end
+end
+
+@testset "copyto! with sharded arrays (#3844)" begin
+    if length(addressable_devices) ≥ 2
+        mesh = Sharding.Mesh(reshape(Reactant.devices()[1:2], 2, 1), (:x, :y))
+        sharding = Sharding.DimsSharding(mesh, (1, 2), (:x, :y))
+        data = reshape(collect(1.0:32.0), 8, 4, 1)
+
+        @testset "host -> device" begin
+            c = Reactant.to_rarray(zeros(8, 4, 1); sharding)
+            @test copyto!(c, data) === c
+            @test Array(c) == data
+            @test @jit(sum(c)) ≈ sum(data)
+
+            c = Reactant.to_rarray(zeros(8, 4, 1); sharding)
+            c .= data
+            @test Array(c) == data
+
+            c = Reactant.to_rarray(zeros(8, 4, 1); sharding)
+            view(c, 2:7, 2:3, 1:1) .= data[2:7, 2:3, 1:1]
+            expected = zeros(8, 4, 1)
+            expected[2:7, 2:3, 1:1] .= data[2:7, 2:3, 1:1]
+            @test Array(c) == expected
+        end
+
+        @testset "device -> host" begin
+            c = Reactant.to_rarray(data; sharding)
+            @test Array(c) == data
+        end
+
+        # `copyto!` with offsets is only supported for `ConcretePJRTArray`s, and
+        # `copyto!(::Array, ::ConcreteIFRTArray)` only supports single-shard arrays
+        if Reactant.to_rarray(data; sharding) isa ConcretePJRTArray
+            mesh2 = Sharding.Mesh([0 1;], ("x", "y"))
+            host = collect(101.0:140.0)
+
+            @testset "offsets: $name" for (name, sh) in (
+                ("dim 1", sharding),
+                ("dim 2", Sharding.NamedSharding(mesh2, (nothing, "y", nothing))),
+                ("replicated", Sharding.NamedSharding(mesh2, (nothing, nothing, nothing))),
+            )
+                # (dest offset, src offset, length): the whole array, ranges spanning
+                # all shards, and ranges only overlapping some of the shards
+                @testset "doffs=$doffs soffs=$soffs n=$n" for (doffs, soffs, n) in (
+                    (1, 1, 32),
+                    (5, 3, 10),
+                    (1, 1, 3),
+                    (6, 2, 3),
+                    (30, 7, 3),
+                    (17, 9, 16),
+                    (2, 1, 30),
+                )
+                    c = Reactant.to_rarray(data; sharding=sh)
+                    expected = copy(data)
+                    copyto!(expected, doffs, host, soffs, n)
+                    @test copyto!(c, doffs, host, soffs, n) === c
+                    @test Array(c) == expected
+
+                    c = Reactant.to_rarray(data; sharding=sh)
+                    expected = copy(host)
+                    copyto!(expected, doffs, vec(data), soffs, n)
+                    @test copyto!(copy(host), doffs, c, soffs, n) == expected
+                    @test Array(c) == data
+                end
+
+                c = Reactant.to_rarray(data; sharding=sh)
+                @test copyto!(zeros(8, 4, 1), c) == data
+            end
+        end
+    else
+        @warn "Not enough addressable devices to run sharding tests"
     end
 end
 
@@ -319,21 +391,21 @@ end
 # https://github.com/openxla/xla/blob/96d6678053d867099a42be9001c49b2ed7111afd/xla/hlo/ir/tile_assignment.h#L53-L68
 @testset "Device List from Iota Tile" begin
     @test Reactant.XLA.generate_device_list_from_iota_tile(
-        [4, 4, 1],        #=tile_assignment_dimensions=#
-        [4, 2, 2],        #=iota_reshape_dims=#
-        [1, 2, 3],        #=iota_transpose_perm=#
+        [4, 4, 1], #=tile_assignment_dimensions=#
+        [4, 2, 2], #=iota_reshape_dims=#
+        [1, 2, 3], #=iota_transpose_perm=#
     ) == collect(0:15)
 
     @test Reactant.XLA.generate_device_list_from_iota_tile(
-        [4, 4, 1],        #=tile_assignment_dimensions=#
-        [4, 2, 2],        #=iota_reshape_dims=#
-        [2, 1, 3],        #=iota_transpose_perm=#
+        [4, 4, 1], #=tile_assignment_dimensions=#
+        [4, 2, 2], #=iota_reshape_dims=#
+        [2, 1, 3], #=iota_transpose_perm=#
     ) == [0, 1, 4, 5, 8, 9, 12, 13, 2, 3, 6, 7, 10, 11, 14, 15]
 
     @test Reactant.XLA.generate_device_list_from_iota_tile(
-        [2, 4],        #=tile_assignment_dimensions=#
-        [4, 2],        #=iota_reshape_dims=#
-        [2, 1],        #=iota_transpose_perm=#
+        [2, 4], #=tile_assignment_dimensions=#
+        [4, 2], #=iota_reshape_dims=#
+        [2, 1], #=iota_transpose_perm=#
     ) == [0, 2, 4, 6, 1, 3, 5, 7]
 end
 
@@ -374,6 +446,43 @@ end
         @test z_ra_arr ≈ Array(z_ra2)
         @test y_ra_final[1:2, 1:2] ≈ y_ra_arr[1:2, 1:2]
         @test all(y_ra_final[1:2, 1:2] .== 1)
+    else
+        @warn "Not enough addressable devices to run sharding tests"
+    end
+end
+
+struct ShardedResultWrapper3844{A}
+    x::A
+end
+
+wrapped_add_one(w) = ShardedResultWrapper3844(w.x .+ 1)
+
+@testset "Struct results wrapping sharded arrays (#3844)" begin
+    if length(addressable_devices) ≥ 2
+        mesh = Sharding.Mesh(reshape(Reactant.devices()[1:2], 2, 1), (:x, :y))
+        sharding = Sharding.DimsSharding(mesh, (1, 2), (:x, :y))
+        data = reshape(collect(1.0:32.0), 8, 4, 1)
+
+        @testset "custom struct" begin
+            w = ShardedResultWrapper3844(Reactant.to_rarray(data; sharding))
+            res = @jit wrapped_add_one(w)
+            @test res isa ShardedResultWrapper3844
+            @test typeof(res.x) == typeof(w.x)
+            @test Array(res.x) == data .+ 1
+            @test Array(w.x) == data
+        end
+
+        @testset "broadcast between views" begin
+            a = Reactant.to_rarray(zeros(8, 4, 1); sharding)
+            b = Reactant.to_rarray(data; sharding)
+            view(a, 2:7, 2:3, 1:1) .= view(b, 2:7, 2:3, 1:1)
+
+            expected = zeros(8, 4, 1)
+            expected[2:7, 2:3, 1:1] .= data[2:7, 2:3, 1:1]
+            @test Array(a) == expected
+            @test Array(b) == data
+            @test typeof(a) == typeof(b)
+        end
     else
         @warn "Not enough addressable devices to run sharding tests"
     end
