@@ -222,6 +222,27 @@ function traced_setfield_buffer!(
     return traced_setfield!(obj, field, cval, path)
 end
 
+function substitute_type_parameters(@nospecialize(T), subs::IdDict{Any,Any})
+    haskey(subs, T) && return subs[T]
+    (T isa DataType && !isempty(T.parameters)) || return T
+    params = Any[substitute_type_parameters(p, subs) for p in T.parameters]
+    all(((p, q),) -> p === q, zip(params, T.parameters)) && return T
+    return Core.apply_type(T.name.wrapper, params...)
+end
+
+# Equivalent to `Expr(:new, T, elems...)`, except that if a field value doesn't match the
+# declared field type, the type parameters of `T` are updated to the types of the values.
+function new_struct_with_updated_type(@nospecialize(T::DataType), @nospecialize(elems...))
+    subs = IdDict{Any,Any}()
+    for (i, elem) in enumerate(elems)
+        FT = fieldtype(T, i)
+        elem isa FT || (subs[FT] = Core.Typeof(elem))
+    end
+    T2 = isempty(subs) ? T : substitute_type_parameters(T, subs)
+    flds = Any[elems...]
+    return ccall(:jl_new_structv, Any, (Any, Ptr{Any}, UInt32), T2, flds, length(flds))
+end
+
 Base.@nospecializeinfer function create_result(
     @nospecialize(tocopy),
     @nospecialize(path::Tuple),
@@ -267,7 +288,14 @@ Base.@nospecializeinfer function create_result(
             push!(elems, ev)
         end
 
-        result = Expr(:new, T, elems...)
+        if path_to_shard_info === nothing
+            result = Expr(:new, T, elems...)
+        else
+            # `tocopy` was built without sharding information, so the types of its fields
+            # (and hence its type parameters) can differ from those of the results, e.g.
+            # `ConcretePJRTArray{T,N,1}` vs. the sharded `ConcretePJRTArray{T,N,D}`.
+            result = :($(new_struct_with_updated_type)($T, $(elems...)))
+        end
 
         push!(
             resultgen_code,
