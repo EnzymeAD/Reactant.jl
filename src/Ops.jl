@@ -2202,7 +2202,7 @@ end
 @noinline function scatter(
     f::F,
     dest::Vector{<:TracedRArray{T,N}},
-    scatter_indices::TracedRArray{Int64},
+    scatter_indices::TracedRArray,
     updates::Vector{<:TracedRArray{T}};
     location=mlir_stacktrace("scatter", @__FILE__, @__LINE__),
     kwargs...,
