@@ -621,6 +621,19 @@ end
     end
 end
 
+@testset "kernel cache debug options" begin
+    # https://github.com/EnzymeAD/Reactant.jl/issues/3845
+    kernel_cache_old = Reactant.PersistentCompileCache.KERNEL_CACHE_ENABLED[]
+    Reactant.PersistentCompileCache.KERNEL_CACHE_ENABLED[] = true
+    try
+        debug_options = Reactant.XLA.get_debug_options()
+        @test debug_options.xla_gpu_kernel_cache_file ==
+            Reactant.PersistentCompileCache.get_kernel_cache_path()
+    finally
+        Reactant.PersistentCompileCache.KERNEL_CACHE_ENABLED[] = kernel_cache_old
+    end
+end
+
 # FIXME: this has too many intermittent failures. Re-enable once fixed
 # @testset "compilation cache" begin
 #     if Reactant.PersistentCompileCache.autotune_cache_enabled() &&
