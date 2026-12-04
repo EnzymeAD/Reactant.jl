@@ -451,69 +451,53 @@ end
 
 # CPU backend failure:
 #
-# Since received buffers come out of the Irecv! (not the Wait), the reads in the second
+# previously: Since received buffers come out of the Irecv! (not the Wait), the reads in the second
 # exchange can run before the first exchange's Waits complete.
 # fuse-jit{dag=true adjacent=false} doesn't fix this - since there are other MPI calls
 # between each dag-connected pair, Irecvs and Waits don't fuse.
 #
-# NOT Fixed with Wait/Waitall returning buffer
-#
-# Also breaks with the NCCL backend, in two stages:
-#
-# 1. Compile error ("mpi.wait is not in a form supported by MPI-to-NCCL legalization").
-#    The problem is overlapping request scopes, which we don't support:
-#    legalize-mpi-to-nccl's FoldMpiWaitOp only folds an Isend/Irecv! + Wait pair into a
-#    blocking send/recv when no other comm op sits between the request producer and its
-#    Wait. Here all four requests are posted before any Wait, so every Wait has other comm
-#    ops in between and none of them fold. Folding them one at a time would be wrong anyway:
-#    the first Irecv! would become a blocking recv ahead of every send, and both ranks would
-#    deadlock. Overlapping requests have to lower to a single nccl.group, which only
-#    FoldMpiWaitallOp builds. A possible fix is to merge runs of adjacent Waits into one
-#    Waitall before folding.
-#
-# 2. Once that's fixed, expect wrong results for the same reason as the test below: tags are
-#    dropped, and NCCL pairs west1/east1 with the peer's sends by posting order, so the halos
-#    come out swapped.
-#
-# Worth keeping both this test and the one below so the Wait and Waitall lowerings are both
-# covered
-# @testset "Isend / Irecv! / Wait - chained two-sided exchanges" begin
-#     comm = MPI.COMM_WORLD
-#     rank = MPI.Comm_rank(comm)
-#     peer = 1 - rank
-#
-#     # Post both receives, then both sends, then wait on each request separately
-#     function two_sided_exchange!(send_west, send_east, recv_west, recv_east, tag)
-#         recv_west_req = MPI.Irecv!(recv_west, peer, tag, comm)
-#         recv_east_req = MPI.Irecv!(recv_east, peer, tag + 1, comm)
-#         send_west_req = MPI.Isend(send_west, peer, tag + 1, comm)
-#         send_east_req = MPI.Isend(send_east, peer, tag, comm)
-#         MPI.Wait(recv_west_req)
-#         MPI.Wait(send_west_req)
-#         MPI.Wait(recv_east_req)
-#         MPI.Wait(send_east_req)
-#         return nothing
-#     end
-#
-#     # The second exchange sends what the first one received
-#     function chained_two_sided_exchanges!(x, west1, east1, west2, east2)
-#         two_sided_exchange!(x, x .+ 10, west1, east1, 10)
-#         two_sided_exchange!(west1 .+ 1, east1 .+ 1, west2, east2, 20)
-#         return nothing
-#     end
-#
-#     x = ConcreteRArray(fill(Float64(rank + 1), 5))
-#     west1, east1, west2, east2 = (ConcreteRArray(zeros(5)) for _ in 1:4)
-#
-#     @jit sync = true chained_two_sided_exchanges!(x, west1, east1, west2, east2)
-#
-#     @test Array(west1) == fill(peer + 11.0, 5)
-#     @test Array(east1) == fill(peer + 1.0, 5)
-#     @test Array(west2) == fill(rank + 2.0, 5)
-#     @test Array(east2) == fill(rank + 12.0, 5)
-#
-#     MPI.Barrier(comm)
-# end
+# now: NOT Fixed with Wait/Waitall returning buffer...why???
+if RUN_CPU_MPI_TESTS
+    @testset "Isend / Irecv! / Wait - chained two-sided exchanges" begin
+        # comm = MPI.COMM_WORLD
+        # rank = MPI.Comm_rank(comm)
+        # peer = 1 - rank
+        #
+        # # Post both receives, then both sends, then wait on each request separately
+        # function two_sided_exchange!(send_west, send_east, recv_west, recv_east, tag)
+        #     recv_west_req = MPI.Irecv!(recv_west, peer, tag, comm)
+        #     recv_east_req = MPI.Irecv!(recv_east, peer, tag + 1, comm)
+        #     send_west_req = MPI.Isend(send_west, peer, tag + 1, comm)
+        #     send_east_req = MPI.Isend(send_east, peer, tag, comm)
+        #     MPI.Wait(recv_west_req)
+        #     MPI.Wait(send_west_req)
+        #     MPI.Wait(recv_east_req)
+        #     MPI.Wait(send_east_req)
+        #     return nothing
+        # end
+        #
+        # # The second exchange sends what the first one received
+        # function chained_two_sided_exchanges!(x, west1, east1, west2, east2)
+        #     two_sided_exchange!(x, x .+ 10, west1, east1, 10)
+        #     two_sided_exchange!(west1 .+ 1, east1 .+ 1, west2, east2, 20)
+        #     return nothing
+        # end
+        #
+        # x = ConcreteRArray(fill(Float64(rank + 1), 5))
+        # west1, east1, west2, east2 = (ConcreteRArray(zeros(5)) for _ in 1:4)
+        #
+        # @jit sync = true chained_two_sided_exchanges!(x, west1, east1, west2, east2)
+
+        @test_skip Array(west1) == fill(peer + 11.0, 5)
+        @test_skip Array(east1) == fill(peer + 1.0, 5)
+        @test_skip Array(west2) == fill(rank + 2.0, 5)
+        @test_skip Array(east2) == fill(rank + 12.0, 5)
+
+        # MPI.Barrier(comm)
+    end
+elseif RUN_GPU_MPI_TESTS
+    # We don't support overlapping request scopes on nccl
+end
 
 # CPU backend: Stresses that ops that act on the received buffer aren't hoisted 
 # above the mpi.waitall.
