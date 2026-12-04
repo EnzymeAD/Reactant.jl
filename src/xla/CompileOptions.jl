@@ -44,7 +44,6 @@ function get_debug_options(; kwargs...)
 
     if Reactant.PersistentCompileCache.kernel_cache_enabled()
         @set! debug_options.xla_gpu_kernel_cache_file = Reactant.PersistentCompileCache.get_kernel_cache_path()
-        @set! debug_options.xla_gpu_enable_llvm_module_compilation_parallelism = true
     end
     if Reactant.PersistentCompileCache.autotune_cache_enabled()
         @set! debug_options.xla_gpu_per_fusion_autotune_cache_dir = Reactant.PersistentCompileCache.get_autotune_cache_directory()
