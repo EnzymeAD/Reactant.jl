@@ -339,7 +339,6 @@ end
     end
 end
 
-
 # @testset "Request through control-flow" begin
 #     comm = MPI.COMM_WORLD
 #     rank = MPI.Comm_rank(comm)
@@ -406,7 +405,6 @@ end
         end
     end
 end
-
 
 # Motivation: to stress the CPU backend. Ensures that ops (stablehlo.add in this case)
 # that act on the received buffer aren't hoisted above mpi.waitall.
