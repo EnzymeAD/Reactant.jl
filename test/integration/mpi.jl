@@ -442,7 +442,9 @@ end
     MPI.Barrier(comm)
 end
 
-# CPU backend failure: See #3894
+# Motivation: to stress the CPU backend. Ensures that ops (stablehlo.add in this case)
+# that act on the received buffers aren't hoisted above an mpi.wait
+# Currently failing: See #3894
 if RUN_CPU_MPI_TESTS
     @testset "Isend / Irecv! / Wait - chained two-sided exchanges" begin
         # comm = MPI.COMM_WORLD
