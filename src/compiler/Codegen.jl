@@ -222,6 +222,19 @@ function traced_setfield_buffer!(
     return traced_setfield!(obj, field, cval, path)
 end
 
+# The concrete results are constructed without sharding information, so the device count
+# of any `ConcretePJRTArray{T,N,1}` / `ConcretePJRTNumber{T,1}` appearing in the type
+# parameters of a wrapper type can differ from that of the sharded result. Drop the device
+# count from those parameters so that the wrapper can hold the sharded result.
+function drop_pjrt_device_count(@nospecialize(T))
+    (T isa DataType && !isempty(T.parameters)) || return T
+    T <: ConcretePJRTArray && return ConcretePJRTArray{T.parameters[1],T.parameters[2]}
+    T <: ConcretePJRTNumber && return ConcretePJRTNumber{T.parameters[1]}
+    params = Any[drop_pjrt_device_count(p) for p in T.parameters]
+    all(((p, q),) -> p === q, zip(params, T.parameters)) && return T
+    return Core.apply_type(T.name.wrapper, params...)
+end
+
 Base.@nospecializeinfer function create_result(
     @nospecialize(tocopy),
     @nospecialize(path::Tuple),
@@ -240,6 +253,7 @@ Base.@nospecializeinfer function create_result(
     end
 
     T = Core.Typeof(tocopy)
+    path_to_shard_info === nothing || (T = drop_pjrt_device_count(T))
 
     args = (
         result_stores,

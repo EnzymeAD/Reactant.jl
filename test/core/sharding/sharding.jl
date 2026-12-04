@@ -379,6 +379,43 @@ end
     end
 end
 
+struct ShardedResultWrapper3844{A}
+    x::A
+end
+
+wrapped_add_one(w) = ShardedResultWrapper3844(w.x .+ 1)
+
+@testset "Struct results wrapping sharded arrays (#3844)" begin
+    if length(addressable_devices) ≥ 2
+        mesh = Sharding.Mesh(reshape(Reactant.devices()[1:2], 2, 1), (:x, :y))
+        sharding = Sharding.DimsSharding(mesh, (1, 2), (:x, :y))
+        data = reshape(collect(1.0:32.0), 8, 4, 1)
+
+        @testset "custom struct" begin
+            w = ShardedResultWrapper3844(Reactant.to_rarray(data; sharding))
+            res = @jit wrapped_add_one(w)
+            @test res isa ShardedResultWrapper3844
+            @test typeof(res.x) == typeof(w.x)
+            @test Array(res.x) == data .+ 1
+            @test Array(w.x) == data
+        end
+
+        @testset "broadcast between views" begin
+            a = Reactant.to_rarray(zeros(8, 4, 1); sharding)
+            b = Reactant.to_rarray(data; sharding)
+            view(a, 2:7, 2:3, 1:1) .= view(b, 2:7, 2:3, 1:1)
+
+            expected = zeros(8, 4, 1)
+            expected[2:7, 2:3, 1:1] .= data[2:7, 2:3, 1:1]
+            @test Array(a) == expected
+            @test Array(b) == data
+            @test typeof(a) == typeof(b)
+        end
+    else
+        @warn "Not enough addressable devices to run sharding tests"
+    end
+end
+
 @testset "Bad Codegen for Resharded Inputs: #1027" begin
     if length(addressable_devices) ≥ 12 && Reactant.XLA.runtime() isa Val{:IFRT}
         x_ra = Reactant.to_rarray(
