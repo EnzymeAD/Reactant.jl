@@ -23,6 +23,55 @@ end
     end
 end
 
+@testset "copyto! with sharded arrays (#3844)" begin
+    if length(addressable_devices) ≥ 2
+        mesh = Sharding.Mesh(reshape(Reactant.devices()[1:2], 2, 1), (:x, :y))
+        sharding = Sharding.DimsSharding(mesh, (1, 2), (:x, :y))
+        data = reshape(collect(1.0:32.0), 8, 4, 1)
+
+        @testset "host -> device" begin
+            c = Reactant.to_rarray(zeros(8, 4, 1); sharding)
+            @test copyto!(c, data) === c
+            @test Array(c) == data
+            @test @jit(sum(c)) ≈ sum(data)
+
+            c = Reactant.to_rarray(zeros(8, 4, 1); sharding)
+            c .= data
+            @test Array(c) == data
+
+            c = Reactant.to_rarray(zeros(8, 4, 1); sharding)
+            view(c, 2:7, 2:3, 1:1) .= data[2:7, 2:3, 1:1]
+            expected = zeros(8, 4, 1)
+            expected[2:7, 2:3, 1:1] .= data[2:7, 2:3, 1:1]
+            @test Array(c) == expected
+
+            c = Reactant.to_rarray(zeros(8, 4, 1); sharding)
+            if c isa ConcretePJRTArray
+                copyto!(c, 5, vec(data), 3, 10)
+                expected = zeros(8, 4, 1)
+                copyto!(expected, 5, vec(data), 3, 10)
+                @test Array(c) == expected
+            end
+        end
+
+        @testset "device -> host" begin
+            c = Reactant.to_rarray(data; sharding)
+            @test Array(c) == data
+
+            # `copyto!(::Array, ::ConcreteIFRTArray)` only supports single-shard arrays
+            if c isa ConcretePJRTArray
+                @test copyto!(zeros(8, 4, 1), c) == data
+
+                expected = zeros(40)
+                copyto!(expected, 3, vec(data), 2, 20)
+                @test copyto!(zeros(40), 3, c, 2, 20) == expected
+            end
+        end
+    else
+        @warn "Not enough addressable devices to run sharding tests"
+    end
+end
+
 @testset "Sharding Across 2 Devices" begin
     if length(addressable_devices) ≥ 2
         mesh = Sharding.Mesh([0 1;], ("x", "y"))

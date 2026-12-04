@@ -744,8 +744,14 @@ function Base.copyto!(
     @boundscheck checkbounds(dest, doffs:(doffs + n - 1))
     @boundscheck checkbounds(src, soffs:(soffs + n - 1))
 
+    if length(src.data) != 1
+        # Sharded array: each buffer only holds a slice of the array, so gather all
+        # the shards on the host first.
+        copyto!(dest, doffs, convert(Array, src), soffs, n)
+        return dest
+    end
+
     client = XLA.client(src)
-    @assert length(src.data) == 1
     src_async = src.data[1]
     src_sync = src_async.buffer
     wait(src_async)
@@ -779,7 +785,38 @@ function Base.copyto!(
     @boundscheck checkbounds(src, soffs:(soffs + n - 1))
 
     client = XLA.client(dest)
-    dest_async = dest.data[1]
+
+    if length(dest.data) != 1
+        # Sharded array: each buffer only holds a slice of the array, so writing `n`
+        # elements into the first buffer would overrun it. Split the host data across
+        # the shards instead.
+        if doffs == 1 && n == length(dest)
+            host = reshape(src[soffs:(soffs + n - 1)], size(dest))
+        else
+            # Partial update: merge with the current contents on the host.
+            host = collect(convert(Array, dest))
+            copyto!(host, doffs, src, soffs, n)
+        end
+        slices = dest.sharding.device_to_array_slices
+        @assert length(slices) == length(dest.data)
+        for (dest_async, slice) in zip(dest.data, slices)
+            # An empty slice means that the whole array is replicated on this device.
+            chunk = length(slice) == 0 ? host : host[slice...]
+            unsafe_copyto_pjrt_buffer!(client, dest_async, chunk, 1, 1, length(chunk))
+        end
+        return dest
+    end
+
+    unsafe_copyto_pjrt_buffer!(client, dest.data[1], src, soffs, doffs, n)
+    return dest
+end
+
+# Copies `n` elements of `src` (starting at `soffs`) into the single PJRT buffer `dest_async`
+# (starting at element `doffs`). The caller must ensure the range fits in the buffer.
+function unsafe_copyto_pjrt_buffer!(
+    client, dest_async, src::Array{T}, soffs::Int64, doffs::Int64, n::Int64
+) where {T}
+    n == 0 && return nothing
     dest_sync = dest_async.buffer
     wait(dest_async)
 
@@ -803,7 +840,7 @@ function Base.copyto!(
         dest_sync.buffer = new_buffer[]
     end
 
-    return dest
+    return nothing
 end
 
 function Base.copyto!(
