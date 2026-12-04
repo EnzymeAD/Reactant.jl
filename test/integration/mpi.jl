@@ -339,45 +339,50 @@ end
     end
 end
 
-# @testset "Request through control-flow" begin
-#     comm = MPI.COMM_WORLD
-#     rank = MPI.Comm_rank(comm)
-#     tag = 42
+@testset "Request through control-flow" begin
+    comm = MPI.COMM_WORLD
+    rank = MPI.Comm_rank(comm)
+    tag = 42
 
-#     # the request crosses the `while` boundary: created before the loop, waited and
-#     # recreated inside the loop body, and waited after the loop
-#     function IsendIrecvWhileWait!(send_buf, recv_buf)
-#         if rank == 0
-#             req = MPI.Isend(send_buf, 1, tag, comm)
-#             @trace for i in 1:3
-#                 MPI.Wait(req)
-#                 req = MPI.Isend(send_buf, 1, tag, comm)
-#             end
-#             MPI.Wait(req)
-#         elseif rank == 1
-#             req = MPI.Irecv!(recv_buf, 0, tag, comm)
-#             @trace for i in 1:3
-#                 MPI.Wait(req)
-#                 req = MPI.Irecv!(recv_buf, 0, tag, comm)
-#             end
-#             MPI.Wait(req)
-#         end
-#         return nothing
-#     end
+    # the request crosses the `while` boundary
+    function IsendIrecvWhileWait!(send_buf, recv_buf)
+        if rank == 0
+            req = MPI.Isend(send_buf, 1, tag, comm)
+            @trace for i in 1:3
+                MPI.Wait(req)
+                send_buf .+= one(eltype(send_buf))
+                req = MPI.Isend(send_buf, 1, tag, comm)
+            end
+            MPI.Wait(req)
+        elseif rank == 1
+            acc = zero(recv_buf)
+            req = MPI.Irecv!(recv_buf, 0, tag, comm)
+            @trace for i in 1:3
+                MPI.Wait(req)
+                acc .+= recv_buf
+                req = MPI.Irecv!(recv_buf, 0, tag, comm)
+            end
+            MPI.Wait(req)
+            acc .+= recv_buf
+            return acc
+        end
+        return nothing
+    end
 
-#     for T in DATATYPES
-#         @testset "Type: $T" begin
-#             send_buf = ConcreteRArray(ones(T, 5))
-#             recv_buf = ConcreteRArray(zeros(T, 5))
+    send_buf = ConcreteRArray(ones(Float32, 5))
+    recv_buf = ConcreteRArray(zeros(Float32, 5))
 
-#             @jit sync = true IsendIrecvWhileWait!(send_buf, recv_buf)
+    acc = @jit sync = true IsendIrecvWhileWait!(send_buf, recv_buf)
 
-#             rank == 1 && @test recv_buf == send_buf
+    if rank == 0
+        @test Array(send_buf) == fill(Float32(4), 5)
+    elseif rank == 1
+        @test Array(recv_buf) == fill(Float32(4), 5)
+        @test Array(acc) == fill(Float32(1 + 2 + 3 + 4), 5)
+    end
 
-#             MPI.Barrier(comm)
-#         end
-#     end
-# end
+    MPI.Barrier(comm)
+end
 
 @testset "Bcast!" begin
     comm = MPI.COMM_WORLD
