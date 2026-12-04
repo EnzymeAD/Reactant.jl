@@ -117,47 +117,43 @@ end
     # Operations that only work with integer/boolean types
     integer_bool_ops = Set([MPI.LAND, MPI.LOR, MPI.LXOR, MPI.BAND, MPI.BOR, MPI.BXOR])
 
-    for (opname, op) in ALLREDUCE_OPERATIONS
-        @testset "$opname" begin
-            for T in DATATYPES
-                # Skip some invalid combinations of T and op
-                # only relevant if RUN_CPU_MPI_TESTS
-                if op in integer_bool_ops && !(T <: Integer || T <: Bool)
-                    continue
-                end
-
-                @testset "Type: $T" begin
-                    # use rank-dependent values so the reduction is non-trivial
-                    sendbuf = fill(T === Bool ? true : T(rank + 1), 5)
-
-                    # try block catches any invalid combinations we missed above,
-                    # depending on mpi implem
-                    expected = try
-                        MPI.Allreduce(sendbuf, op, comm)
-                    catch
-                        continue
-                    end
-
-                    rsendbuf = ConcreteRArray(sendbuf)
-                    rrecvbuf = ConcreteRArray(zeros(T, 5))
-                    result = @jit sync = true MPI.Allreduce!(rsendbuf, rrecvbuf, op, comm)
-
-                    # # *debug*
-                    # println("""MPI rank $(rank) datatype=$T, op=$opname
-                    #            sendbuf = $(sendbuf)
-                    #            result = $(Array(result))
-                    #            rrecvbuf = $(Array(rrecvbuf))
-                    #            expected = $(expected)""")
-
-                    @test Array(result) == expected
-                    @test Array(rrecvbuf) == expected
-
-                    rrecvbuf = ConcreteRArray(zeros(T, 5))
-                    result = @jit sync = true MPI.Allreduce!(rsendbuf, rrecvbuf, op, rcomm)
-                    @test Array(result) == expected
-                    @test Array(rrecvbuf) == expected
-                end
+    @testset "$opname" for (opname, op) in ALLREDUCE_OPERATIONS
+        @testset "$T" for T in DATATYPES
+            # Skip some invalid combinations of T and op
+            # only relevant if RUN_CPU_MPI_TESTS
+            if op in integer_bool_ops && !(T <: Integer || T <: Bool)
+                continue
             end
+
+            # use rank-dependent values so the reduction is non-trivial
+            sendbuf = fill(T === Bool ? true : T(rank + 1), 5)
+
+            # try block catches any invalid combinations we missed above,
+            # depending on mpi implem
+            expected = try
+                MPI.Allreduce(sendbuf, op, comm)
+            catch
+                continue
+            end
+
+            rsendbuf = ConcreteRArray(sendbuf)
+            rrecvbuf = ConcreteRArray(zeros(T, 5))
+            result = @jit sync = true MPI.Allreduce!(rsendbuf, rrecvbuf, op, comm)
+
+            # # *debug*
+            # println("""MPI rank $(rank) datatype=$T, op=$opname
+            #            sendbuf = $(sendbuf)
+            #            result = $(Array(result))
+            #            rrecvbuf = $(Array(rrecvbuf))
+            #            expected = $(expected)""")
+
+            @test Array(result) == expected
+            @test Array(rrecvbuf) == expected
+
+            rrecvbuf = ConcreteRArray(zeros(T, 5))
+            result = @jit sync = true MPI.Allreduce!(rsendbuf, rrecvbuf, op, rcomm)
+            @test Array(result) == expected
+            @test Array(rrecvbuf) == expected
         end
     end
 end
@@ -201,24 +197,22 @@ if RUN_CPU_MPI_TESTS
         rank = MPI.Comm_rank(comm)
         tag = 43
 
-        for T in DATATYPES
-            @testset "Type: $T" begin
-                if rank == 0
-                    send_buf = ConcreteRArray(ones(T, 5))
-                    @jit sync = true MPI.Send(send_buf, 1, tag, comm)
-                    @jit sync = true MPI.Send(send_buf, 1, tag, rcomm)
-                elseif rank == 1
-                    recv_buf = zeros(T, 5)
-                    MPI.Recv!(recv_buf, comm; source=0, tag)
-                    @test recv_buf == ones(T, 5)
+        @testset "$T" for T in DATATYPES
+            if rank == 0
+                send_buf = ConcreteRArray(ones(T, 5))
+                @jit sync = true MPI.Send(send_buf, 1, tag, comm)
+                @jit sync = true MPI.Send(send_buf, 1, tag, rcomm)
+            elseif rank == 1
+                recv_buf = zeros(T, 5)
+                MPI.Recv!(recv_buf, comm; source=0, tag)
+                @test recv_buf == ones(T, 5)
 
-                    recv_buf = zeros(T, 5)
-                    MPI.Recv!(recv_buf, comm; source=0, tag)
-                    @test recv_buf == ones(T, 5)
-                end
-
-                MPI.Barrier(comm)
+                recv_buf = zeros(T, 5)
+                MPI.Recv!(recv_buf, comm; source=0, tag)
+                @test recv_buf == ones(T, 5)
             end
+
+            MPI.Barrier(comm)
         end
     end
 
@@ -228,23 +222,21 @@ if RUN_CPU_MPI_TESTS
         rank = MPI.Comm_rank(comm)
         tag = 43
 
-        for T in DATATYPES
-            @testset "Type: $T" begin
-                if rank == 0
-                    MPI.Send(ones(T, 5), comm; dest=1, tag)
-                    MPI.Send(ones(T, 5), comm; dest=1, tag)
-                elseif rank == 1
-                    recv_buf = ConcreteRArray(zeros(T, 5))
-                    @jit sync = true MPI.Recv!(recv_buf, 0, tag, comm, nothing)
-                    @test Array(recv_buf) == ones(T, 5)
+        @testset "$T" for T in DATATYPES
+            if rank == 0
+                MPI.Send(ones(T, 5), comm; dest=1, tag)
+                MPI.Send(ones(T, 5), comm; dest=1, tag)
+            elseif rank == 1
+                recv_buf = ConcreteRArray(zeros(T, 5))
+                @jit sync = true MPI.Recv!(recv_buf, 0, tag, comm, nothing)
+                @test Array(recv_buf) == ones(T, 5)
 
-                    recv_buf = ConcreteRArray(zeros(T, 5))
-                    @jit sync = true MPI.Recv!(recv_buf, 0, tag, rcomm, nothing)
-                    @test Array(recv_buf) == ones(T, 5)
-                end
-
-                MPI.Barrier(comm)
+                recv_buf = ConcreteRArray(zeros(T, 5))
+                @jit sync = true MPI.Recv!(recv_buf, 0, tag, rcomm, nothing)
+                @test Array(recv_buf) == ones(T, 5)
             end
+
+            MPI.Barrier(comm)
         end
     end
 
@@ -255,28 +247,26 @@ if RUN_CPU_MPI_TESTS
         rank = MPI.Comm_rank(comm)
         tag = 42
 
-        for T in DATATYPES
-            @testset "Type: $T" begin
-                if rank == 0
-                    send_buf = ConcreteRArray(ones(T, 5))
-                    req = @jit sync = true MPI.Isend(send_buf, 1, tag, comm)
-                    @jit sync = true MPI.Wait(req)
+        @testset "$T" for T in DATATYPES
+            if rank == 0
+                send_buf = ConcreteRArray(ones(T, 5))
+                req = @jit sync = true MPI.Isend(send_buf, 1, tag, comm)
+                @jit sync = true MPI.Wait(req)
 
-                    send_buf = ConcreteRArray(ones(T, 5))
-                    req = @jit sync = true MPI.Isend(send_buf, 1, tag, rcomm)
-                    @jit sync = true MPI.Wait(req)
-                elseif rank == 1
-                    recv_buf = zeros(T, 5)
-                    MPI.Recv!(recv_buf, comm; source=0, tag)
-                    @test recv_buf == ones(T, 5)
+                send_buf = ConcreteRArray(ones(T, 5))
+                req = @jit sync = true MPI.Isend(send_buf, 1, tag, rcomm)
+                @jit sync = true MPI.Wait(req)
+            elseif rank == 1
+                recv_buf = zeros(T, 5)
+                MPI.Recv!(recv_buf, comm; source=0, tag)
+                @test recv_buf == ones(T, 5)
 
-                    recv_buf = zeros(T, 5)
-                    MPI.Recv!(recv_buf, comm; source=0, tag)
-                    @test recv_buf == ones(T, 5)
-                end
-
-                MPI.Barrier(comm)
+                recv_buf = zeros(T, 5)
+                MPI.Recv!(recv_buf, comm; source=0, tag)
+                @test recv_buf == ones(T, 5)
             end
+
+            MPI.Barrier(comm)
         end
     end
 
@@ -287,25 +277,23 @@ if RUN_CPU_MPI_TESTS
         rank = MPI.Comm_rank(comm)
         tag = 42
 
-        for T in DATATYPES
-            @testset "Type: $T" begin
-                if rank == 0
-                    MPI.Send(ones(T, 5), comm; dest=1, tag)
-                    MPI.Send(ones(T, 5), comm; dest=1, tag)
-                elseif rank == 1
-                    recv_buf = ConcreteRArray(zeros(T, 5))
-                    req = @jit sync = true MPI.Irecv!(recv_buf, 0, tag, comm)
-                    @jit sync = true MPI.Wait(req)
-                    @test Array(req.buffer) == ones(T, 5)
+        @testset "$T" for T in DATATYPES
+            if rank == 0
+                MPI.Send(ones(T, 5), comm; dest=1, tag)
+                MPI.Send(ones(T, 5), comm; dest=1, tag)
+            elseif rank == 1
+                recv_buf = ConcreteRArray(zeros(T, 5))
+                req = @jit sync = true MPI.Irecv!(recv_buf, 0, tag, comm)
+                @jit sync = true MPI.Wait(req)
+                @test Array(req.buffer) == ones(T, 5)
 
-                    recv_buf = ConcreteRArray(zeros(T, 5))
-                    req = @jit sync = true MPI.Irecv!(recv_buf, 0, tag, rcomm)
-                    @jit sync = true MPI.Wait(req)
-                    @test Array(req.buffer) == ones(T, 5)
-                end
-
-                MPI.Barrier(comm)
+                recv_buf = ConcreteRArray(zeros(T, 5))
+                req = @jit sync = true MPI.Irecv!(recv_buf, 0, tag, rcomm)
+                @jit sync = true MPI.Wait(req)
+                @test Array(req.buffer) == ones(T, 5)
             end
+
+            MPI.Barrier(comm)
         end
     end
 
@@ -316,36 +304,34 @@ if RUN_CPU_MPI_TESTS
         rank = MPI.Comm_rank(comm)
         tag = 42
 
-        for T in DATATYPES
-            @testset "Type: $T" begin
-                if rank == 0
-                    send_buf = ConcreteRArray(ones(T, 5))
-                    recv_buf = ConcreteRArray(zeros(T, 5))
-                    sreq = @jit sync = true MPI.Isend(send_buf, 1, tag, comm)
-                    rreq = @jit sync = true MPI.Irecv!(recv_buf, 1, tag + 1, comm)
-                    @jit sync = true MPI.Waitall([sreq, rreq])
-                    @test Array(rreq.buffer) == ones(T, 5)
+        @testset "$T" for T in DATATYPES
+            if rank == 0
+                send_buf = ConcreteRArray(ones(T, 5))
+                recv_buf = ConcreteRArray(zeros(T, 5))
+                sreq = @jit sync = true MPI.Isend(send_buf, 1, tag, comm)
+                rreq = @jit sync = true MPI.Irecv!(recv_buf, 1, tag + 1, comm)
+                @jit sync = true MPI.Waitall([sreq, rreq])
+                @test Array(rreq.buffer) == ones(T, 5)
 
-                    send_buf = ConcreteRArray(ones(T, 5))
-                    recv_buf = ConcreteRArray(zeros(T, 5))
-                    sreq = @jit sync = true MPI.Isend(send_buf, 1, tag, rcomm)
-                    rreq = @jit sync = true MPI.Irecv!(recv_buf, 1, tag + 1, rcomm)
-                    @jit sync = true MPI.Waitall([sreq, rreq])
-                    @test Array(rreq.buffer) == ones(T, 5)
-                elseif rank == 1
-                    recv_buf = zeros(T, 5)
-                    MPI.Recv!(recv_buf, comm; source=0, tag)
-                    MPI.Send(ones(T, 5), comm; dest=0, tag=tag + 1)
-                    @test recv_buf == ones(T, 5)
+                send_buf = ConcreteRArray(ones(T, 5))
+                recv_buf = ConcreteRArray(zeros(T, 5))
+                sreq = @jit sync = true MPI.Isend(send_buf, 1, tag, rcomm)
+                rreq = @jit sync = true MPI.Irecv!(recv_buf, 1, tag + 1, rcomm)
+                @jit sync = true MPI.Waitall([sreq, rreq])
+                @test Array(rreq.buffer) == ones(T, 5)
+            elseif rank == 1
+                recv_buf = zeros(T, 5)
+                MPI.Recv!(recv_buf, comm; source=0, tag)
+                MPI.Send(ones(T, 5), comm; dest=0, tag=tag + 1)
+                @test recv_buf == ones(T, 5)
 
-                    recv_buf = zeros(T, 5)
-                    MPI.Recv!(recv_buf, comm; source=0, tag)
-                    MPI.Send(ones(T, 5), comm; dest=0, tag=tag + 1)
-                    @test recv_buf == ones(T, 5)
-                end
-
-                MPI.Barrier(comm)
+                recv_buf = zeros(T, 5)
+                MPI.Recv!(recv_buf, comm; source=0, tag)
+                MPI.Send(ones(T, 5), comm; dest=0, tag=tag + 1)
+                @test recv_buf == ones(T, 5)
             end
+
+            MPI.Barrier(comm)
         end
     end
 end
@@ -368,21 +354,19 @@ end
     end
 
     rcomm = Reactant.to_rarray(comm)
-    for T in DATATYPES
-        @testset "Type: $T" begin
-            send_buf = ConcreteRArray(ones(T, 5))
-            recv_buf = ConcreteRArray(zeros(T, 5))
-            tag = 43
+    @testset "$T" for T in DATATYPES
+        send_buf = ConcreteRArray(ones(T, 5))
+        recv_buf = ConcreteRArray(zeros(T, 5))
+        tag = 43
 
-            @jit sync = true sendrecv!(comm, rank, send_buf, recv_buf, tag)
-            @test recv_buf == send_buf
+        @jit sync = true sendrecv!(comm, rank, send_buf, recv_buf, tag)
+        @test recv_buf == send_buf
 
-            recv_buf = ConcreteRArray(zeros(T, 5))
-            @jit sync = true sendrecv!(rcomm, rank, send_buf, recv_buf, tag)
-            @test recv_buf == send_buf
+        recv_buf = ConcreteRArray(zeros(T, 5))
+        @jit sync = true sendrecv!(rcomm, rank, send_buf, recv_buf, tag)
+        @test recv_buf == send_buf
 
-            MPI.Barrier(comm)
-        end
+        MPI.Barrier(comm)
     end
 end
 
@@ -410,21 +394,20 @@ end
     end
 
     rcomm = Reactant.to_rarray(comm)
-    for T in DATATYPES
-        @testset "Type: $T" begin
-            send_buf = ConcreteRArray(ones(T, 5))
-            recv_buf = ConcreteRArray(zeros(T, 5))
-            tag = 42
 
-            @jit sync = true IsendIrecvWait!(send_buf, recv_buf, rank, tag, comm)
-            @test recv_buf == send_buf
+    @testset "$T" for T in DATATYPES
+        send_buf = ConcreteRArray(ones(T, 5))
+        recv_buf = ConcreteRArray(zeros(T, 5))
+        tag = 42
 
-            recv_buf = ConcreteRArray(zeros(T, 5))
-            @jit sync = true IsendIrecvWait!(send_buf, recv_buf, rank, tag, rcomm)
-            @test recv_buf == send_buf
+        @jit sync = true IsendIrecvWait!(send_buf, recv_buf, rank, tag, comm)
+        @test recv_buf == send_buf
 
-            MPI.Barrier(comm)
-        end
+        recv_buf = ConcreteRArray(zeros(T, 5))
+        @jit sync = true IsendIrecvWait!(send_buf, recv_buf, rank, tag, rcomm)
+        @test recv_buf == send_buf
+
+        MPI.Barrier(comm)
     end
 end
 
@@ -455,32 +438,30 @@ end
     end
 
     rcomm = Reactant.to_rarray(comm)
-    for T in DATATYPES
-        @testset "Type: $T" begin
-            send_buf = ConcreteRArray(ones(T, 5))
-            recv_buf = ConcreteRArray(zeros(T, 5))
+    @testset "$T" for T in DATATYPES
+        send_buf = ConcreteRArray(ones(T, 5))
+        recv_buf = ConcreteRArray(zeros(T, 5))
 
-            @jit sync = true IsendIrecvWaitall!(send_buf, recv_buf, comm)
+        @jit sync = true IsendIrecvWaitall!(send_buf, recv_buf, comm)
 
-            # # debug
-            # if rank==0
-            #     println(T)
-            #     println("\ncode_hlo optimize=false:\n",
-            #             @code_hlo optimize=false IsendIrecvWaitall!(send_buf, recv_buf))
-            #     println("\ncode_hlo optimize=\"lower-comm-to-jit{mpi_request_width=$(Reactant.MPI_REQUEST_WIDTH[])}\":\n",
-            #             @code_hlo optimize="lower-comm-to-jit{mpi_request_width=$(Reactant.MPI_REQUEST_WIDTH[])}" IsendIrecvWaitall!(send_buf, recv_buf))
-            #     println("\ncode_hlo:\n",
-            #             @code_hlo IsendIrecvWaitall!(send_buf, recv_buf))
-            # end
+        # # debug
+        # if rank==0
+        #     println(T)
+        #     println("\ncode_hlo optimize=false:\n",
+        #             @code_hlo optimize=false IsendIrecvWaitall!(send_buf, recv_buf))
+        #     println("\ncode_hlo optimize=\"lower-comm-to-jit{mpi_request_width=$(Reactant.MPI_REQUEST_WIDTH[])}\":\n",
+        #             @code_hlo optimize="lower-comm-to-jit{mpi_request_width=$(Reactant.MPI_REQUEST_WIDTH[])}" IsendIrecvWaitall!(send_buf, recv_buf))
+        #     println("\ncode_hlo:\n",
+        #             @code_hlo IsendIrecvWaitall!(send_buf, recv_buf))
+        # end
 
-            @test recv_buf == send_buf
+        @test recv_buf == send_buf
 
-            recv_buf = ConcreteRArray(zeros(T, 5))
-            @jit sync = true IsendIrecvWaitall!(send_buf, recv_buf, rcomm)
-            @test recv_buf == send_buf
+        recv_buf = ConcreteRArray(zeros(T, 5))
+        @jit sync = true IsendIrecvWaitall!(send_buf, recv_buf, rcomm)
+        @test recv_buf == send_buf
 
-            MPI.Barrier(comm)
-        end
+        MPI.Barrier(comm)
     end
 end
 
@@ -490,28 +471,26 @@ end
     root = 0
 
     rcomm = Reactant.to_rarray(comm)
-    for T in DATATYPES
-        @testset "Type: $T" begin
-            # just the root have the real values, others have zeros
-            if rank == root
-                x = ones(T, 5)
-            else
-                x = zeros(T, 5)
-            end
-            # try block catches any invalid combinations we missed above, depending on
-            # mpi implem
-            expected = try
-                MPI.Bcast!(copy(x), root, comm)
-            catch
-                continue
-            end
-
-            result = @jit sync = true MPI.Bcast!(ConcreteRArray(x), root, comm)
-            @test Array(result) == expected
-
-            result = @jit sync = true MPI.Bcast!(ConcreteRArray(x), root, rcomm)
-            @test Array(result) == expected
+    @testset "$T" for T in DATATYPES
+        # just the root have the real values, others have zeros
+        if rank == root
+            x = ones(T, 5)
+        else
+            x = zeros(T, 5)
         end
+        # try block catches any invalid combinations we missed above, depending on
+        # mpi implem
+        expected = try
+            MPI.Bcast!(copy(x), root, comm)
+        catch
+            continue
+        end
+
+        result = @jit sync = true MPI.Bcast!(ConcreteRArray(x), root, comm)
+        @test Array(result) == expected
+
+        result = @jit sync = true MPI.Bcast!(ConcreteRArray(x), root, rcomm)
+        @test Array(result) == expected
     end
 end
 
@@ -649,7 +628,9 @@ end
 
     rcomm = Reactant.to_rarray(comm)
 
-    @testset "$kind" for (kind, n) in [("static trip-count", 3), ("dynamic trip-count", ConcreteRNumber(3))]
+    @testset "$kind" for (kind, n) in [
+        ("static trip-count", 3), ("dynamic trip-count", ConcreteRNumber(3))
+    ]
         send_buf = ConcreteRArray(ones(Float32, 5))
         recv_buf = ConcreteRArray(zeros(Float32, 5))
 
