@@ -35,7 +35,10 @@ end
 overloaded_map(f, a::SAReact, rest::SAReact...) = f.(a, rest...)
 overloaded_mapreduce(f, op, a::SAReact; kwargs...) = mapreduce(f, op, a, kwargs...)
 
-function overloaded_mul(A::SAReact, B::SAReact, alpha::Number=true, beta::Number=false)
+# A product of static arrays is unrolled whenever either one holds traced numbers.
+function overloaded_mul(
+    A::StaticArray, B::StaticArray, alpha::Number=true, beta::Number=false
+)
     # beta is not supported since it is zero by default in Reactant 
     # (similar is zero'd automatically for TracedRArrays)
     C = A * B
