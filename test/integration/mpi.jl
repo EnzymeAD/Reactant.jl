@@ -408,15 +408,8 @@ end
 end
 
 
-# Breaks with fuse-jit{dag=false, adjacent=true}. Turning on dag=true fixes it,
-# but is only a stopgap solution in my mind - the only reason that works is bc 
-# dag fusion runs before adjacent fusion. Also neither fusion pass should be relied on
-# for correct code imo, or ever produce bad code, even if it's not a case we expect to hit in 
-# practice.
-#
-# Fixed with Wait/Waitall returning buffer
-#
-# NCCL: works, bc nccl group saves the day
+# Motivation: to stress the CPU backend. Ensures that ops (stablehlo.add in this case)
+# that act on the received buffer aren't hoisted above mpi.waitall.
 @testset "Isend / Irecv! / Waitall - chained exchanges" begin
     comm = MPI.COMM_WORLD
     rank = MPI.Comm_rank(comm)
@@ -499,10 +492,8 @@ elseif RUN_GPU_MPI_TESTS
     # We don't support overlapping request scopes on nccl
 end
 
-# CPU backend: Stresses that ops that act on the received buffer aren't hoisted 
-# above the mpi.waitall.
-# NCCL backend: Each rank posts recvs as (tag, tag + 1) and posts sends as (tag + 1, tag).
-# But NCCL drops the tags, and thus requires both sides to post recvs and sends in
+# Motivation: to stress the NCCL backend. Each rank posts recvs as (tag, tag + 1) 
+# and posts sends as (tag + 1, tag). But NCCL drops the tags, and thus requires both sides to post recvs and sends in
 # matching tag order. MPI to NCCL legalization does a stable sort by tag. This test
 # stresses that canonicalization.
 @testset "Isend / Irecv! / Waitall - two-sided exchange with the same peer" begin
