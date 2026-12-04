@@ -222,25 +222,17 @@ function traced_setfield_buffer!(
     return traced_setfield!(obj, field, cval, path)
 end
 
-function substitute_type_parameters(@nospecialize(T), subs::IdDict{Any,Any})
-    haskey(subs, T) && return subs[T]
+# The concrete results are constructed without sharding information, so the device count
+# of any `ConcretePJRTArray{T,N,1}` / `ConcretePJRTNumber{T,1}` appearing in the type
+# parameters of a wrapper type can differ from that of the sharded result. Drop the device
+# count from those parameters so that the wrapper can hold the sharded result.
+function drop_pjrt_device_count(@nospecialize(T))
     (T isa DataType && !isempty(T.parameters)) || return T
-    params = Any[substitute_type_parameters(p, subs) for p in T.parameters]
+    T <: ConcretePJRTArray && return ConcretePJRTArray{T.parameters[1],T.parameters[2]}
+    T <: ConcretePJRTNumber && return ConcretePJRTNumber{T.parameters[1]}
+    params = Any[drop_pjrt_device_count(p) for p in T.parameters]
     all(((p, q),) -> p === q, zip(params, T.parameters)) && return T
     return Core.apply_type(T.name.wrapper, params...)
-end
-
-# Equivalent to `Expr(:new, T, elems...)`, except that if a field value doesn't match the
-# declared field type, the type parameters of `T` are updated to the types of the values.
-function new_struct_with_updated_type(@nospecialize(T::DataType), @nospecialize(elems...))
-    subs = IdDict{Any,Any}()
-    for (i, elem) in enumerate(elems)
-        FT = fieldtype(T, i)
-        elem isa FT || (subs[FT] = Core.Typeof(elem))
-    end
-    T2 = isempty(subs) ? T : substitute_type_parameters(T, subs)
-    flds = Any[elems...]
-    return ccall(:jl_new_structv, Any, (Any, Ptr{Any}, UInt32), T2, flds, length(flds))
 end
 
 Base.@nospecializeinfer function create_result(
@@ -261,6 +253,7 @@ Base.@nospecializeinfer function create_result(
     end
 
     T = Core.Typeof(tocopy)
+    path_to_shard_info === nothing || (T = drop_pjrt_device_count(T))
 
     args = (
         result_stores,
@@ -288,14 +281,7 @@ Base.@nospecializeinfer function create_result(
             push!(elems, ev)
         end
 
-        if path_to_shard_info === nothing
-            result = Expr(:new, T, elems...)
-        else
-            # `tocopy` was built without sharding information, so the types of its fields
-            # (and hence its type parameters) can differ from those of the results, e.g.
-            # `ConcretePJRTArray{T,N,1}` vs. the sharded `ConcretePJRTArray{T,N,D}`.
-            result = :($(new_struct_with_updated_type)($T, $(elems...)))
-        end
+        result = Expr(:new, T, elems...)
 
         push!(
             resultgen_code,
