@@ -895,7 +895,14 @@ function compile(job)
             println("cuda.jl immediate IR\n", string(mod))
         end
         opt_level = 2
-        tm = GPUCompiler.llvm_machine(job.config.target)
+        # Raised kernels are converted to MLIR rather than PTX: optimize them without the
+        # NVPTX target machine, whose unrolling/cost heuristics would otherwise make the
+        # IR (and whether it can be raised) depend on whether the host LLVM has NVPTX.
+        tm = if job.config.params.raising
+            nothing
+        else
+            GPUCompiler.llvm_machine(job.config.target)
+        end
 
         if isdefined(GPUCompiler, :current_job)
             prev_job = GPUCompiler.current_job
@@ -933,8 +940,8 @@ function compile(job)
             end
             # The target machine isn't owned by the LLVM context: dispose it explicitly,
             # otherwise it's leaked at every kernel compilation. There is none when
-            # LLVM was built without the NVPTX backend (macOS), where llvm_machine
-            # returns nothing and the passes above run without one.
+            # raising, or when LLVM was built without the NVPTX backend (macOS), where
+            # llvm_machine returns nothing and the passes above run without one.
             tm === nothing || LLVM.dispose(tm)
         end
 

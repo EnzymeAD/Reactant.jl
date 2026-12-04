@@ -1,12 +1,19 @@
 module ReactantMPIExt
 
 using Reactant
-using Reactant: Reactant, Distributed, MLIR, MPI_REQUEST_WIDTH
+using Reactant: Reactant, Distributed, MLIR, TracedRArray, MPI_REQUEST_WIDTH
 using Reactant_jll: Reactant_jll
 using MPI: MPI
 using Libdl: Libdl
 
-include("Types.jl")
+mpi_convert_to_int(::Type{T}, x::Ptr) where {T<:Integer} = mpi_convert_to_int(T, UInt(x))
+function mpi_convert_to_int(::Type{T}, x::Integer) where {T<:Integer}
+    sizeof(T) == sizeof(x) && return reinterpret(T, x)
+    return T(x)
+end
+
+include("Tracing/Comm.jl")
+include("Tracing/Request.jl")
 include("Ops.jl")
 include("Overrides.jl")
 include("Nccl.jl")
@@ -25,7 +32,9 @@ function Distributed.get_coordinator_address(
         hostname = nothing
     end
 
-    return MPI.bcast(hostname, MPI.COMM_WORLD; root=0)
+    hostname = MPI.bcast(hostname, MPI.COMM_WORLD; root=0)
+    MPI.Barrier(MPI.COMM_WORLD)
+    return hostname
 end
 
 function Distributed.get_process_count(::Distributed.MPIEnvDetector)
@@ -39,6 +48,11 @@ end
 function Distributed.get_local_process_id(::Distributed.MPIEnvDetector)
     new_comm = MPI.Comm_split_type(MPI.COMM_WORLD, MPI.COMM_TYPE_SHARED, 0)
     return Int(MPI.Comm_rank(new_comm))
+end
+
+# misc integration fix
+function MPI.Buffer(x::TracedRArray{T}) where {T}
+    return MPI.Buffer(x, length(x), MPI.Datatype(T))
 end
 
 function __init__()
