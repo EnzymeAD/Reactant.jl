@@ -662,7 +662,11 @@ end
 
     # Large values that would overflow with naive x^2 + y^2
     large = ConcreteRNumber(floatmax(Float64) / 2)
-    @test @jit(hypot(large, large)) ≈ large * sqrt(2) broken = RunningOnTPU
+    # Fails on TPU with Reactant_jll <= 0.0.449, but passes since
+    # EnzymeAD/Enzyme-JAX#4047. Skip there until the JLL includes that change, so
+    # that both the released JLL and Enzyme-JAX's integration CI pass.
+    # TODO: turn this back into a plain `@test` once Reactant_jll is bumped.
+    @test @jit(hypot(large, large)) ≈ large * sqrt(2) skip = RunningOnTPU
 
     # Small values that would underflow with naive x^2 + y^2
     small = ConcreteRNumber(2 * nextfloat(0.0))
