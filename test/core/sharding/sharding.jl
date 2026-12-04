@@ -44,27 +44,50 @@ end
             expected = zeros(8, 4, 1)
             expected[2:7, 2:3, 1:1] .= data[2:7, 2:3, 1:1]
             @test Array(c) == expected
-
-            c = Reactant.to_rarray(zeros(8, 4, 1); sharding)
-            if c isa ConcretePJRTArray
-                copyto!(c, 5, vec(data), 3, 10)
-                expected = zeros(8, 4, 1)
-                copyto!(expected, 5, vec(data), 3, 10)
-                @test Array(c) == expected
-            end
         end
 
         @testset "device -> host" begin
             c = Reactant.to_rarray(data; sharding)
             @test Array(c) == data
+        end
 
-            # `copyto!(::Array, ::ConcreteIFRTArray)` only supports single-shard arrays
-            if c isa ConcretePJRTArray
+        # `copyto!` with offsets is only supported for `ConcretePJRTArray`s, and
+        # `copyto!(::Array, ::ConcreteIFRTArray)` only supports single-shard arrays
+        if Reactant.to_rarray(data; sharding) isa ConcretePJRTArray
+            mesh2 = Sharding.Mesh([0 1;], ("x", "y"))
+            host = collect(101.0:140.0)
+
+            @testset "offsets: $name" for (name, sh) in (
+                ("dim 1", sharding),
+                ("dim 2", Sharding.NamedSharding(mesh2, (nothing, "y", nothing))),
+                ("replicated", Sharding.NamedSharding(mesh2, (nothing, nothing, nothing))),
+            )
+                # (dest offset, src offset, length): the whole array, ranges spanning
+                # all shards, and ranges only overlapping some of the shards
+                @testset "doffs=$doffs soffs=$soffs n=$n" for (doffs, soffs, n) in (
+                    (1, 1, 32),
+                    (5, 3, 10),
+                    (1, 1, 3),
+                    (6, 2, 3),
+                    (30, 7, 3),
+                    (17, 9, 16),
+                    (2, 1, 30),
+                )
+                    c = Reactant.to_rarray(data; sharding=sh)
+                    expected = copy(data)
+                    copyto!(expected, doffs, host, soffs, n)
+                    @test copyto!(c, doffs, host, soffs, n) === c
+                    @test Array(c) == expected
+
+                    c = Reactant.to_rarray(data; sharding=sh)
+                    expected = copy(host)
+                    copyto!(expected, doffs, vec(data), soffs, n)
+                    @test copyto!(copy(host), doffs, c, soffs, n) == expected
+                    @test Array(c) == data
+                end
+
+                c = Reactant.to_rarray(data; sharding=sh)
                 @test copyto!(zeros(8, 4, 1), c) == data
-
-                expected = zeros(40)
-                copyto!(expected, 3, vec(data), 2, 20)
-                @test copyto!(zeros(40), 3, c, 2, 20) == expected
             end
         end
     else

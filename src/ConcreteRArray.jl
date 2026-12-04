@@ -736,6 +736,20 @@ function Base.copyto!(
     return dest
 end
 
+# For the shard of an array of size `sz` that holds `slice`, returns the range of
+# (column-major) linear indices into the shard whose elements have a linear index into the
+# full array within `rng`, along with those linear indices into the full array. Since both
+# orderings are column-major, the elements of a shard that overlap `rng` are contiguous.
+function shard_linear_overlap(sz::Dims, slice, rng::UnitRange{Int64})
+    # An empty slice means that the whole array is present on the device.
+    slice = isempty(slice) ? map(Base.OneTo, sz) : slice
+    full_idxs = vec(view(LinearIndices(sz), slice...))
+    shard_rng = searchsortedfirst(full_idxs, first(rng)):searchsortedlast(
+        full_idxs, last(rng)
+    )
+    return shard_rng, view(full_idxs, shard_rng)
+end
+
 function Base.copyto!(
     dest::Array{T}, doffs::Int64, src::ConcretePJRTArray{T}, soffs::Int64, n::Int64
 ) where {T<:ReactantPrimitive}
@@ -744,15 +758,42 @@ function Base.copyto!(
     @boundscheck checkbounds(dest, doffs:(doffs + n - 1))
     @boundscheck checkbounds(src, soffs:(soffs + n - 1))
 
+    client = XLA.client(src)
+
     if length(src.data) != 1
-        # Sharded array: each buffer only holds a slice of the array, so gather all
-        # the shards on the host first.
-        copyto!(dest, doffs, convert(Array, src), soffs, n)
+        # Sharded array: each buffer only holds a slice of the array, so only read the
+        # part of each shard that overlaps the requested range.
+        slices = src.sharding.device_to_array_slices
+        @assert length(slices) == length(src.data)
+        completed = Set{eltype(slices)}()
+        for (src_async, slice) in zip(src.data, slices)
+            # The same slice can be replicated across multiple devices.
+            slice ∈ completed && continue
+            push!(completed, slice)
+            shard_rng, src_idxs = shard_linear_overlap(
+                size(src), slice, soffs:(soffs + n - 1)
+            )
+            isempty(shard_rng) && continue
+            chunk = Vector{T}(undef, length(shard_rng))
+            unsafe_copyto_from_pjrt_buffer!(
+                client, chunk, 1, src_async, first(shard_rng), length(shard_rng)
+            )
+            for (i, src_idx) in enumerate(src_idxs)
+                @inbounds dest[doffs + src_idx - soffs] = chunk[i]
+            end
+        end
         return dest
     end
 
-    client = XLA.client(src)
-    src_async = src.data[1]
+    unsafe_copyto_from_pjrt_buffer!(client, dest, doffs, src.data[1], soffs, n)
+    return dest
+end
+
+# Copies `n` elements of the single PJRT buffer `src_async` (starting at element `soffs`)
+# into `dest` (starting at `doffs`). The caller must ensure the ranges are in bounds.
+function unsafe_copyto_from_pjrt_buffer!(
+    client, dest::Array{T}, doffs::Int64, src_async, soffs::Int64, n::Int64
+) where {T}
     src_sync = src_async.buffer
     wait(src_async)
 
@@ -767,7 +808,7 @@ function Base.copyto!(
         )
     end
 
-    return dest
+    return nothing
 end
 
 function Base.copyto!(
@@ -788,21 +829,19 @@ function Base.copyto!(
 
     if length(dest.data) != 1
         # Sharded array: each buffer only holds a slice of the array, so writing `n`
-        # elements into the first buffer would overrun it. Split the host data across
-        # the shards instead.
-        if doffs == 1 && n == length(dest)
-            host = reshape(src[soffs:(soffs + n - 1)], size(dest))
-        else
-            # Partial update: merge with the current contents on the host.
-            host = collect(convert(Array, dest))
-            copyto!(host, doffs, src, soffs, n)
-        end
+        # elements into the first buffer would overrun it. Instead only update the part
+        # of each shard that overlaps the requested range.
         slices = dest.sharding.device_to_array_slices
         @assert length(slices) == length(dest.data)
         for (dest_async, slice) in zip(dest.data, slices)
-            # An empty slice means that the whole array is replicated on this device.
-            chunk = length(slice) == 0 ? host : host[slice...]
-            unsafe_copyto_pjrt_buffer!(client, dest_async, chunk, 1, 1, length(chunk))
+            shard_rng, dest_idxs = shard_linear_overlap(
+                size(dest), slice, doffs:(doffs + n - 1)
+            )
+            isempty(shard_rng) && continue
+            chunk = T[@inbounds(src[soffs + dest_idx - doffs]) for dest_idx in dest_idxs]
+            unsafe_copyto_pjrt_buffer!(
+                client, dest_async, chunk, 1, first(shard_rng), length(shard_rng)
+            )
         end
         return dest
     end
@@ -812,11 +851,10 @@ function Base.copyto!(
 end
 
 # Copies `n` elements of `src` (starting at `soffs`) into the single PJRT buffer `dest_async`
-# (starting at element `doffs`). The caller must ensure the range fits in the buffer.
+# (starting at element `doffs`). The caller must ensure the ranges are in bounds.
 function unsafe_copyto_pjrt_buffer!(
     client, dest_async, src::Array{T}, soffs::Int64, doffs::Int64, n::Int64
 ) where {T}
-    n == 0 && return nothing
     dest_sync = dest_async.buffer
     wait(dest_async)
 
