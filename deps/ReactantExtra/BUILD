@@ -50,7 +50,7 @@ genrule(
         "@xla//xla/stream_executor/cuda:cuda_compute_capability.proto",
         "@xla//xla/stream_executor/gpu:blas_lt_matmul_algorithm.proto",
         "@xla//xla/stream_executor/sycl:oneapi_compute_capability.proto",
-        "@xla//xla/backends/autotuner:backends.proto",
+        "@xla//xla/backends/core/autotuner:backends.proto",
         "@xla//xla/tsl/protobuf:dnn.proto",
         # Xprof protos - main files
         "@org_xprof//plugin/xprof/protobuf:op_metrics.proto",
@@ -99,7 +99,7 @@ genrule(
         mkdir -p $$STAGING/xla/stream_executor/cuda
         mkdir -p $$STAGING/xla/stream_executor/gpu
         mkdir -p $$STAGING/xla/stream_executor/sycl
-        mkdir -p $$STAGING/xla/backends/autotuner
+        mkdir -p $$STAGING/xla/backends/core/autotuner
         mkdir -p $$STAGING/xla/tsl/protobuf
         mkdir -p $$STAGING/tsl/profiler/protobuf
         mkdir -p $$STAGING/google/protobuf
@@ -128,8 +128,8 @@ genrule(
                 cp $$src $$STAGING/xla/stream_executor/gpu/
             elif echo "$$src" | grep -q "xla/stream_executor/sycl/"; then
                 cp $$src $$STAGING/xla/stream_executor/sycl/
-            elif echo "$$src" | grep -q "xla/backends/autotuner/"; then
-                cp $$src $$STAGING/xla/backends/autotuner/
+            elif echo "$$src" | grep -q "xla/backends/core/autotuner/"; then
+                cp $$src $$STAGING/xla/backends/core/autotuner/
             elif echo "$$src" | grep -q "xla/stream_executor/"; then
                 cp $$src $$STAGING/xla/stream_executor/
             elif echo "$$src" | grep -q "xla/tsl/protobuf/"; then
