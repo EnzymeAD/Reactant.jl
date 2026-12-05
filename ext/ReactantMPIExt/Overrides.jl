@@ -67,9 +67,9 @@ end
 end
 
 # TODO(#2241) use `make_tracer` to linearize arbitrary types? check out `MPI.Buffer`
-@reactant_overlay function MPI.Isend(buf, dest, tag, comm, req)
-    if !any(use_overlayed_version, (buf, dest, tag, comm)) && !MPI_OVERLAY_NATIVE_CALLS[]
-        return call_with_native(MPI.Isend, buf, dest, tag, comm, req)
+@reactant_overlay function MPI.Isend(buffer, dest, tag, comm, req)
+    if !any(use_overlayed_version, (buffer, dest, tag, comm)) && !MPI_OVERLAY_NATIVE_CALLS[]
+        return call_with_native(MPI.Isend, buffer, dest, tag, comm, req)
     else
         if !MPI.isnull(req)
             throw(
@@ -78,11 +78,18 @@ end
                 ),
             )
         end
-        buf_traced = buf isa TracedRArray ? buf : Reactant.Ops.constant(buf)
+        return MPI.Isend(buffer, dest, tag, comm)
+    end
+end
+
+@reactant_overlay function MPI.Isend(buffer::TracedRArray, dest, tag, comm)
+    if !any(use_overlayed_version, (buffer, dest, tag, comm)) && !MPI_OVERLAY_NATIVE_CALLS[]
+        return call_with_native(MPI.Isend, buffer, dest, tag, comm, req)
+    else
         dest_traced = Reactant.promote_to(TracedRNumber{Int32}, dest)
         tag_traced = Reactant.promote_to(TracedRNumber{Int32}, tag)
         comm_traced = comm isa TracedComm ? comm : Ops.constant(comm)
-        return Ops.isend(buf_traced, dest_traced, tag_traced, comm_traced)
+        return Ops.isend(buffer, dest_traced, tag_traced, comm_traced)
     end
 end
 
@@ -103,9 +110,22 @@ end
 end
 
 # TODO(#2241) use `make_tracer` to delinearize arbitrary types? check out `MPI.Buffer`
-@reactant_overlay function MPI.Irecv!(buf, source, tag, comm, req)
-    if !any(use_overlayed_version, (buf, source, tag, comm)) && !MPI_OVERLAY_NATIVE_CALLS[]
-        return call_with_native(MPI.Irecv!, buf, source, tag, comm, req)
+@reactant_overlay function MPI.Irecv!(buffer::TracedRArray, source, tag, comm)
+    if !any(use_overlayed_version, (buffer, source, tag, comm)) &&
+        !MPI_OVERLAY_NATIVE_CALLS[]
+        return call_with_native(MPI.Irecv!, buffer, source, tag, comm, req)
+    else
+        source_traced = Reactant.promote_to(TracedRNumber{Int32}, source)
+        tag_traced = Reactant.promote_to(TracedRNumber{Int32}, tag)
+        comm_traced = comm isa TracedComm ? comm : Ops.constant(comm)
+        return Ops.irecv!(buffer, source_traced, tag_traced, comm_traced)
+    end
+end
+
+@reactant_overlay function MPI.Irecv!(buffer, source, tag, comm, req)
+    if !any(use_overlayed_version, (buffer, source, tag, comm)) &&
+        !MPI_OVERLAY_NATIVE_CALLS[]
+        return call_with_native(MPI.Irecv!, buffer, source, tag, comm, req)
     else
         if !MPI.isnull(req)
             throw(
@@ -114,11 +134,7 @@ end
                 ),
             )
         end
-        buf_traced = buf isa TracedRArray ? buf : Reactant.Ops.constant(buf)
-        source_traced = Reactant.promote_to(TracedRNumber{Int32}, source)
-        tag_traced = Reactant.promote_to(TracedRNumber{Int32}, tag)
-        comm_traced = comm isa TracedComm ? comm : Ops.constant(comm)
-        return Ops.irecv!(buf_traced, source_traced, tag_traced, comm_traced)
+        return MPI.Irecv!(buffer, source, tag, comm)
     end
 end
 
