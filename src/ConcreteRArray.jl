@@ -744,9 +744,8 @@ function shard_linear_overlap(sz::Dims, slice, rng::UnitRange{Int64})
     # An empty slice means that the whole array is present on the device.
     slice = isempty(slice) ? map(Base.OneTo, sz) : slice
     full_idxs = vec(view(LinearIndices(sz), slice...))
-    shard_rng = searchsortedfirst(full_idxs, first(rng)):searchsortedlast(
-        full_idxs, last(rng)
-    )
+    shard_rng =
+        searchsortedfirst(full_idxs, first(rng)):searchsortedlast(full_idxs, last(rng))
     return shard_rng, view(full_idxs, shard_rng)
 end
 
