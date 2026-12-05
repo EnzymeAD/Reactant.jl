@@ -84,6 +84,12 @@ elseif RUN_GPU_MPI_TESTS
     atexit(ReactantMPIExt.destroy_comm)
 end
 
+# The point-to-point tests exchange messages between ranks 0 and 1. On a host with
+# a single GPU the GPU tests run with one rank (see `runtests.jl`), which has no
+# peer to talk to.
+const HAS_PEER_RANK = MPI.Comm_size(MPI.COMM_WORLD) >= 2
+HAS_PEER_RANK || @warn "Only one MPI rank; skipping the point-to-point MPI tests"
+
 # run tests
 @testset "Comm_rank" begin
     enable_native_mpi_overlay()
@@ -168,7 +174,7 @@ end
     end
 end
 
-@testset "Send / Recv!" begin
+HAS_PEER_RANK && @testset "Send / Recv!" begin
     comm = MPI.COMM_WORLD
     rank = MPI.Comm_rank(comm)
 
@@ -249,7 +255,7 @@ end
     end
 end
 
-@testset "Isend / Irecv! / Wait" begin
+HAS_PEER_RANK && @testset "Isend / Irecv! / Wait" begin
     comm = MPI.COMM_WORLD
     rank = MPI.Comm_rank(comm)
 
@@ -287,7 +293,7 @@ end
     end
 end
 
-@testset "Isend / Irecv! / Waitall" begin
+HAS_PEER_RANK && @testset "Isend / Irecv! / Waitall" begin
     comm = MPI.COMM_WORLD
     rank = MPI.Comm_rank(comm)
     tag = 42
@@ -339,7 +345,7 @@ end
     end
 end
 
-@testset "Request through control-flow" begin
+HAS_PEER_RANK && @testset "Request through control-flow" begin
     comm = MPI.COMM_WORLD
     rank = MPI.Comm_rank(comm)
     tag = 42
