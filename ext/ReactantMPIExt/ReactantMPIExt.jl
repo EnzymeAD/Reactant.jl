@@ -51,7 +51,7 @@ function Distributed.get_local_process_id(::Distributed.MPIEnvDetector)
 end
 
 # misc integration fix
-function MPI.Buffer(x::TracedRArray{T}) where {T}
+function MPI.Buffer(x::Reactant.RArray{T}) where {T}
     return MPI.Buffer(x, length(x), MPI.Datatype(T))
 end
 
