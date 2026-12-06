@@ -50,6 +50,22 @@ end
     ccall("extern __nv_sqrtf", llvmcall, Cfloat, (Cfloat,), x)
 @reactant_cuda_overlay Base.FastMath.sqrt_fast(x::Union{Float32,Float64}) = sqrt(x)
 
+# Unrolled version of CUDA's `KA.__validindex`. `I in ndrange` lowers to Base's `all` over a
+# tuple, which stays a loop with a tuple bounds-check trap for >2 dims and cannot be raised.
+@inline _unrolled_in(::Tuple{}, ::Tuple{}) = true
+@inline function _unrolled_in(i::Tuple, r::Tuple)
+    return (first(i) in first(r)) & _unrolled_in(Base.tail(i), Base.tail(r))
+end
+
+@reactant_cuda_overlay @inline function KA.__validindex(ctx)
+    if KA.__dynamic_checkbounds(ctx)
+        I = @inbounds KA.expand(KA.__iterspace(ctx), CUDA.blockIdx().x, CUDA.threadIdx().x)
+        return _unrolled_in(Tuple(I), KA.__ndrange(ctx).indices)
+    else
+        return true
+    end
+end
+
 struct CuTracedArray{T,N,A,Size} <: DenseArray{T,N}
     ptr::Core.LLVMPtr{T,A}
 
@@ -666,7 +682,9 @@ function Reactant.ka_with_reactant(ndrange, workgroupsize, obj, args...)
     # figure out the optimal workgroupsize automatically
     if KA.workgroupsize(obj) <: KA.DynamicSize && workgroupsize === nothing
         if !Reactant.Compiler.PartitionKA[] || raising() || !CUDA.functional()
-            threads = prod(ndrange)
+            # KA flattens local Cartesian indices into CUDA threadIdx().x.
+            # Its NVVM intrinsic only represents 1024 distinct thread IDs.
+            threads = min(1024, prod(ndrange))
         else
             config = CUDA.launch_configuration(kernel.fun; max_threads=prod(ndrange))
             if backend.prefer_blocks
@@ -678,9 +696,9 @@ function Reactant.ka_with_reactant(ndrange, workgroupsize, obj, args...)
             else
                 threads = config.threads
             end
-            workgroupsize = threads_to_workgroupsize(threads, ndrange)
-            iterspace, dynamic = KA.partition(obj, ndrange, workgroupsize)
         end
+        workgroupsize = threads_to_workgroupsize(threads, ndrange)
+        iterspace, dynamic = KA.partition(obj, ndrange, workgroupsize)
         ctx = KA.mkcontext(obj, ndrange, iterspace)
     end
 

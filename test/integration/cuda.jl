@@ -429,3 +429,22 @@ end
         end
     end
 end
+
+@kernel function fill_cartesian_indices_kernel!(out)
+    i, j = @index(Global, NTuple)
+    @inbounds out[i, j] = i + 1000j
+end
+
+function fill_cartesian_indices!(out)
+    fill_cartesian_indices_kernel!(get_backend(out))(out; ndrange=size(out))
+    return out
+end
+
+@testset "Implicit CUDA workgroup split (#3815)" begin
+    expected = [i + 1000j for i in 1:1024, j in 1:3]
+    for raise in (false, true)
+        out = Reactant.to_rarray(zeros(Int32, size(expected)))
+        @jit raise = raise fill_cartesian_indices!(out)
+        @test Array(out) == expected
+    end
+end
