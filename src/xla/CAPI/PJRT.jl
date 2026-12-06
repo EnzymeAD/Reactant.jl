@@ -2244,6 +2244,7 @@ struct PJRT_Client_CreateViewOfDeviceBuffer_Args
     stream::Cptrdiff_t
     buffer::Ptr{PJRT_Buffer}
     memory::Ptr{PJRT_Memory}
+    is_mutable::Bool
     function PJRT_Client_CreateViewOfDeviceBuffer_Args(
         extension_start,
         client,
@@ -2258,6 +2259,7 @@ struct PJRT_Client_CreateViewOfDeviceBuffer_Args
         stream,
         buffer,
         memory,
+        is_mutable,
     )
         return new(
             csizeof(PJRT_Client_CreateViewOfDeviceBuffer_Args),
@@ -2274,6 +2276,7 @@ struct PJRT_Client_CreateViewOfDeviceBuffer_Args
             stream,
             buffer,
             memory,
+            is_mutable,
         )
     end
 end
@@ -2292,6 +2295,7 @@ function Base.getproperty(x::Ptr{PJRT_Client_CreateViewOfDeviceBuffer_Args}, f::
     f === :stream && return Ptr{Cptrdiff_t}(x + 88)
     f === :buffer && return Ptr{Ptr{PJRT_Buffer}}(x + 96)
     f === :memory && return Ptr{Ptr{PJRT_Memory}}(x + 104)
+    f === :is_mutable && return Ptr{Bool}(x + 112)
     return getfield(x, f)
 end
 
@@ -2299,7 +2303,7 @@ function Base.setproperty!(x::Ptr{PJRT_Client_CreateViewOfDeviceBuffer_Args}, f:
     return unsafe_store!(getproperty(x, f), v)
 end
 
-csizeof(::Type{PJRT_Client_CreateViewOfDeviceBuffer_Args}) = Csize_t(112)
+csizeof(::Type{PJRT_Client_CreateViewOfDeviceBuffer_Args}) = Csize_t(113)
 
 # typedef PJRT_Error * PJRT_Client_CreateViewOfDeviceBuffer ( PJRT_Client_CreateViewOfDeviceBuffer_Args * args )
 const PJRT_Client_CreateViewOfDeviceBuffer = Cvoid
@@ -12704,7 +12708,7 @@ csizeof(::Type{PJRT_Xla_Transform_Extension}) = Csize_t(56)
 
 const PJRT_API_MAJOR = 0
 
-const PJRT_API_MINOR = 118
+const PJRT_API_MINOR = 119
 
 const PJRT_API_ABI_VERSION_EXTENSION_VERSION = 1
 
