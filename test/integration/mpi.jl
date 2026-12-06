@@ -518,64 +518,66 @@ end
     end
 end
 
-HAS_PEER_RANK && RUN_CPU_MPI_TESTS && @testset "Request crossing the compile boundary" begin
-    comm = MPI.COMM_WORLD
-    rank = MPI.Comm_rank(comm)
-    tag = 43
+HAS_PEER_RANK &&
+    RUN_CPU_MPI_TESTS &&
+    @testset "Request crossing the compile boundary" begin
+        comm = MPI.COMM_WORLD
+        rank = MPI.Comm_rank(comm)
+        tag = 43
 
-    # native requests cannot be converted
-    @test_throws ErrorException Reactant.to_rarray(MPI.Request())
+        # native requests cannot be converted
+        @test_throws ErrorException Reactant.to_rarray(MPI.Request())
 
-    buf = zeros(Float32, 3)
-    req = MPI.Irecv!(buf, 0, tag, MPI.COMM_SELF)
-    @test_throws ErrorException Reactant.to_rarray(req)
-    @test_throws ErrorException @jit identity(req)
-    MPI.Send(ones(Float32, 3), 0, tag, MPI.COMM_SELF)
-    MPI.Wait(req)
+        buf = zeros(Float32, 3)
+        req = MPI.Irecv!(buf, 0, tag, MPI.COMM_SELF)
+        @test_throws ErrorException Reactant.to_rarray(req)
+        @test_throws ErrorException @jit identity(req)
+        MPI.Send(ones(Float32, 3), 0, tag, MPI.COMM_SELF)
+        MPI.Wait(req)
 
-    # request started in one `@jit` and waited in another
-    function start!(send_buf, recv_buf, comm)
-        if rank == 0
-            return MPI.Isend(send_buf, 1, tag, comm)
-        elseif rank == 1
-            return MPI.Irecv!(recv_buf, 0, tag, comm)
+        # request started in one `@jit` and waited in another
+        function start!(send_buf, recv_buf, comm)
+            if rank == 0
+                return MPI.Isend(send_buf, 1, tag, comm)
+            elseif rank == 1
+                return MPI.Irecv!(recv_buf, 0, tag, comm)
+            end
+            return nothing
         end
-        return nothing
+
+        # TODO `create_result` wraps the argument's buffer in a new array instead of returning the argument, so
+        # donating `req.buffer` in the next `@jit` deletes `send_buf`/`recv_buf`
+        send_buf = ConcreteRArray(ones(Float32, 5))
+        recv_buf = ConcreteRArray(zeros(Float32, 5))
+
+        req = @jit sync = true start!(send_buf, recv_buf, comm)
+        if rank in (0, 1)
+            @test_broken req.buffer === (rank == 0 ? send_buf : recv_buf)
+            @jit sync = true MPI.Wait(req)
+        end
+        if rank == 1
+            @test Array(req.buffer) == ones(Float32, 5)
+            @test_broken recv_buf == send_buf
+        end
+
+        MPI.Barrier(comm)
+
+        rcomm = Reactant.to_rarray(comm)
+        send_buf = ConcreteRArray(ones(Float32, 5))
+        recv_buf = ConcreteRArray(zeros(Float32, 5))
+
+        req = @jit sync = true start!(send_buf, recv_buf, rcomm)
+        if rank in (0, 1)
+            @test_broken req.buffer === (rank == 0 ? send_buf : recv_buf)
+            @jit sync = true MPI.Wait(req)
+        end
+        if rank == 1
+            @test Array(req.buffer) == ones(Float32, 5)
+            @test_broken recv_buf == send_buf
+        end
+
+        MPI.Barrier(comm)
     end
-
-    # TODO `create_result` wraps the argument's buffer in a new array instead of returning the argument, so
-    # donating `req.buffer` in the next `@jit` deletes `send_buf`/`recv_buf`
-    send_buf = ConcreteRArray(ones(Float32, 5))
-    recv_buf = ConcreteRArray(zeros(Float32, 5))
-
-    req = @jit sync = true start!(send_buf, recv_buf, comm)
-    if rank in (0, 1)
-        @test_broken req.buffer === (rank == 0 ? send_buf : recv_buf)
-        @jit sync = true MPI.Wait(req)
-    end
-    if rank == 1
-        @test Array(req.buffer) == ones(Float32, 5)
-        @test_broken recv_buf == send_buf
-    end
-
-    MPI.Barrier(comm)
-
-    rcomm = Reactant.to_rarray(comm)
-    send_buf = ConcreteRArray(ones(Float32, 5))
-    recv_buf = ConcreteRArray(zeros(Float32, 5))
-
-    req = @jit sync = true start!(send_buf, recv_buf, rcomm)
-    if rank in (0, 1)
-        @test_broken req.buffer === (rank == 0 ? send_buf : recv_buf)
-        @jit sync = true MPI.Wait(req)
-    end
-    if rank == 1
-        @test Array(req.buffer) == ones(Float32, 5)
-        @test_broken recv_buf == send_buf
-    end
-
-    MPI.Barrier(comm)
-end
 
 @testset "Comm crossing the compile boundary" begin
     comm = MPI.COMM_WORLD
