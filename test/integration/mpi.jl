@@ -97,8 +97,10 @@ HAS_PEER_RANK || @warn "Only one MPI rank; skipping the point-to-point MPI tests
     expected = MPI.Comm_rank(MPI.COMM_WORLD)
     @test expected == @jit MPI.Comm_rank(MPI.COMM_WORLD)
 
-    comm = Reactant.to_rarray(MPI.COMM_WORLD)
-    @test expected == @jit MPI.Comm_rank(comm)
+    if RUN_CPU_MPI_TESTS
+        comm = Reactant.to_rarray(MPI.COMM_WORLD)
+        @test expected == @jit MPI.Comm_rank(comm)
+    end
 
     disable_native_mpi_overlay()
 end
@@ -109,8 +111,10 @@ end
     expected = MPI.Comm_size(MPI.COMM_WORLD)
     @test expected == @jit MPI.Comm_size(MPI.COMM_WORLD)
 
-    comm = Reactant.to_rarray(MPI.COMM_WORLD)
-    @test expected == @jit MPI.Comm_size(comm)
+    if RUN_CPU_MPI_TESTS
+        comm = Reactant.to_rarray(MPI.COMM_WORLD)
+        @test expected == @jit MPI.Comm_size(comm)
+    end
 
     disable_native_mpi_overlay()
 end
@@ -156,10 +160,12 @@ end
             @test Array(result) == expected
             @test Array(rrecvbuf) == expected
 
-            rrecvbuf = ConcreteRArray(zeros(T, 5))
-            result = @jit sync = true MPI.Allreduce!(rsendbuf, rrecvbuf, op, rcomm)
-            @test Array(result) == expected
-            @test Array(rrecvbuf) == expected
+            if RUN_CPU_MPI_TESTS
+                rrecvbuf = ConcreteRArray(zeros(T, 5))
+                result = @jit sync = true MPI.Allreduce!(rsendbuf, rrecvbuf, op, rcomm)
+                @test Array(result) == expected
+                @test Array(rrecvbuf) == expected
+            end
         end
     end
 end
@@ -172,9 +178,11 @@ end
         ret = @jit MPI.Barrier(comm)
         @test ret === nothing
 
-        rcomm = Reactant.to_rarray(comm)
-        ret = @jit MPI.Barrier(rcomm)
-        @test ret === nothing
+        if RUN_CPU_MPI_TESTS
+            rcomm = Reactant.to_rarray(comm)
+            ret = @jit MPI.Barrier(rcomm)
+            @test ret === nothing
+        end
 
         disable_native_mpi_overlay()
     end
@@ -188,8 +196,10 @@ end
             ret = @jit MPI.Barrier(comm)
             @test ret === nothing
 
-            ret = @jit MPI.Barrier(rcomm)
-            @test ret === nothing
+            if RUN_CPU_MPI_TESTS
+                ret = @jit MPI.Barrier(rcomm)
+                @test ret === nothing
+            end
         end
 
         disable_native_mpi_overlay()
@@ -368,9 +378,11 @@ HAS_PEER_RANK && @testset "Send / Recv!" begin
         @jit sync = true sendrecv!(comm, rank, send_buf, recv_buf, tag)
         @test recv_buf == send_buf
 
-        recv_buf = ConcreteRArray(zeros(T, 5))
-        @jit sync = true sendrecv!(rcomm, rank, send_buf, recv_buf, tag)
-        @test recv_buf == send_buf
+        if RUN_CPU_MPI_TESTS
+            recv_buf = ConcreteRArray(zeros(T, 5))
+            @jit sync = true sendrecv!(rcomm, rank, send_buf, recv_buf, tag)
+            @test recv_buf == send_buf
+        end
 
         MPI.Barrier(comm)
     end
@@ -409,9 +421,11 @@ HAS_PEER_RANK && @testset "Isend / Irecv! / Wait" begin
         @jit sync = true IsendIrecvWait!(send_buf, recv_buf, rank, tag, comm)
         @test recv_buf == send_buf
 
-        recv_buf = ConcreteRArray(zeros(T, 5))
-        @jit sync = true IsendIrecvWait!(send_buf, recv_buf, rank, tag, rcomm)
-        @test recv_buf == send_buf
+        if RUN_CPU_MPI_TESTS
+            recv_buf = ConcreteRArray(zeros(T, 5))
+            @jit sync = true IsendIrecvWait!(send_buf, recv_buf, rank, tag, rcomm)
+            @test recv_buf == send_buf
+        end
 
         MPI.Barrier(comm)
     end
@@ -463,9 +477,11 @@ HAS_PEER_RANK && @testset "Isend / Irecv! / Waitall" begin
 
         @test recv_buf == send_buf
 
-        recv_buf = ConcreteRArray(zeros(T, 5))
-        @jit sync = true IsendIrecvWaitall!(send_buf, recv_buf, rcomm)
-        @test recv_buf == send_buf
+        if RUN_CPU_MPI_TESTS
+            recv_buf = ConcreteRArray(zeros(T, 5))
+            @jit sync = true IsendIrecvWaitall!(send_buf, recv_buf, rcomm)
+            @test recv_buf == send_buf
+        end
 
         MPI.Barrier(comm)
     end
@@ -495,12 +511,14 @@ end
         result = @jit sync = true MPI.Bcast!(ConcreteRArray(x), root, comm)
         @test Array(result) == expected
 
-        result = @jit sync = true MPI.Bcast!(ConcreteRArray(x), root, rcomm)
-        @test Array(result) == expected
+        if RUN_CPU_MPI_TESTS
+            result = @jit sync = true MPI.Bcast!(ConcreteRArray(x), root, rcomm)
+            @test Array(result) == expected
+        end
     end
 end
 
-HAS_PEER_RANK && @testset "Request crossing the compile boundary" begin
+HAS_PEER_RANK && RUN_CPU_MPI_TESTS && @testset "Request crossing the compile boundary" begin
     comm = MPI.COMM_WORLD
     rank = MPI.Comm_rank(comm)
     tag = 43
@@ -581,7 +599,7 @@ end
     @test_broken f((; a=c2)).a.orig === c2.orig
 end
 
-@testset "Comm through control-flow" begin
+RUN_CPU_MPI_TESTS && @testset "Comm through control-flow" begin
     comm = MPI.COMM_WORLD
     c = Reactant.to_rarray(comm)
 
@@ -651,18 +669,20 @@ HAS_PEER_RANK && @testset "Request through control-flow" begin
 
         MPI.Barrier(comm)
 
-        send_buf = ConcreteRArray(ones(Float32, 5))
-        recv_buf = ConcreteRArray(zeros(Float32, 5))
+        if RUN_CPU_MPI_TESTS
+            send_buf = ConcreteRArray(ones(Float32, 5))
+            recv_buf = ConcreteRArray(zeros(Float32, 5))
 
-        acc = @jit sync = true IsendIrecvWhileWait!(send_buf, recv_buf, rcomm, n)
+            acc = @jit sync = true IsendIrecvWhileWait!(send_buf, recv_buf, rcomm, n)
 
-        if rank == 0
-            @test Array(send_buf) == fill(Float32(4), 5)
-        elseif rank == 1
-            @test Array(recv_buf) == fill(Float32(4), 5)
-            @test Array(acc) == fill(Float32(1 + 2 + 3 + 4), 5)
+            if rank == 0
+                @test Array(send_buf) == fill(Float32(4), 5)
+            elseif rank == 1
+                @test Array(recv_buf) == fill(Float32(4), 5)
+                @test Array(acc) == fill(Float32(1 + 2 + 3 + 4), 5)
+            end
+
+            MPI.Barrier(comm)
         end
-
-        MPI.Barrier(comm)
     end
 end
