@@ -279,8 +279,8 @@ push!(build_cmd_list, "--spawn_strategy=local")
 # Many deps require C++17 aligned allocation which is not available on
 # old macOS libc++
 if Sys.isapple()
-    push!(build_cmd_list, "--copt=-mmacosx-version-min=11.0")
-    push!(build_cmd_list, "--host_copt=-mmacosx-version-min=11.0")
+    push!(build_cmd_list, "--macos_minimum_os=13.3")
+    push!(build_cmd_list, "--host_macos_minimum_os=13.3")
 end
 
 for opt in parsed_args["copt"]
