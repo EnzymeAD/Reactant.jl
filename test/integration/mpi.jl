@@ -623,60 +623,50 @@ RUN_CPU_MPI_TESTS && @testset "Comm through control-flow" begin
     @test_broken f(c2, ConcreteRNumber(3)).orig === c2.orig
 end
 
-HAS_PEER_RANK && @testset "Request through control-flow" begin
-    comm = MPI.COMM_WORLD
-    rank = MPI.Comm_rank(comm)
-    tag = 42
-
-    # the request (and comm) crosses the `while` boundary
-    function IsendIrecvWhileWait!(send_buf, recv_buf, comm, n)
-        if rank == 0
-            req = MPI.Isend(send_buf, 1, tag, comm)
-            @trace for i in 1:n
-                MPI.Wait(req)
-                send_buf .+= one(eltype(send_buf))
-                req = MPI.Isend(send_buf, 1, tag, comm)
-            end
+# the request (and comm) crosses the `while` boundary
+function IsendIrecvWhileWait!(send_buf, recv_buf, comm, n, tag, rank)
+    if rank == 0
+        req = MPI.Isend(send_buf, 1, tag, comm)
+        @trace for i in 1:n
             MPI.Wait(req)
-        elseif rank == 1
-            acc = zero(recv_buf)
-            req = MPI.Irecv!(recv_buf, 0, tag, comm)
-            @trace for i in 1:n
-                MPI.Wait(req)
-                acc .+= recv_buf
-                req = MPI.Irecv!(recv_buf, 0, tag, comm)
-            end
+            send_buf .+= one(eltype(send_buf))
+            req = MPI.Isend(send_buf, 1, tag, comm)
+        end
+        MPI.Wait(req)
+    elseif rank == 1
+        acc = zero(recv_buf)
+        req = MPI.Irecv!(recv_buf, 0, tag, comm)
+        @trace for i in 1:n
             MPI.Wait(req)
             acc .+= recv_buf
-            return acc
+            req = MPI.Irecv!(recv_buf, 0, tag, comm)
         end
-        return nothing
+        MPI.Wait(req)
+        acc .+= recv_buf
+        return acc
     end
+    return nothing
+end
 
-    rcomm = Reactant.to_rarray(comm)
+HAS_PEER_RANK &&
+    RUN_CPU_MPI_TESTS &&
+    @testset "Request through control-flow" begin
+        @testset "$kind with $name" for (kind, n) in [
+                ("static trip-count", 3), ("dynamic trip-count", ConcreteRNumber(3))
+            ],
+            (name, comm) in [
+                ("MPI.COMM_WORLD", MPI.COMM_WORLD),
+                ("Reactant Comm", Reactant.to_rarray(MPI.COMM_WORLD)),
+            ]
 
-    @testset "$kind" for (kind, n) in [
-        ("static trip-count", 3), ("dynamic trip-count", ConcreteRNumber(3))
-    ]
-        send_buf = ConcreteRArray(ones(Float32, 5))
-        recv_buf = ConcreteRArray(zeros(Float32, 5))
-
-        acc = @jit sync = true IsendIrecvWhileWait!(send_buf, recv_buf, comm, n)
-
-        if rank == 0
-            @test Array(send_buf) == fill(Float32(4), 5)
-        elseif rank == 1
-            @test Array(recv_buf) == fill(Float32(4), 5)
-            @test Array(acc) == fill(Float32(1 + 2 + 3 + 4), 5)
-        end
-
-        MPI.Barrier(comm)
-
-        if RUN_CPU_MPI_TESTS
+            tag = 42
+            rank = MPI.Comm_rank(MPI.COMM_WORLD)
             send_buf = ConcreteRArray(ones(Float32, 5))
             recv_buf = ConcreteRArray(zeros(Float32, 5))
 
-            acc = @jit sync = true IsendIrecvWhileWait!(send_buf, recv_buf, rcomm, n)
+            acc = @jit sync = true IsendIrecvWhileWait!(
+                send_buf, recv_buf, MPI.COMM_WORLD, n, tag, rank
+            )
 
             if rank == 0
                 @test Array(send_buf) == fill(Float32(4), 5)
@@ -685,7 +675,6 @@ HAS_PEER_RANK && @testset "Request through control-flow" begin
                 @test Array(acc) == fill(Float32(1 + 2 + 3 + 4), 5)
             end
 
-            MPI.Barrier(comm)
+            MPI.Barrier(MPI.COMM_WORLD)
         end
     end
-end
