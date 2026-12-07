@@ -61,9 +61,11 @@ end
 
 # This is run in a special way
 delete!(testsuite, "integration/mpi")
-delete!(testsuite, "core/qa")
-delete!(testsuite, "core/sharding/sharding")
-delete!(testsuite, "core/sharding/optimize_comm")
+
+# QA tests only run on CPU
+if !(BACKEND in ("cpu", "auto"))
+    delete!(testsuite, "core/qa")
+end
 
 # ProbProg tests require a compatible combination of NumPyro and JAX.
 filter!(((k, _),) -> !startswith(k, "probprog"), testsuite)
@@ -87,6 +89,9 @@ if BACKEND == "julia-cpu"
         "integration/blas",
         "integration/factorizations",
         "core/ops",
+        # require multiple devices
+        "core/sharding/sharding",
+        "core/sharding/optimize_comm",
     )
         delete!(testsuite, name)
     end
@@ -160,16 +165,37 @@ include("test_helpers.jl")
 
 custom_test_worker = false
 
+# Tests run serially in this process after the parallel test suite
+tail_tests = String[]
+
 if NTPUs > 0 || BACKEND == "tpu"
     custom_test_worker = true
     @set! parsed_args.jobs = Some(NTPUs)
+
+    # Each TPU test worker only sees a single chip, so the tests that need multiple devices
+    # run at the end in this process, which sees all of them
+    for name in ("core/sharding/sharding", "core/sharding/optimize_comm", "core/qa")
+        if haskey(testsuite, name)
+            delete!(testsuite, name)
+            push!(tail_tests, name)
+        end
+    end
 end
 
 total_jobs = min(
     something(parsed_args.jobs, ParallelTestRunner.default_njobs()), length(keys(testsuite))
 )
 
-test_worker = custom_test_worker ? tpu_custom_worker_launcher : Returns(nothing)
+test_worker = if custom_test_worker
+    tpu_custom_worker_launcher
+else
+    # QA inspects Reactant's methods and modules, so run it in a fresh process rather than in a
+    # worker where earlier tests may have loaded package extensions
+    function (name)
+        name == "core/qa" || return nothing
+        return addworker(; color=get(stdout, :color, false))
+    end
+end
 
 @testset "Reactant Tests" begin
     withenv(
@@ -241,14 +267,7 @@ test_worker = custom_test_worker ? tpu_custom_worker_launcher : Returns(nothing)
 
     # Important to run these last, since they will capture the TPU and any
     # processes triggered in multi-process tests will not be able to use TPUs
-    # These tests require multiple devices, which the "julia-cpu" backend doesn't have
-    if BACKEND != "julia-cpu"
-        run_specific_test("core/sharding/sharding", parsed_args)
-        run_specific_test("core/sharding/optimize_comm", parsed_args)
-    end
-
-    # qa tests run a separate process
-    if BACKEND == "cpu" || BACKEND == "auto"
-        run_specific_test("core/qa", parsed_args)
+    for name in tail_tests
+        run_specific_test(name, parsed_args)
     end
 end
