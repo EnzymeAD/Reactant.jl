@@ -155,15 +155,17 @@ end
         get_mlir_data(dest),
         get_mlir_data(tag),
         IR.result(c_cast);
+        aliasedBuffer=Reactant.Ops.mlir_type(buf),
         request=type_request,
         location,
     )
-    req = IR.result(op)
+    buf_alias = TracedRArray(IR.result(op, 1))
+    req = IR.result(op, 2)
     tensor_type = IR.TensorType(Int[], IR.Type(RequestInt); location)
     cast_op = builtin.unrealized_conversion_cast(
         IR.Value[req]; outputs=IR.Type[tensor_type], location
     )
-    return Request(IR.result(cast_op), buf)
+    return Request(IR.result(cast_op), buf_alias)
 end
 
 @noinline function recv!(
