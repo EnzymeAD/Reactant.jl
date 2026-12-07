@@ -623,7 +623,7 @@ RUN_CPU_MPI_TESTS && @testset "Comm through control-flow" begin
 end
 
 # the request (and comm) crosses the `while` boundary
-function IsendIrecvWhileWait!(send_buf, recv_buf, comm, n, tag)
+function IsendIrecvWhileWait!(send_buf, recv_buf, comm, n, tag, rank)
     if rank == 0
         req = MPI.Isend(send_buf, 1, tag, comm)
         @trace for i in 1:n
@@ -662,9 +662,9 @@ HAS_PEER_RANK &&
                 send_buf = ConcreteRArray(ones(Float32, 5))
                 recv_buf = ConcreteRArray(zeros(Float32, 5))
 
-                acc = @jit sync = true IsendIrecvWhileWait!(
-                    send_buf, recv_buf, MPI.COMM_WORLD, n, tag
-                )
+            acc = @jit sync = true IsendIrecvWhileWait!(
+                send_buf, recv_buf, MPI.COMM_WORLD, n, tag, rank
+            )
 
                 if rank == 0
                     @test Array(send_buf) == fill(Float32(4), 5)
