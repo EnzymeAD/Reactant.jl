@@ -183,10 +183,11 @@ function mpi_isend(
     dest::Value,
     tag::Value,
     comm::Value;
+    aliasedBuffer::IR.Type,
     request::IR.Type,
     location=Location(),
 )
-    op_ty_results = IR.Type[request,]
+    op_ty_results = IR.Type[aliasedBuffer, request]
     operands = Value[buffer, dest, tag, comm]
     owned_regions = Region[]
     successors = Block[]
