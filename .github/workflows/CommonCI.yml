@@ -50,6 +50,11 @@ on:
         required: false
         default: ""
         type: string
+      save_cache:
+        description: "Save the Julia depot cache (only on pushes to `main`, not on TPU runners)"
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   test:
@@ -92,11 +97,49 @@ jobs:
           echo "TMPDIR=$TMPDIR" >> $GITHUB_ENV
 
       - uses: julia-actions/setup-julia@v3
+        id: setup-julia
         if: ${{ ! inputs.assertions }}
         with:
           version: ${{ inputs.julia_version }}
+
+      # Julia depot cache for GitHub runners: all jobs restore, only `save_cache` jobs save, on `main` only,
+      # so PRs start from `main`'s cache. Shared across test groups and runtimes (same test environment).
+      - name: Compute Julia depot cache key
+        id: julia-cache-key
+        if: ${{ !contains(inputs.os, 'linux') }}
+        shell: bash
+        run: |
+          base="julia-depot-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.os }}"
+          base+="-downgrade=${{ inputs.downgrade_testing }}-assertions=${{ inputs.assertions }}"
+          base+="-localjll=${{ inputs.localjll || inputs.enzymejax_commit != '' }}"
+          full="${{ steps.setup-julia.outputs.julia-version }}"
+          if [[ -z "${full}" ]]; then
+              full="${{ inputs.julia_version }}"
+          fi
+          minor="$(echo "${full}" | cut -d. -f1,2)"
+          echo "prefix=${base}-julia${full}-" | tee -a "${GITHUB_OUTPUT}"
+          echo "minor-prefix=${base}-julia${minor}." | tee -a "${GITHUB_OUTPUT}"
+      - name: Restore Julia depot cache
+        uses: actions/cache/restore@v6
+        if: ${{ !contains(inputs.os, 'linux') }}
+        with:
+          # Keep in sync with the "Save Julia depot cache" step
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/registries
+            ~/.julia/compiled
+          key: ${{ steps.julia-cache-key.outputs.prefix }}${{ github.run_id }}-${{ github.run_attempt }}
+          # Fall back to the same Julia minor version (packages and artifacts are still valid
+          # after a Julia patch release, the compiled files are not)
+          restore-keys: |
+            ${{ steps.julia-cache-key.outputs.prefix }}
+            ${{ steps.julia-cache-key.outputs.minor-prefix }}
+
+      # TPU runners keep using `julia-actions/cache` with the GCS bucket
       - uses: julia-actions/cache@v3.5.0
         id: julia-cache
+        if: ${{ contains(inputs.os, 'linux') }}
         with:
           cache-name: julia-cache;workflow=${{ inputs.julia_version }}-${{ inputs.os }}-${{ inputs.runtime }}-assertions=${{ inputs.assertions }}-${{ github.event_name }}-${{ inputs.test_args }}-${{ inputs.downgrade_testing }}-${{ inputs.localjll || inputs.enzymejax_commit != '' }}-${{ inputs.enzymejax_commit }}${{ inputs.backend_group != 'auto' && format('-backend={0}', inputs.backend_group) || '' }}
           gcp-bucket: ${{ contains(inputs.os, 'linux') && 'enzyme-ci-transient' || '' }}
@@ -238,6 +281,22 @@ jobs:
               earlyoom -m 3 -s 100 -r 300 --prefer 'julia' &
           fi
           julia --project --color=yes --check-bounds=yes -e 'import Pkg; Pkg.test(;coverage=true, julia_args=["--check-bounds=yes", "--compiled-modules=yes", "--depwarn=yes"], test_args=`${{ env.runtest_test_args }}`, force_latest_compatible_version=false, allow_reresolve=${{ !(inputs.downgrade_testing) }})'
+
+      # Saved even if the tests failed: the precompiled dependencies are still valid
+      - name: Save Julia depot cache
+        uses: actions/cache/save@v6
+        if: >-
+          ${{ !cancelled() && !contains(inputs.os, 'linux') && inputs.save_cache
+          && github.event_name == 'push' && github.ref == 'refs/heads/main'
+          && !inputs.localjll && inputs.enzymejax_commit == '' }}
+        with:
+          # Keep in sync with the "Restore Julia depot cache" step
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/registries
+            ~/.julia/compiled
+          key: ${{ steps.julia-cache-key.outputs.prefix }}${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: "Upload MLIR modules"
         uses: actions/upload-artifact@v7
