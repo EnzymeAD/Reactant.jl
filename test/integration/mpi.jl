@@ -82,7 +82,7 @@ elseif RUN_GPU_MPI_TESTS
     atexit(ReactantMPIExt.destroy_comm)
 end
 
-# abort the whole job it a rank fails on its own, avoiding hangs on CI
+# abort the whole job if a rank fails on its own, avoiding hangs on CI
 atexit(exitcode -> exitcode == 0 || MPI.Abort(MPI.COMM_WORLD, exitcode))
 
 # The point-to-point tests exchange messages between ranks 0 and 1. On a host with
@@ -681,7 +681,7 @@ HAS_PEER_RANK &&
 
 # Motivation: to stress the CPU backend. Ensures that ops (stablehlo.add in this case)
 # that act on the received buffer aren't hoisted above mpi.waitall.
-@testset "Isend / Irecv! / Waitall - chained exchanges" begin
+HAS_PEER_RANK && @testset "Isend / Irecv! / Waitall - chained exchanges" begin
     comm = MPI.COMM_WORLD
     rank = MPI.Comm_rank(comm)
     peer = 1 - rank
@@ -715,53 +715,55 @@ end
 
 # Motivation: to stress the CPU backend. Ensures that ops (stablehlo.add in this case)
 # that act on the received buffers aren't hoisted above an mpi.wait
-if RUN_CPU_MPI_TESTS
-    @testset "Isend / Irecv! / Wait - chained two-sided exchanges" begin
-        comm = MPI.COMM_WORLD
-        rank = MPI.Comm_rank(comm)
-        peer = 1 - rank
+if HAS_PEER_RANK
+    if RUN_CPU_MPI_TESTS
+        @testset "Isend / Irecv! / Wait - chained two-sided exchanges" begin
+            comm = MPI.COMM_WORLD
+            rank = MPI.Comm_rank(comm)
+            peer = 1 - rank
 
-        # Post both receives, then both sends, then wait on each request separately
-        function two_sided_exchange!(send_west, send_east, recv_west, recv_east, tag)
-            recv_west_req = MPI.Irecv!(recv_west, peer, tag, comm)
-            recv_east_req = MPI.Irecv!(recv_east, peer, tag + 1, comm)
-            send_west_req = MPI.Isend(send_west, peer, tag + 1, comm)
-            send_east_req = MPI.Isend(send_east, peer, tag, comm)
-            MPI.Wait(recv_west_req)
-            MPI.Wait(send_west_req)
-            MPI.Wait(recv_east_req)
-            MPI.Wait(send_east_req)
-            return nothing
+            # Post both receives, then both sends, then wait on each request separately
+            function two_sided_exchange!(send_west, send_east, recv_west, recv_east, tag)
+                recv_west_req = MPI.Irecv!(recv_west, peer, tag, comm)
+                recv_east_req = MPI.Irecv!(recv_east, peer, tag + 1, comm)
+                send_west_req = MPI.Isend(send_west, peer, tag + 1, comm)
+                send_east_req = MPI.Isend(send_east, peer, tag, comm)
+                MPI.Wait(recv_west_req)
+                MPI.Wait(send_west_req)
+                MPI.Wait(recv_east_req)
+                MPI.Wait(send_east_req)
+                return nothing
+            end
+
+            # The second exchange sends what the first one received
+            function chained_two_sided_exchanges!(x, west1, east1, west2, east2)
+                two_sided_exchange!(x, x .+ 10, west1, east1, 10)
+                two_sided_exchange!(west1 .+ 1, east1 .+ 1, west2, east2, 20)
+                return nothing
+            end
+
+            x = ConcreteRArray(fill(Float64(rank + 1), 5))
+            west1, east1, west2, east2 = (ConcreteRArray(zeros(5)) for _ in 1:4)
+
+            @jit sync = true chained_two_sided_exchanges!(x, west1, east1, west2, east2)
+
+            @test Array(west1) == fill(peer + 11.0, 5)
+            @test Array(east1) == fill(peer + 1.0, 5)
+            @test Array(west2) == fill(rank + 2.0, 5)
+            @test Array(east2) == fill(rank + 12.0, 5)
+
+            # MPI.Barrier(comm)
         end
-
-        # The second exchange sends what the first one received
-        function chained_two_sided_exchanges!(x, west1, east1, west2, east2)
-            two_sided_exchange!(x, x .+ 10, west1, east1, 10)
-            two_sided_exchange!(west1 .+ 1, east1 .+ 1, west2, east2, 20)
-            return nothing
-        end
-
-        x = ConcreteRArray(fill(Float64(rank + 1), 5))
-        west1, east1, west2, east2 = (ConcreteRArray(zeros(5)) for _ in 1:4)
-
-        @jit sync = true chained_two_sided_exchanges!(x, west1, east1, west2, east2)
-
-        @test Array(west1) == fill(peer + 11.0, 5)
-        @test Array(east1) == fill(peer + 1.0, 5)
-        @test Array(west2) == fill(rank + 2.0, 5)
-        @test Array(east2) == fill(rank + 12.0, 5)
-
-        # MPI.Barrier(comm)
+    elseif RUN_GPU_MPI_TESTS
+        # We don't support overlapping request scopes on nccl
     end
-elseif RUN_GPU_MPI_TESTS
-    # We don't support overlapping request scopes on nccl
 end
 
 # Motivation: to stress the NCCL backend. Each rank posts recvs as (tag, tag + 1) 
 # and posts sends as (tag + 1, tag). But NCCL drops the tags, and thus requires both sides to post recvs and sends in
 # matching tag order. MPI to NCCL legalization does a stable sort by tag. This test
 # stresses that canonicalization.
-@testset "Isend / Irecv! / Waitall - two-sided exchange with the same peer" begin
+HAS_PEER_RANK && @testset "Isend / Irecv! / Waitall - two-sided exchange with the same peer" begin
     comm = MPI.COMM_WORLD
     rank = MPI.Comm_rank(comm)
     peer = 1 - rank
