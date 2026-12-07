@@ -219,7 +219,14 @@ test_worker = custom_test_worker ? tpu_custom_worker_launcher : Returns(nothing)
                     end
                 end
                 cmd = `$(mpiexec()) -n $nranks $(Base.julia_cmd()) --project=$(Base.active_project()) $(joinpath(@__DIR__, "integration", "mpi.jl"))`
-                run(addenv(cmd, "REACTANT_MPI_BACKEND" => mpi_backend))
+                run(
+                    addenv(
+                        cmd,
+                        "REACTANT_MPI_BACKEND" => mpi_backend,
+                        # MPICH/MS-MPI: kill job if rank hangs
+                        "MPIEXEC_TIMEOUT" => get(ENV, "MPIEXEC_TIMEOUT", "1200"),
+                    ),
+                )
             end
         end
     end
