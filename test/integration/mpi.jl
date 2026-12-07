@@ -76,13 +76,14 @@ const ALLREDUCE_OPERATIONS =
 
 if RUN_CPU_MPI_TESTS
     MPI.Init()
-
     atexit(MPI.Finalize)
-
 elseif RUN_GPU_MPI_TESTS
     Reactant.initialize_nccl_comm!(MPI.COMM_WORLD)
     atexit(ReactantMPIExt.destroy_comm)
 end
+
+# abort the whole job it a rank fails on its own, avoiding hangs on CI
+atexit(exitcode -> exitcode == 0 || MPI.Abort(MPI.COMM_WORLD, exitcode))
 
 # The point-to-point tests exchange messages between ranks 0 and 1. On a host with
 # a single GPU the GPU tests run with one rank (see `runtests.jl`), which has no
