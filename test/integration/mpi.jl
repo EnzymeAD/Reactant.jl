@@ -653,15 +653,15 @@ HAS_PEER_RANK &&
         @testset "$kind" for (kind, n) in [
             ("static trip-count", 3), ("dynamic trip-count", ConcreteRNumber(3))
         ]
-            tag = 42
-            rank = MPI.Comm_rank(MPI.COMM_WORLD)
-            send_buf = ConcreteRArray(ones(Float32, 5))
-            recv_buf = ConcreteRArray(zeros(Float32, 5))
-
             @testset "comm = $name" for (name, comm) in [
                 ("COMM_WORLD", MPI.COMM_WORLD),
                 ("ReactantComm", Reactant.to_rarray(MPI.COMM_WORLD)),
             ]
+                tag = 42
+                rank = MPI.Comm_rank(MPI.COMM_WORLD)
+                send_buf = ConcreteRArray(ones(Float32, 5))
+                recv_buf = ConcreteRArray(zeros(Float32, 5))
+
                 acc = @jit sync = true IsendIrecvWhileWait!(
                     send_buf, recv_buf, MPI.COMM_WORLD, n, tag
                 )
