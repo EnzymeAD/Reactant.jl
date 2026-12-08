@@ -1080,6 +1080,41 @@ function ifrt_resharded_buffer(
     return XLA.IFRT.Array(client, data, ifrt_sharding)
 end
 
+function same_concrete_sharding(src_carg, dst_carg)
+    src_carg === dst_carg && return true
+    if !(src_carg isa Union{AbstractConcreteArray,AbstractConcreteNumber}) ||
+        !(dst_carg isa Union{AbstractConcreteArray,AbstractConcreteNumber})
+        return false
+    end
+    src_sharded = Sharding.is_sharded(src_carg)
+    dst_sharded = Sharding.is_sharded(dst_carg)
+    src_sharded != dst_sharded && return false
+    if !src_sharded
+        src_dev = XLA.device(src_carg)
+        dst_dev = XLA.device(dst_carg)
+        return src_dev !== nothing && src_dev == dst_dev
+    end
+    Reactant.get_padding(src_carg) == Reactant.get_padding(dst_carg) || return false
+    src_carg.sharding === dst_carg.sharding && return true
+    src_hlo = Sharding.HloSharding(src_carg.sharding, size(src_carg))
+    dst_hlo = Sharding.HloSharding(dst_carg.sharding, size(dst_carg))
+    return src_hlo.mesh.device_ids == dst_hlo.mesh.device_ids &&
+           src_hlo.mesh.logical_device_ids == dst_hlo.mesh.logical_device_ids &&
+           XLA.isequal_ignoring_metadata(src_hlo.hlo_sharding, dst_hlo.hlo_sharding)
+end
+
+function matches_output_sharding(src_carg, out_sharding)
+    src_sharded = Sharding.is_sharded(src_carg)
+    out_sharded = Sharding.is_sharded(out_sharding)
+    src_sharded != out_sharded && return false
+    !src_sharded && return true
+    src_hlo = Sharding.HloSharding(src_carg.sharding, size(src_carg))
+    out_hlo = Sharding.HloSharding(out_sharding, size(src_carg))
+    return src_hlo.mesh.device_ids == out_hlo.mesh.device_ids &&
+           src_hlo.mesh.logical_device_ids == out_hlo.mesh.logical_device_ids &&
+           XLA.isequal_ignoring_metadata(src_hlo.hlo_sharding, out_hlo.hlo_sharding)
+end
+
 const UNRESOLVED_PATH = gensym(:unresolved_path)
 
 # Follow `path` (indices into `args` and then fields, as in the generated `traced_getfield`

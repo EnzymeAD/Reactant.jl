@@ -676,6 +676,119 @@ end
     end
 end
 
+@testset "Preserved args sharding check" begin
+    is_single_device(x) =
+        if x isa Union{ConcreteIFRTArray,ConcreteIFRTNumber}
+            Reactant.XLA.IFRT.is_single_device_sharding(Reactant.XLA.sharding(x.data))
+        else
+            length(x.data) == 1
+        end
+    buffer_equals(x, y) =
+        if x isa ConcreteIFRTArray
+            y.data.buffer == x.data.buffer
+        else
+            all(((a, b),) -> a == b, zip(x.data, y.data))
+        end
+
+    if length(addressable_devices) ≥ 2
+        mesh2 = Sharding.Mesh(reshape(addressable_devices[1:2], 2, 1), (:x, :y))
+        sharding2 = Sharding.DimsSharding(mesh2, (1, 2), (:x, :y))
+        rep2 = Sharding.Replicated(mesh2)
+        data = reshape(collect(1.0:32.0), 8, 4)
+
+        @testset "unsharded to sharded copy" begin
+            w = Reactant.to_rarray(zeros(8, 4); sharding=sharding2)
+            u = Reactant.to_rarray(data)
+            v = Reactant.to_rarray(zeros(8, 4); sharding=sharding2)
+            f!(w, u, v) = (w .+= u; v .= u; return nothing)
+            @jit f!(w, u, v)
+            @test Array(w) ≈ data
+            @test Array(v) ≈ data
+            @test !Sharding.is_sharded(u) && is_single_device(u)
+            @test Sharding.is_sharded(v)
+            @test Array(@jit(v .+ 1.0)) ≈ data .+ 1.0
+        end
+
+        @testset "unsharded to sharded copy before mutating source" begin
+            for target_sharding in (sharding2, rep2)
+                w = Reactant.to_rarray(ones(8, 4); sharding=sharding2)
+                u = Reactant.to_rarray(fill(2.0, 8, 4))
+                v = Reactant.to_rarray(zeros(8, 4); sharding=target_sharding)
+                f!(w, u, v) = (v .= u; u .+= w; return nothing)
+                @jit f!(w, u, v)
+                @test Array(u) ≈ fill(3.0, 8, 4)
+                @test Array(v) ≈ fill(2.0, 8, 4)
+                @test !Sharding.is_sharded(u) && is_single_device(u)
+                @test Sharding.is_sharded(v)
+                @jit f!(w, u, v)
+                @test Array(u) ≈ fill(4.0, 8, 4)
+                @test Array(v) ≈ fill(3.0, 8, 4)
+            end
+        end
+
+        @testset "sharded to unsharded copy" begin
+            for src_sharding in (rep2, sharding2)
+                w = Reactant.to_rarray(zeros(8, 4); sharding=sharding2)
+                s = Reactant.to_rarray(data; sharding=src_sharding)
+                v = Reactant.to_rarray(zeros(8, 4))
+                f!(w, s, v) = (w .+= s; v .= s; return nothing)
+                @jit f!(w, s, v)
+                @test Array(w) ≈ data
+                @test !Sharding.is_sharded(v) && is_single_device(v)
+                @test Array(v) ≈ data
+            end
+        end
+    else
+        @warn "Not enough addressable devices to run sharding tests"
+    end
+
+    if length(addressable_devices) ≥ 4
+        mesh4 = Sharding.Mesh(reshape(addressable_devices[1:4], 2, 2), (:x, :y))
+        s_xy = Sharding.NamedSharding(mesh4, (:x, :y))
+        s_yx = Sharding.NamedSharding(mesh4, (:y, :x))
+        data4 = reshape(collect(1.0:16.0), 4, 4)
+
+        @testset "cross-sharding copy" begin
+            copy_diff!(v, u) = (v .= u; return nothing)
+            u = Reactant.to_rarray(data4; sharding=s_xy)
+            v = Reactant.to_rarray(zeros(4, 4); sharding=s_yx)
+            @jit assert_nonallocating = true copy_diff!(v, u)
+            @test Array(v) ≈ data4
+            @test Array(u) ≈ data4
+
+            u2 = Reactant.to_rarray(data4; sharding=s_xy)
+            v2 = Reactant.to_rarray(zeros(4, 4); sharding=s_yx)
+            @jit shardy_passes = :to_mhlo_shardings copy_diff!(v2, u2)
+            @test Array(v2) ≈ data4
+        end
+
+        @testset "same-sharding copy stays non-aliasing" begin
+            copy_same!(v, u) = (v .= u; return nothing)
+            u = Reactant.to_rarray(data4; sharding=s_xy)
+            v = Reactant.to_rarray(zeros(4, 4); sharding=s_xy)
+            @jit copy_same!(v, u)
+            @test Array(v) ≈ data4
+            @test !buffer_equals(u, v)
+            @test Sharding.is_sharded(v)
+        end
+
+        @testset "output_shardings override on preserved arg" begin
+            u = Reactant.to_rarray(data4; sharding=s_xy)
+            id_fn(x) = return x
+            compiled = Reactant.Compiler.compile(
+                id_fn, (u,); output_shardings=Dict(1 => s_yx)
+            )
+            res = compiled(u)
+            @test Array(res) ≈ data4
+            res_hlo = Sharding.HloSharding(res.sharding, size(res)).hlo_sharding
+            expected_hlo = Sharding.HloSharding(s_yx, size(res)).hlo_sharding
+            @test Reactant.XLA.isequal_ignoring_metadata(res_hlo, expected_hlo)
+        end
+    else
+        @warn "Not enough addressable devices to run sharding tests"
+    end
+end
+
 #=
 # FIXME: This is commented out since it causes a segfault currently
 @testset "InterpolateArray" begin
