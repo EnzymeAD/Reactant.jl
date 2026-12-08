@@ -95,6 +95,7 @@ function ml_attention_grad(
     d_bias=nothing::Union{Nothing,IR.Type},
     scale,
     is_causal=nothing,
+    precision_config=nothing,
     location=Location(),
 )
     op_ty_results = IR.Type[d_query, d_key, d_value]
@@ -123,6 +124,8 @@ function ml_attention_grad(
     )
     !isnothing(d_bias) && push!(op_ty_results, d_bias)
     !isnothing(is_causal) && push!(attributes, NamedAttribute("is_causal", is_causal))
+    !isnothing(precision_config) &&
+        push!(attributes, NamedAttribute("precision_config", precision_config))
 
     return create_operation(
         "enzymexla.ml.attention_grad",
@@ -164,6 +167,7 @@ function ml_attention(
     lse::IR.Type,
     scale,
     is_causal=nothing,
+    precision_config=nothing,
     location=Location(),
 )
     op_ty_results = IR.Type[output, lse]
@@ -188,6 +192,8 @@ function ml_attention(
         ]),
     )
     !isnothing(is_causal) && push!(attributes, NamedAttribute("is_causal", is_causal))
+    !isnothing(precision_config) &&
+        push!(attributes, NamedAttribute("precision_config", precision_config))
 
     return create_operation(
         "enzymexla.ml.attention",
