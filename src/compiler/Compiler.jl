@@ -29,6 +29,14 @@ include("Thunk.jl")
 
 const DEBUG_PRINT_CODEGEN = Ref(false)
 
+# Bitwidth of the index type in the data layout of the GPU modules created by the kernel
+# AD pipeline. 32-bit indexing is faster but overflows on launches with more than 2^31
+# threads or buffers with more than 2^31 elements.
+const KERNEL_INDEX_BITWIDTH = Ref(64)
+
+# Block size the kernel AD pipeline splits the parallel loops of GPU kernels with.
+const KERNEL_BLOCK_SIZE = Ref(256)
+
 const __module_gc_vector = Dict{MLIR.IR.Module,Vector{Union{TracedRArray,TracedRNumber}}}()
 
 function guard_from_gc_for_module(mod::MLIR.IR.Module, x)
@@ -494,7 +502,7 @@ Base.@nospecializeinfer function compile_mlir!(
     # gpu_wrappers run on XLA's stream and are lowered to kernel launches; on the host, the
     # jit lowering compiles its parallel loops directly.
     kernelad_post_enzyme_passes = if kernelad_gpu
-        "lower-affine-atomic-rmw,canonicalize,jit-region-to-jit-call,lower-affine,convert-parallel-to-gpu1{block-size=256},symbol-dce,gpu-kernel-outlining,canonicalize,symbol-dce,convert-parallel-to-gpu2,lower-aligned-affine-accesses,lower-affine,parallel-serialization,symbol-dce,canonicalize,symbol-dce,arith-raise"
+        "lower-affine-atomic-rmw,canonicalize,jit-region-to-jit-call,lower-affine,convert-parallel-to-gpu1{block-size=$(KERNEL_BLOCK_SIZE[])},symbol-dce,gpu-kernel-outlining,canonicalize,symbol-dce,convert-parallel-to-gpu2{index-bitwidth=$(KERNEL_INDEX_BITWIDTH[])},lower-aligned-affine-accesses,lower-affine,parallel-serialization,symbol-dce,canonicalize,symbol-dce,arith-raise"
     else
         "lower-affine-atomic-rmw,canonicalize,jit-region-to-jit-call,symbol-dce,canonicalize,arith-raise"
     end
