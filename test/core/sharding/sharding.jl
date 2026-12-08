@@ -676,6 +676,47 @@ end
     end
 end
 
+@testset "IFRT unreshard in create_result (#2234)" begin
+    if length(addressable_devices) ≥ 2 && Reactant.XLA.runtime() isa Val{:IFRT}
+        mesh = Sharding.Mesh(reshape(addressable_devices[1:2], 2, 1), (:x, :y))
+        sharding = Sharding.DimsSharding(mesh, (1, 2), (:x, :y))
+
+        @testset "mutated unsharded array returned twice shares wrapper" begin
+            w = Reactant.to_rarray(ones(8, 4); sharding)
+            u = Reactant.to_rarray(fill(2.0, 8, 4))
+            f!(w, u) = (u .+= w; return (u, u))
+            c1, c2 = @jit f!(w, u)
+            @test c1 === c2
+            @test Array(c1) ≈ fill(3.0, 8, 4)
+            @test Array(u) ≈ fill(3.0, 8, 4)
+            @test Reactant.XLA.IFRT.is_single_device_sharding(
+                Reactant.XLA.sharding(c1.data)
+            )
+            @test Reactant.XLA.IFRT.is_single_device_sharding(Reactant.XLA.sharding(u.data))
+        end
+
+        @testset "mutated unsharded ConcreteIFRTNumber returned" begin
+            w = Reactant.to_rarray(ones(8, 4); sharding)
+            s = Reactant.to_rarray(3.0; track_numbers=Number)
+            function g!(w, s)
+                Reactant.TracedUtils.set_mlir_data!(s, (s + sum(w)).mlir_data)
+                return (s, s)
+            end
+            r1, r2 = @jit g!(w, s)
+            @test r1 === r2
+            @test Float64(r1) ≈ 35.0
+            @test Float64(s) ≈ 35.0
+            @test !Sharding.is_sharded(r1)
+            @test Reactant.XLA.IFRT.is_single_device_sharding(
+                Reactant.XLA.sharding(r1.data)
+            )
+            @test Reactant.XLA.IFRT.is_single_device_sharding(Reactant.XLA.sharding(s.data))
+        end
+    else
+        @warn "Not enough addressable devices to run sharding tests"
+    end
+end
+
 #=
 # FIXME: This is commented out since it causes a segfault currently
 @testset "InterpolateArray" begin
