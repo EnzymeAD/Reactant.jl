@@ -676,6 +676,40 @@ end
     end
 end
 
+struct MutatedAliasHolder{A}
+    a::A
+end
+
+@testset "Mutated aliased unsharded input stays unsharded" begin
+    is_single_device(x) =
+        if x isa Union{ConcreteIFRTArray,ConcreteIFRTNumber}
+            Reactant.XLA.IFRT.is_single_device_sharding(Reactant.XLA.sharding(x.data))
+        else
+            length(x.data) == 1
+        end
+
+    if length(addressable_devices) ≥ 2
+        mesh = Sharding.Mesh(reshape(addressable_devices[1:2], 2, 1), (:x, :y))
+        sharding = Sharding.DimsSharding(mesh, (1, 2), (:x, :y))
+        w = Reactant.to_rarray(ones(8, 4); sharding)
+        u = Reactant.to_rarray(ones(8, 4))
+        h = MutatedAliasHolder(u)
+        f!(w, u, h) = (u .+= w; return nothing)
+
+        @jit f!(w, u, h)
+        @test Array(u) ≈ fill(2.0, 8, 4)
+        @test !Sharding.is_sharded(u) && is_single_device(u)
+        @test h.a === u
+
+        # A second call fails under IFRT if the alias write-back left a sharded buffer in u.data
+        @jit f!(w, u, h)
+        @test Array(u) ≈ fill(3.0, 8, 4)
+        @test is_single_device(u)
+    else
+        @warn "Not enough addressable devices to run sharding tests"
+    end
+end
+
 #=
 # FIXME: This is commented out since it causes a segfault currently
 @testset "InterpolateArray" begin
