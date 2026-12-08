@@ -763,33 +763,34 @@ end
 # and posts sends as (tag + 1, tag). But NCCL drops the tags, and thus requires both sides to post recvs and sends in
 # matching tag order. MPI to NCCL legalization does a stable sort by tag. This test
 # stresses that canonicalization.
-HAS_PEER_RANK && @testset "Isend / Irecv! / Waitall - two-sided exchange with the same peer" begin
-    comm = MPI.COMM_WORLD
-    rank = MPI.Comm_rank(comm)
-    peer = 1 - rank
-    tag = 10
+HAS_PEER_RANK &&
+    @testset "Isend / Irecv! / Waitall - two-sided exchange with the same peer" begin
+        comm = MPI.COMM_WORLD
+        rank = MPI.Comm_rank(comm)
+        peer = 1 - rank
+        tag = 10
 
-    # What I send west arrives in my peer's east halo, so send_west pairs with recv_east
-    # (tag + 1) and send_east pairs with recv_west (tag)
-    function two_sided_exchange!(send_west, send_east, recv_west, recv_east)
-        reqs = [
-            MPI.Irecv!(recv_west, peer, tag, comm),
-            MPI.Irecv!(recv_east, peer, tag + 1, comm),
-            MPI.Isend(send_west, peer, tag + 1, comm),
-            MPI.Isend(send_east, peer, tag, comm),
-        ]
-        MPI.Waitall(reqs)
-        return nothing
+        # What I send west arrives in my peer's east halo, so send_west pairs with recv_east
+        # (tag + 1) and send_east pairs with recv_west (tag)
+        function two_sided_exchange!(send_west, send_east, recv_west, recv_east)
+            reqs = [
+                MPI.Irecv!(recv_west, peer, tag, comm),
+                MPI.Irecv!(recv_east, peer, tag + 1, comm),
+                MPI.Isend(send_west, peer, tag + 1, comm),
+                MPI.Isend(send_east, peer, tag, comm),
+            ]
+            MPI.Waitall(reqs)
+            return nothing
+        end
+
+        send_west = ConcreteRArray(fill(Float64(rank + 1), 5))
+        send_east = ConcreteRArray(fill(Float64(rank + 11), 5))
+        recv_west, recv_east = (ConcreteRArray(zeros(5)) for _ in 1:2)
+
+        @jit sync = true two_sided_exchange!(send_west, send_east, recv_west, recv_east)
+
+        @test Array(recv_west) == fill(peer + 11.0, 5)
+        @test Array(recv_east) == fill(peer + 1.0, 5)
+
+        MPI.Barrier(comm)
     end
-
-    send_west = ConcreteRArray(fill(Float64(rank + 1), 5))
-    send_east = ConcreteRArray(fill(Float64(rank + 11), 5))
-    recv_west, recv_east = (ConcreteRArray(zeros(5)) for _ in 1:2)
-
-    @jit sync = true two_sided_exchange!(send_west, send_east, recv_west, recv_east)
-
-    @test Array(recv_west) == fill(peer + 11.0, 5)
-    @test Array(recv_east) == fill(peer + 1.0, 5)
-
-    MPI.Barrier(comm)
-end
