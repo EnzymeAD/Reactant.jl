@@ -676,6 +676,112 @@ end
     end
 end
 
+struct PreservedResultWrapper2234{A}
+    x::A
+end
+
+@testset "Preserved result sharding metadata (#2234)" begin
+    is_single_device(x) =
+        if x isa Union{ConcreteIFRTArray,ConcreteIFRTNumber}
+            Reactant.XLA.IFRT.is_single_device_sharding(Reactant.XLA.sharding(x.data))
+        else
+            length(x.data) == 1
+        end
+
+    if length(addressable_devices) ≥ 2
+        mesh2 = Sharding.Mesh(reshape(addressable_devices[1:2], 2, 1), (:x, :y))
+        sharding2 = Sharding.DimsSharding(mesh2, (1, 2), (:x, :y))
+
+        @testset "unsharded input returned unchanged" begin
+            w = Reactant.to_rarray(ones(8, 4); sharding=sharding2)
+            u = Reactant.to_rarray(fill(2.0, 8, 4))
+            f(w, u) = return (w .+ u, u)
+            a, b = @jit f(w, u)
+            @test Array(a) ≈ fill(3.0, 8, 4)
+            @test Array(b) ≈ fill(2.0, 8, 4)
+            @test !Sharding.is_sharded(b) && is_single_device(b)
+            a2, b2 = @jit f(a, b)
+            @test Array(a2) ≈ fill(5.0, 8, 4)
+            @test Array(b2) ≈ fill(2.0, 8, 4)
+
+            f_dup(w, u) = return (w .+ u, u, u)
+            _, b_dup1, b_dup2 = @jit f_dup(w, u)
+            @test b_dup1 === b_dup2
+            @test Array(b_dup1) ≈ fill(2.0, 8, 4)
+            @test is_single_device(b_dup1)
+        end
+
+        @testset "DimsSharding input returned unchanged" begin
+            data = reshape(collect(1.0:32.0), 8, 4)
+            x = Reactant.to_rarray(data; sharding=sharding2)
+            y = Reactant.to_rarray(ones(8, 4); sharding=sharding2)
+            f(x, y) = return (x, y .* 2)
+            a, b = @jit f(x, y)
+            @test Sharding.is_sharded(a)
+            @test Array(a) ≈ data
+            @test Array(b) ≈ fill(2.0, 8, 4)
+            a2, b2 = @jit f(a, b)
+            @test Array(a2) ≈ data
+            @test Array(b2) ≈ fill(4.0, 8, 4)
+        end
+
+        @testset "unsharded scalar returned unchanged" begin
+            w = Reactant.to_rarray(ones(8, 4); sharding=sharding2)
+            s = Reactant.to_rarray(3.0; track_numbers=Number)
+            f(w, s) = return (w .+ s, s)
+            a, b = @jit f(w, s)
+            @test Array(a) ≈ fill(4.0, 8, 4)
+            @test Float64(b) == 3.0
+            @test !Sharding.is_sharded(b) && is_single_device(b)
+        end
+    else
+        @warn "Not enough addressable devices to run sharding tests"
+    end
+
+    if length(addressable_devices) ≥ 4
+        mesh4 = Sharding.Mesh(reshape(addressable_devices[1:4], 4), (:d,))
+        x_data = collect(1.0:4.0)
+        y_data = reshape(collect(1.0:32.0), 4, 8)
+        x = Reactant.to_rarray(x_data; sharding=Sharding.Replicated(mesh4))
+        y = Reactant.to_rarray(y_data; sharding=Sharding.DimsSharding(mesh4, (2,), (:d,)))
+        f(x, y) = return (x, y .* 2)
+
+        @testset "Replicated input returned unchanged and reused" begin
+            a, b = @jit f(x, y)
+            @test Sharding.is_sharded(a)
+            @test Array(a) ≈ x_data
+            @test Array(b) ≈ y_data .* 2
+            a2, b2 = @jit f(a, b)
+            @test Sharding.is_sharded(a2)
+            @test Array(a2) ≈ x_data
+            @test Array(b2) ≈ y_data .* 4
+        end
+
+        @testset "struct wrapper around preserved sharded array" begin
+            fw(x, y) = return (PreservedResultWrapper2234(x), y .* 2)
+            wa, wb = @jit fw(x, y)
+            @test wa isa PreservedResultWrapper2234
+            @test Sharding.is_sharded(wa.x)
+            @test Array(wa.x) ≈ x_data
+            wa2, wb2 = @jit fw(wa.x, wb)
+            @test Array(wa2.x) ≈ x_data
+            @test Array(wb2) ≈ y_data .* 4
+        end
+
+        @testset "Replicated scalar returned unchanged and reused" begin
+            xn = ConcreteRNumber(3.5; sharding=Sharding.Replicated(mesh4))
+            an, bn = @jit f(xn, y)
+            @test Sharding.is_sharded(an)
+            @test Float64(an) == 3.5
+            an2, bn2 = @jit f(an, bn)
+            @test Float64(an2) == 3.5
+            @test Array(bn2) ≈ y_data .* 4
+        end
+    else
+        @warn "Not enough addressable devices to run sharding tests"
+    end
+end
+
 #=
 # FIXME: This is commented out since it causes a segfault currently
 @testset "InterpolateArray" begin
