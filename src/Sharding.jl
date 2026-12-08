@@ -907,7 +907,10 @@ function sharding_to_array_slices(
             Reactant.ConcreteRArray(ones(Float32, size_x...); kws...)
         end
         exec, _, _, _, _ = Reactant.Compiler.compile_xla(
-            Reactant.Ops.negate, (tmp,); input_shardings=IdDict(tmp => sharding)
+            Reactant.Ops.negate,
+            (tmp,);
+            input_shardings=IdDict(tmp => sharding),
+            return_hlo_modules=false,
         )
 
         xla_hlo_sharding = convert(

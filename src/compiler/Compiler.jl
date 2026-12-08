@@ -1342,6 +1342,7 @@ Reactant.@annotate "compile $(string(f))" function compile_xla(
     before_xla_optimizations::Bool=false,
     client=nothing,
     serializable::Bool=false,
+    return_hlo_modules::Bool=true,
     kwargs...,
 )
     client = client !== nothing ? client : XLA.default_backend()
@@ -1385,7 +1386,7 @@ Reactant.@annotate "compile $(string(f))" function compile_xla(
 
         if before_xla_optimizations
             exec = nothing
-            hlo_modules = XLA.HloModule(mod)
+            hlo_modules = return_hlo_modules ? XLA.HloModule(mod) : nothing
         else
             xla_compile_options = XLA.make_compile_options(;
                 device_id=if mlir_fn_res.is_sharded
@@ -1419,8 +1420,12 @@ Reactant.@annotate "compile $(string(f))" function compile_xla(
                     mlir_fn_res.num_partitions,
                 )
             end
-            hlo_modules = XLA.get_hlo_modules(exec)
-            hlo_modules = length(hlo_modules) == 1 ? only(hlo_modules) : hlo_modules
+            hlo_modules = if return_hlo_modules
+                mods = XLA.get_hlo_modules(exec)
+                length(mods) == 1 ? only(mods) : mods
+            else
+                nothing
+            end
         end
 
         # `MLIR.IR.Module` has no finalizer and XLA doesn't take ownership of it: destroy it
@@ -1456,7 +1461,7 @@ function compile(ctx, f, args; kwargs...)
     compile_options, kwargs = __get_compile_options_and_kwargs(; kwargs...)
 
     exec, _, mlir_fn_res, device, client, str = compile_xla(
-        ctx, f, args; compile_options, kwargs...
+        ctx, f, args; compile_options, kwargs..., return_hlo_modules=false
     )
     (; linear_args, seen_args, linear_results, preserved_args, concrete_result) =
         mlir_fn_res
