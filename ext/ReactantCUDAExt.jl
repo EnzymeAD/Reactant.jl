@@ -666,9 +666,7 @@ function Reactant.ka_with_reactant(ndrange, workgroupsize, obj, args...)
     # figure out the optimal workgroupsize automatically
     if KA.workgroupsize(obj) <: KA.DynamicSize && workgroupsize === nothing
         if !Reactant.Compiler.PartitionKA[] || raising() || !CUDA.functional()
-            # KA flattens local Cartesian indices into CUDA threadIdx().x.
-            # Its NVVM intrinsic only represents 1024 distinct thread IDs.
-            threads = min(1024, prod(ndrange))
+            threads = prod(ndrange)
         else
             config = CUDA.launch_configuration(kernel.fun; max_threads=prod(ndrange))
             if backend.prefer_blocks
@@ -680,9 +678,9 @@ function Reactant.ka_with_reactant(ndrange, workgroupsize, obj, args...)
             else
                 threads = config.threads
             end
+            workgroupsize = threads_to_workgroupsize(threads, ndrange)
+            iterspace, dynamic = KA.partition(obj, ndrange, workgroupsize)
         end
-        workgroupsize = threads_to_workgroupsize(threads, ndrange)
-        iterspace, dynamic = KA.partition(obj, ndrange, workgroupsize)
         ctx = KA.mkcontext(obj, ndrange, iterspace)
     end
 

@@ -309,7 +309,7 @@ end
 
 @enumx CollectiveOpGroupMode COLLECTIVE_OP_GROUP_MODE_CROSS_REPLICA=0 COLLECTIVE_OP_GROUP_MODE_CROSS_PARTITION=1 COLLECTIVE_OP_GROUP_MODE_CROSS_REPLICA_AND_PARTITION=2 COLLECTIVE_OP_GROUP_MODE_FLATTENED_ID=3
 
-@enumx PrimitiveType PRIMITIVE_TYPE_INVALID=0 PRED=1 S1=30 S2=26 S4=21 S8=2 S16=3 S32=4 S64=5 U1=31 U2=27 U4=22 U8=6 U16=7 U32=8 U64=9 F16=10 F32=11 BF16=16 F64=12 F8E5M2=19 F8E4M3=28 F8E4M3FN=20 F8E4M3B11FNUZ=23 F8E3M4=29 F8E5M2FNUZ=24 F8E4M3FNUZ=25 F8E5M3FNU=37 F4E2M1FN=32 F8E8M0FNU=33 F6E3M2FN=35 F6E2M3FN=36 C64=15 C128=18 TUPLE=13 OPAQUE_TYPE=14 TOKEN=17 BUFFER=34
+@enumx PrimitiveType PRIMITIVE_TYPE_INVALID=0 PRED=1 S1=30 S2=26 S4=21 S8=2 S16=3 S32=4 S64=5 U1=31 U2=27 U4=22 U8=6 U16=7 U32=8 U64=9 F16=10 F32=11 BF16=16 F64=12 F8E5M2=19 F8E4M3=28 F8E4M3FN=20 F8E4M3B11FNUZ=23 F8E3M4=29 F8E5M2FNUZ=24 F8E4M3FNUZ=25 F4E2M1FN=32 F8E8M0FNU=33 F6E3M2FN=35 F6E2M3FN=36 C64=15 C128=18 TUPLE=13 OPAQUE_TYPE=14 TOKEN=17 BUFFER=34
 
 struct ParameterReplication
     replicated_at_leaf_buffers::Vector{Bool}
@@ -2767,7 +2767,6 @@ struct var"##Stub#LiteralProto"{T1<:var"##Abstract#ShapeProto"} <: var"##Abstrac
     f8e4m3s::Vector{UInt8}
     f8e5m2fnuzs::Vector{UInt8}
     f8e5m2s::Vector{UInt8}
-    f8e5m3fnus::Vector{UInt8}
     f8e8m0fnus::Vector{UInt8}
     f6e3m2fns::Vector{UInt8}
     f6e2m3fns::Vector{UInt8}
@@ -2896,8 +2895,8 @@ function PB._encoded_size(x::LayoutProto)
 end
 
 const LiteralProto = var"##Stub#LiteralProto"{var"##Stub#ShapeProto"}
-PB.default_values(::Type{LiteralProto}) = (;shape = nothing, preds = Vector{Bool}(), s1s = UInt8[], s2s = UInt8[], s4s = UInt8[], s8s = UInt8[], u1s = UInt8[], u2s = UInt8[], u4s = UInt8[], u8s = UInt8[], s32s = Vector{Int32}(), s64s = Vector{Int64}(), u32s = Vector{UInt32}(), u64s = Vector{UInt64}(), f32s = Vector{Float32}(), f64s = Vector{Float64}(), c64s = Vector{Float32}(), c128s = Vector{Float64}(), tuple_literals = Vector{LiteralProto}(), f16s = UInt8[], bf16s = UInt8[], u16s = UInt8[], s16s = UInt8[], f4e2m1fns = UInt8[], f8e3m4s = UInt8[], f8e4m3b11fnuzs = UInt8[], f8e4m3fns = UInt8[], f8e4m3fnuzs = UInt8[], f8e4m3s = UInt8[], f8e5m2fnuzs = UInt8[], f8e5m2s = UInt8[], f8e5m3fnus = UInt8[], f8e8m0fnus = UInt8[], f6e3m2fns = UInt8[], f6e2m3fns = UInt8[], sparse_indices = Vector{Int64}(), dynamic_sizes = Vector{Int32}())
-PB.field_numbers(::Type{LiteralProto}) = (;shape = 1, preds = 2, s1s = 30, s2s = 26, s4s = 21, s8s = 15, u1s = 31, u2s = 27, u4s = 22, u8s = 3, s32s = 4, s64s = 5, u32s = 6, u64s = 7, f32s = 8, f64s = 9, c64s = 12, c128s = 18, tuple_literals = 10, f16s = 11, bf16s = 13, u16s = 16, s16s = 17, f4e2m1fns = 32, f8e3m4s = 29, f8e4m3b11fnuzs = 23, f8e4m3fns = 20, f8e4m3fnuzs = 25, f8e4m3s = 28, f8e5m2fnuzs = 24, f8e5m2s = 19, f8e5m3fnus = 37, f8e8m0fnus = 33, f6e3m2fns = 35, f6e2m3fns = 36, sparse_indices = 14, dynamic_sizes = 34)
+PB.default_values(::Type{LiteralProto}) = (;shape = nothing, preds = Vector{Bool}(), s1s = UInt8[], s2s = UInt8[], s4s = UInt8[], s8s = UInt8[], u1s = UInt8[], u2s = UInt8[], u4s = UInt8[], u8s = UInt8[], s32s = Vector{Int32}(), s64s = Vector{Int64}(), u32s = Vector{UInt32}(), u64s = Vector{UInt64}(), f32s = Vector{Float32}(), f64s = Vector{Float64}(), c64s = Vector{Float32}(), c128s = Vector{Float64}(), tuple_literals = Vector{LiteralProto}(), f16s = UInt8[], bf16s = UInt8[], u16s = UInt8[], s16s = UInt8[], f4e2m1fns = UInt8[], f8e3m4s = UInt8[], f8e4m3b11fnuzs = UInt8[], f8e4m3fns = UInt8[], f8e4m3fnuzs = UInt8[], f8e4m3s = UInt8[], f8e5m2fnuzs = UInt8[], f8e5m2s = UInt8[], f8e8m0fnus = UInt8[], f6e3m2fns = UInt8[], f6e2m3fns = UInt8[], sparse_indices = Vector{Int64}(), dynamic_sizes = Vector{Int32}())
+PB.field_numbers(::Type{LiteralProto}) = (;shape = 1, preds = 2, s1s = 30, s2s = 26, s4s = 21, s8s = 15, u1s = 31, u2s = 27, u4s = 22, u8s = 3, s32s = 4, s64s = 5, u32s = 6, u64s = 7, f32s = 8, f64s = 9, c64s = 12, c128s = 18, tuple_literals = 10, f16s = 11, bf16s = 13, u16s = 16, s16s = 17, f4e2m1fns = 32, f8e3m4s = 29, f8e4m3b11fnuzs = 23, f8e4m3fns = 20, f8e4m3fnuzs = 25, f8e4m3s = 28, f8e5m2fnuzs = 24, f8e5m2s = 19, f8e8m0fnus = 33, f6e3m2fns = 35, f6e2m3fns = 36, sparse_indices = 14, dynamic_sizes = 34)
 
 function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:LiteralProto}, _endpos::Int=0, _group::Bool=false)
     shape = Ref{Union{Nothing,ShapeProto}}(nothing)
@@ -2931,7 +2930,6 @@ function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:LiteralProto}, _endpos::
     f8e4m3s = UInt8[]
     f8e5m2fnuzs = UInt8[]
     f8e5m2s = UInt8[]
-    f8e5m3fnus = UInt8[]
     f8e8m0fnus = UInt8[]
     f6e3m2fns = UInt8[]
     f6e2m3fns = UInt8[]
@@ -3001,8 +2999,6 @@ function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:LiteralProto}, _endpos::
             f8e5m2fnuzs = PB.decode(d, Vector{UInt8})
         elseif field_number == 19
             f8e5m2s = PB.decode(d, Vector{UInt8})
-        elseif field_number == 37
-            f8e5m3fnus = PB.decode(d, Vector{UInt8})
         elseif field_number == 33
             f8e8m0fnus = PB.decode(d, Vector{UInt8})
         elseif field_number == 35
@@ -3017,7 +3013,7 @@ function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:LiteralProto}, _endpos::
             Base.skip(d, wire_type)
         end
     end
-    return LiteralProto(shape[], preds[], s1s, s2s, s4s, s8s, u1s, u2s, u4s, u8s, s32s[], s64s[], u32s[], u64s[], f32s[], f64s[], c64s[], c128s[], tuple_literals[], f16s, bf16s, u16s, s16s, f4e2m1fns, f8e3m4s, f8e4m3b11fnuzs, f8e4m3fns, f8e4m3fnuzs, f8e4m3s, f8e5m2fnuzs, f8e5m2s, f8e5m3fnus, f8e8m0fnus, f6e3m2fns, f6e2m3fns, sparse_indices[], dynamic_sizes[])
+    return LiteralProto(shape[], preds[], s1s, s2s, s4s, s8s, u1s, u2s, u4s, u8s, s32s[], s64s[], u32s[], u64s[], f32s[], f64s[], c64s[], c128s[], tuple_literals[], f16s, bf16s, u16s, s16s, f4e2m1fns, f8e3m4s, f8e4m3b11fnuzs, f8e4m3fns, f8e4m3fnuzs, f8e4m3s, f8e5m2fnuzs, f8e5m2s, f8e8m0fnus, f6e3m2fns, f6e2m3fns, sparse_indices[], dynamic_sizes[])
 end
 
 function PB.encode(e::PB.AbstractProtoEncoder, x::LiteralProto)
@@ -3053,7 +3049,6 @@ function PB.encode(e::PB.AbstractProtoEncoder, x::LiteralProto)
     !isempty(x.f8e4m3s) && PB.encode(e, 28, x.f8e4m3s)
     !isempty(x.f8e5m2fnuzs) && PB.encode(e, 24, x.f8e5m2fnuzs)
     !isempty(x.f8e5m2s) && PB.encode(e, 19, x.f8e5m2s)
-    !isempty(x.f8e5m3fnus) && PB.encode(e, 37, x.f8e5m3fnus)
     !isempty(x.f8e8m0fnus) && PB.encode(e, 33, x.f8e8m0fnus)
     !isempty(x.f6e3m2fns) && PB.encode(e, 35, x.f6e3m2fns)
     !isempty(x.f6e2m3fns) && PB.encode(e, 36, x.f6e2m3fns)
@@ -3094,7 +3089,6 @@ function PB._encoded_size(x::LiteralProto)
     !isempty(x.f8e4m3s) && (encoded_size += PB._encoded_size(x.f8e4m3s, 28))
     !isempty(x.f8e5m2fnuzs) && (encoded_size += PB._encoded_size(x.f8e5m2fnuzs, 24))
     !isempty(x.f8e5m2s) && (encoded_size += PB._encoded_size(x.f8e5m2s, 19))
-    !isempty(x.f8e5m3fnus) && (encoded_size += PB._encoded_size(x.f8e5m3fnus, 37))
     !isempty(x.f8e8m0fnus) && (encoded_size += PB._encoded_size(x.f8e8m0fnus, 33))
     !isempty(x.f6e3m2fns) && (encoded_size += PB._encoded_size(x.f6e3m2fns, 35))
     !isempty(x.f6e2m3fns) && (encoded_size += PB._encoded_size(x.f6e2m3fns, 36))

@@ -190,16 +190,3 @@ end
         @test Array(Adapt.adapt(ConcreteRArray, dev_arr)) == Float32[1 2; 3 4]
     end
 end
-
-@testset "isempty follows Julia semantics (#3861)" begin
-    a = Reactant.to_rarray(Int[])
-    @test isempty(a)
-    @test !Reactant.is_buffer_deleted(a)
-    @test !occursin("Empty Buffer", repr(a))
-    @test fill!(a, 1) === a
-
-    @test isempty(Reactant.to_rarray(zeros(0, 3)))
-    @test !isempty(Reactant.to_rarray([1]))
-    @test !isempty(Reactant.to_rarray(ones(2, 2)))
-    @test !isempty(Reactant.to_rarray(1.0; track_numbers=Number))
-end

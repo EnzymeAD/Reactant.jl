@@ -44,22 +44,13 @@ end
 end
 
 # TODO(#2241) status not supported yet
-@reactant_overlay function MPI.Wait(req::MPI.Request)
-    return error(
-        "Cannot call MPI.Wait(::MPI.Request) inside a Reactant compilation context"
-    )
-end
-
 function MPI.Wait(req::TracedRequest)
     return Ops.wait(req)
 end
 
 # TODO(#2241) status not supported yet
-@reactant_overlay MPI.Waitall(reqs::AbstractVector{<:TracedRequest}) = Ops.waitall(reqs)
-@reactant_overlay function MPI.Waitall(::AbstractVector)
-    return error(
-        "Cannot call `MPI.Waitall` on a `MPI.Request` inside a Reactant compilation context"
-    )
+function MPI.Waitall(req::AbstractVector{TracedRequest})
+    return Ops.waitall(req)
 end
 
 # TODO(#2241) use `make_tracer` to linearize arbitrary types? check out `MPI.Buffer`

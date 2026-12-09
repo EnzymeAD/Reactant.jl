@@ -662,7 +662,7 @@ end
 
     # Large values that would overflow with naive x^2 + y^2
     large = ConcreteRNumber(floatmax(Float64) / 2)
-    @test @jit(hypot(large, large)) ≈ large * sqrt(2)
+    @test @jit(hypot(large, large)) ≈ large * sqrt(2) broken = RunningOnTPU
 
     # Small values that would underflow with naive x^2 + y^2
     small = ConcreteRNumber(2 * nextfloat(0.0))

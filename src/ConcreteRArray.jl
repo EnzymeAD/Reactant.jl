@@ -156,19 +156,14 @@ end
 
 Base.size(x::AbstractConcreteArray) = x.shape
 
-#     is_buffer_deleted(x)
-#
-# Return `true` if the device buffer(s) backing the concrete array or number # `x` have been
-# freed (e.g. after donation). This is unrelated to `isempty`, which follows # Julia semantics
-# and is `true` only for arrays with zero elements.
-function is_buffer_deleted(x::Union{AbstractConcreteArray,AbstractConcreteNumber})
+function Base.isempty(x::Union{AbstractConcreteArray,AbstractConcreteNumber})
     data = x.data
     data isa Tuple && return any(isempty, data)
     return isempty(data)
 end
 
-function is_buffer_deleted(x::Union{WrappedConcretePJRTArray,WrappedConcreteIFRTArray})
-    return is_buffer_deleted(ancestor(x))
+function Base.isempty(x::Union{WrappedConcretePJRTArray,WrappedConcreteIFRTArray})
+    return isempty(ancestor(x))
 end
 
 function Base.convert(::Type{<:Array}, X::AbstractConcreteArray{T,N}) where {T,N}
@@ -402,7 +397,7 @@ for (T1, T2) in (
 end
 
 function Base.show(io::IO, X::Union{ConcretePJRTScalar,ConcreteIFRTScalar})
-    if is_buffer_deleted(X)
+    if isempty(X)
         print(io, "<Empty Buffer eltype $(eltype(X)) of size $(size(X))>")
         return nothing
     end
@@ -413,7 +408,7 @@ function Base.show(io::IO, X::Union{ConcretePJRTScalar,ConcreteIFRTScalar})
 end
 
 function Base.print_array(io::IO, X::Union{AnyConcretePJRTArray,AnyConcreteIFRTArray})
-    if is_buffer_deleted(X)
+    if isempty(X)
         print(io, "<Empty Buffer eltype $(eltype(X)) of size $(size(X))>")
         return nothing
     end
@@ -435,7 +430,7 @@ function Base.showarg(
 end
 
 function Base.show(io::IO, X::Union{AnyConcretePJRTArray,AnyConcreteIFRTArray})
-    if is_buffer_deleted(X)
+    if isempty(X)
         print(io, "<Empty Buffer eltype $(eltype(X)) of size $(size(X))>")
         return nothing
     end
@@ -473,7 +468,7 @@ end
 function Base.getindex(
     a::ConcretePJRTArray{T,N}, args::Vararg{Int,N}
 ) where {T<:ReactantPrimitive,N}
-    is_buffer_deleted(a) && throw("Cannot getindex from empty buffer")
+    isempty(a) && throw("Cannot getindex from empty buffer")
 
     wait(a)
     if buffer_on_cpu(a) && !Sharding.is_sharded(a)
@@ -525,7 +520,7 @@ function mysetindex!(a, v, args::Vararg{Any,N}) where {N}
 end
 
 function Base.setindex!(a::ConcretePJRTArray{T}, v, args::Vararg{Int,N}) where {T,N}
-    is_buffer_deleted(a) && throw("Cannot setindex! to empty buffer")
+    isempty(a) && throw("Cannot setindex! to empty buffer")
 
     wait(a)
     if buffer_on_cpu(a) && !Sharding.is_sharded(a)
@@ -550,7 +545,7 @@ function Base.setindex!(a::ConcretePJRTArray{T}, v, args::Vararg{Int,N}) where {
 end
 
 function Base.setindex!(a::ConcreteIFRTArray, v, args::Vararg{Int,N}) where {N}
-    is_buffer_deleted(a) && throw("Cannot setindex! to empty buffer")
+    isempty(args) && throw("Cannot setindex! to empty buffer")
 
     GPUArraysCore.assertscalar("setindex!(::ConcreteIFRTArray, ::Any, ::Vararg{Int, N})")
     fn = compile(mysetindex!, (a, v, args...))
@@ -749,8 +744,9 @@ function shard_linear_overlap(sz::Dims, slice, rng::UnitRange{Int64})
     # An empty slice means that the whole array is present on the device.
     slice = isempty(slice) ? map(Base.OneTo, sz) : slice
     full_idxs = vec(view(LinearIndices(sz), slice...))
-    shard_rng =
-        searchsortedfirst(full_idxs, first(rng)):searchsortedlast(full_idxs, last(rng))
+    shard_rng = searchsortedfirst(full_idxs, first(rng)):searchsortedlast(
+        full_idxs, last(rng)
+    )
     return shard_rng, view(full_idxs, shard_rng)
 end
 
@@ -972,7 +968,7 @@ function Base.fill!(a::ConcretePJRTArray{<:TracedRNumber}, val::TracedRNumber)
 end
 
 function Base.fill!(a::ConcretePJRTArray{T,N}, val) where {T,N}
-    is_buffer_deleted(a) && throw("Cannot setindex! to empty buffer")
+    isempty(a) && throw("Cannot setindex! to empty buffer")
 
     wait(a)
     if buffer_on_cpu(a) && !Sharding.is_sharded(a)
@@ -992,7 +988,7 @@ function Base.fill!(a::ConcretePJRTArray{T,N}, val) where {T,N}
 end
 
 function Base.fill!(a::ConcreteIFRTArray{T,N}, val) where {T,N}
-    is_buffer_deleted(a) && throw("Cannot setindex! to empty buffer")
+    isempty(a) && throw("Cannot setindex! to empty buffer")
 
     fn = compile(fill!, (a, val))
     fn(a, val)
