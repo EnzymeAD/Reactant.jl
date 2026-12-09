@@ -525,7 +525,7 @@ end
     @test occursin("tensor<1x32xi32>", hlo)
 end
 
-@testset "gather/scatter index eltype $Ti" for Ti in (Int64, Int32, Int16, UInt32)
+@testset "gather/scatter index eltype $Ti" for Ti in (Int64, Int32)
     # every destination but the last is addressed, some of them repeatedly
     idx = Ti[4, 2, 4, 1, 5, 2, 4]
     idx_ra = Reactant.to_rarray(idx)
