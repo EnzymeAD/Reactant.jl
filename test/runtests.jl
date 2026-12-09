@@ -59,6 +59,12 @@ if VERSION ≥ v"1.12-"
     delete!(testsuite, "integration/zygote")
 end
 
+filter!(((k, _),) -> !startswith(k, "auto_cf"), testsuite)
+
+if VERSION ≥ v"1.12-" && v"1.13-" ≥ VERSION
+    push!(testsuite, "auto_cf/auto_cf")
+end
+
 # This is run in a special way
 delete!(testsuite, "integration/mpi")
 
