@@ -289,7 +289,8 @@ if build_backend isa ROCMBackend
     amdgpu_targets = [first(split(arch, r"[_-]")) for arch in rocm_archs]
     if !isempty(amdgpu_targets)
         push!(
-            build_cmd_list, "--action_env=TF_ROCM_AMDGPU_TARGETS=$(join(amdgpu_targets, ","))"
+            build_cmd_list,
+            "--action_env=TF_ROCM_AMDGPU_TARGETS=$(join(amdgpu_targets, ","))",
         )
     end
 end
