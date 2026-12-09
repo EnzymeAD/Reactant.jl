@@ -485,6 +485,35 @@ function broadcast(src::Value; result::IR.Type, location=Location())
 end
 
 """
+`clmul`
+
+Multiplies the operands as binary polynomials over GF(2), replacing
+addition with XOR, and returns the low N bits. Signed operands are
+interpreted by their bit patterns. Tensor operands operate elementwise.
+"""
+function clmul(
+    x::Value, y::Value; result=nothing::Union{Nothing,IR.Type}, location=Location()
+)
+    op_ty_results = IR.Type[]
+    operands = Value[x, y]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[]
+    !isnothing(result) && push!(op_ty_results, result)
+
+    return create_operation(
+        "tt.clmul",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
+    )
+end
+
+"""
 `clampf`
 
 Clamp operation for floating point types.
@@ -885,6 +914,34 @@ function fpsan_barrier(
 
     return create_operation(
         "tt.fpsan_barrier",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
+    )
+end
+
+"""
+`fpsan_compact_exp2`
+
+Raise 1 + 2^25 to the input payload modulo 2^32. The 128 powers
+can be encoded exactly by an FPSan probability cast.
+"""
+function fpsan_compact_exp2(
+    input::Value; result=nothing::Union{Nothing,IR.Type}, location=Location()
+)
+    op_ty_results = IR.Type[]
+    operands = Value[input,]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[]
+    !isnothing(result) && push!(op_ty_results, result)
+
+    return create_operation(
+        "tt.fpsan_compact_exp2",
         location;
         operands,
         owned_regions,
