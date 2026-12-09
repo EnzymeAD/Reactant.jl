@@ -60,7 +60,7 @@ end
     GPUCompiler.CompilerCaching.collect_foreign_callees(::ReactantInterp) = false
 end
 
-function #=Core.Compiler.=#optimize(
+function Core.Compiler.optimize(
     interp::ReactantInterp,
     opt::Core.Compiler.OptimizationState,
     caller::Core.Compiler.InferenceResult,
@@ -280,7 +280,7 @@ will need a `@reactant_overlay` method.
 
 !!! warning
     The macro call should be inside the `__init__` function. If you want to
-    mark it for precompilation, you must add the macro call in the global scope
+    mark it for precompilation, you must add the macro call in the global scope 
     too.
 
 See also: [`@skip_rewrite_type`](@ref)
@@ -329,7 +329,7 @@ abstract type, you should use then the `Type{<:MyStruct}` syntax.
 
 !!! warning
     The macro call should be inside the `__init__` function. If you want to
-    mark it for precompilation, you must add the macro call in the global scope
+    mark it for precompilation, you must add the macro call in the global scope 
     too.
 """
 macro skip_rewrite_type(typ)
@@ -344,8 +344,6 @@ macro skip_rewrite_type(typ)
         )
     end
 end
-
-include("auto_cf/AutoCF.jl")
 
 const no_rewrite_ancestor_modules = Module[MLIR, XLA, ProtoUtils, Proto, Enzyme.Compiler]
 
