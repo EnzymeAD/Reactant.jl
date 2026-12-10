@@ -783,18 +783,125 @@ The name is due to its similarity to the `flatten` function in `jax.tree_util.re
 
 The _linearized arguments_ do not directly refer to the arguments that have been flattened into a single list.
 """
+const THUNK_OUTLINE_THRESHOLD = 32
+const THUNK_OUTLINE_CHUNK_SIZE = 16
+
+_is_val_safe(::Symbol) = true
+_is_val_safe(x::Tuple) = all(_is_val_safe, x)
+function _is_val_safe(x::NamedTuple)
+    for v in values(x)
+        _is_val_safe(v) || return false
+    end
+    return true
+end
+_is_val_safe(x) = isbitstype(Core.Typeof(x))
+
+@noinline @generated function _flatten_pjrt_unsharded_chunk!(
+    in_bufs::Vector{XLA.PJRT.Buffer},
+    in_ptrs::Vector{Ptr{Cvoid}},
+    args::Tuple,
+    donated_args_mask,
+    donated_buffers,
+    ::Val{ChunkItems},
+) where {ChunkItems}
+    stmts = Expr[]
+    for (offset, (i, path)) in enumerate(ChunkItems)
+        carg_sym = Symbol(:carg_, offset)
+        sbuf_sym = Symbol(:sbuf_, offset)
+        flatcode = :(getindex(args, $(path[2])))
+        for p in path[3:end]
+            flatcode = :(traced_getfield($flatcode, $(Meta.quot(p))))
+        end
+        push!(stmts, :($carg_sym = $flatcode))
+        push!(stmts, :($sbuf_sym = only(XLA.unsynced_buffer($carg_sym.data))))
+        push!(
+            stmts,
+            :(donate_argument!(
+                donated_args_mask, $carg_sym, $i, donated_buffers, $(Meta.quot(path))
+            )),
+        )
+        push!(stmts, :(@inbounds in_bufs[$i] = $sbuf_sym))
+        push!(stmts, :(@inbounds in_ptrs[$i] = $sbuf_sym.buffer))
+    end
+    push!(stmts, :(return nothing))
+    return Expr(:block, stmts...)
+end
+
+@noinline @generated function _unflatten_pjrt_chunk!(
+    out_bufs::Vector{XLA.PJRT.AsyncBuffer},
+    args::Tuple,
+    cache_dict,
+    ::Val{ChunkSpecs},
+) where {ChunkSpecs}
+    stmts = Expr[]
+    for (res_idx, argidx, path) in ChunkSpecs
+        unflatcode = :(args[$argidx])
+        for p in path[1:max(0, end - 2)]
+            unflatcode = :(traced_getfield($unflatcode, $(Meta.quot(p))))
+        end
+        res_expr = :((@inbounds(out_bufs[$res_idx]),))
+        if length(path) > 1
+            push!(
+                stmts,
+                :(traced_setfield_buffer_at_parent!(
+                    Val{:PJRT}(),
+                    cache_dict,
+                    $res_expr,
+                    $unflatcode,
+                    $(Meta.quot(path[end - 1])),
+                    $(Meta.quot(path[end])),
+                    $(Meta.quot(path)),
+                )),
+            )
+        elseif length(path) > 0
+            push!(
+                stmts,
+                :(traced_setfield_buffer!(
+                    Val{:PJRT}(),
+                    cache_dict,
+                    $res_expr,
+                    $unflatcode,
+                    $(Meta.quot(path[end])),
+                    $(Meta.quot(path)),
+                )),
+            )
+        else
+            push!(
+                stmts,
+                :(traced_setfield!(
+                    $unflatcode,
+                    :data,
+                    $res_expr,
+                    $(Meta.quot(path)),
+                )),
+            )
+        end
+    end
+    push!(stmts, :(return nothing))
+    return Expr(:block, stmts...)
+end
+
 function codegen_flatten!(
     linear_args,
     seen_args,
     is_sharded::Bool,
     linear_parameter_shardings,
     client,
-    ndevices::Int,
+    ndevices::Int;
+    outline::Bool=false,
 )
     flatten_names = Symbol[]
     flatten_code = Expr[]
     runtime = XLA.runtime(client)
     resharded_inputs = Dict{Tuple,Any}()
+
+    use_outlined = outline && !is_sharded && runtime isa Val{:PJRT}
+    val_safe_items = use_outlined ? Tuple{Int,Tuple}[] : nothing
+    if use_outlined
+        nargs = length(linear_args)
+        push!(flatten_code, :(in_bufs = Vector{XLA.PJRT.Buffer}(undef, $nargs)))
+        push!(flatten_code, :(in_ptrs = Vector{Ptr{Cvoid}}(undef, $nargs)))
+    end
 
     inv_seen_args = if is_sharded
         result = Reactant.OrderedIdDict()
@@ -832,8 +939,8 @@ function codegen_flatten!(
         end
 
         if runtime isa Val{:PJRT}
-            push!(flatten_code, :($carg_sym = $flatcode))
             if is_sharded
+                push!(flatten_code, :($carg_sym = $flatcode))
                 carg = inv_seen_args[arg]
 
                 condensed_op_sharding = convert(
@@ -928,13 +1035,37 @@ function codegen_flatten!(
                     end
                 end
             else
-                push!(flatten_code, :($usbuf = $carg_sym.data))
-                sbuf = Symbol(:sbuf_, i)
-                push!(flatten_names, sbuf)
-                if arg isa TracedRArray || arg isa TracedRNumber
-                    push!(flatten_code, :($sbuf = only(XLA.unsynced_buffer($usbuf))))
+                if use_outlined
+                    if !(arg isa TracedRArray || arg isa TracedRNumber)
+                        error("Unsupported type $(typeof(arg))")
+                    end
+                    if _is_val_safe(path)
+                        push!(val_safe_items, (i, path))
+                    else
+                        sbuf = Symbol(:sbuf_, i)
+                        push!(flatten_code, :($carg_sym = $flatcode))
+                        push!(flatten_code, :($usbuf = $carg_sym.data))
+                        push!(flatten_code, :($sbuf = only(XLA.unsynced_buffer($usbuf))))
+                        push!(
+                            flatten_code,
+                            :(donate_argument!(
+                                donated_args_mask, $carg_sym, $i, donated_buffers, $(path)
+                            )),
+                        )
+                        push!(flatten_code, :(@inbounds in_bufs[$i] = $sbuf))
+                        push!(flatten_code, :(@inbounds in_ptrs[$i] = $sbuf.buffer))
+                    end
+                    continue
                 else
-                    error("Unsupported type $(typeof(arg))")
+                    push!(flatten_code, :($carg_sym = $flatcode))
+                    push!(flatten_code, :($usbuf = $carg_sym.data))
+                    sbuf = Symbol(:sbuf_, i)
+                    push!(flatten_names, sbuf)
+                    if arg isa TracedRArray || arg isa TracedRNumber
+                        push!(flatten_code, :($sbuf = only(XLA.unsynced_buffer($usbuf))))
+                    else
+                        error("Unsupported type $(typeof(arg))")
+                    end
                 end
             end
             # Important to mark donated after we have extracted the data
@@ -1019,6 +1150,24 @@ function codegen_flatten!(
             )
         else
             error("Unsupported runtime $runtime")
+        end
+    end
+
+    if use_outlined && !isempty(val_safe_items)
+        for start in 1:THUNK_OUTLINE_CHUNK_SIZE:length(val_safe_items)
+            stop = min(start + THUNK_OUTLINE_CHUNK_SIZE - 1, length(val_safe_items))
+            chunk = Tuple(val_safe_items[start:stop])
+            push!(
+                flatten_code,
+                :(_flatten_pjrt_unsharded_chunk!(
+                    in_bufs,
+                    in_ptrs,
+                    args,
+                    donated_args_mask,
+                    donated_buffers,
+                    Val($chunk),
+                )),
+            )
         end
     end
 
@@ -1135,6 +1284,7 @@ function codegen_unflatten!(
     client,
     resharded_inputs;
     concrete_args=nothing,
+    outline::Bool=false,
 )
     cache_dict = Symbol("cache_dict")
     needs_cache_dict = false
@@ -1144,6 +1294,8 @@ function codegen_unflatten!(
     used_shardinfo = Set{Symbol}()
 
     runtime = XLA.runtime(client)
+    use_outlined = outline && runtime isa Val{:PJRT} && path_to_shard_info === nothing
+    unflatten_chunk_specs = use_outlined ? Tuple{Int,Int,Tuple}[] : nothing
     if runtime isa Val{:PJRT}
         numtype = ConcretePJRTNumber
         arrtype = ConcretePJRTArray
@@ -1169,8 +1321,8 @@ function codegen_unflatten!(
     resprefix::Symbol = :result
     resargprefix::Symbol = :resargs
 
-    for (concrete_res_name, result, shard_info) in
-        zip(concretized_res_names, linear_results, linear_result_shard_info)
+    for (res_idx, (concrete_res_name, result, shard_info)) in
+        enumerate(zip(concretized_res_names, linear_results, linear_result_shard_info))
         paths = (
             (
                 p for p in Reactant.TracedUtils.get_paths(result) if
@@ -1238,6 +1390,14 @@ function codegen_unflatten!(
                     concrete_res_name_final = unresharded_arrays_cache[concrete_res_name]
                 end
 
+                if use_outlined && need_to_unreshard === nothing && argidx isa Int && _is_val_safe(path)
+                    if length(path) > 0
+                        needs_cache_dict = true
+                    end
+                    push!(unflatten_chunk_specs, (res_idx, argidx, path))
+                    continue
+                end
+
                 if length(path) > 1
                     needs_cache_dict = true
                     unflatcode = quote
@@ -1284,6 +1444,18 @@ function codegen_unflatten!(
                 }()
             ),
         )
+    end
+
+    if use_outlined && !isempty(unflatten_chunk_specs)
+        cd_arg = needs_cache_dict ? cache_dict : :nothing
+        for start in 1:THUNK_OUTLINE_CHUNK_SIZE:length(unflatten_chunk_specs)
+            stop = min(start + THUNK_OUTLINE_CHUNK_SIZE - 1, length(unflatten_chunk_specs))
+            chunk = Tuple(unflatten_chunk_specs[start:stop])
+            push!(
+                unflatten_code,
+                :(_unflatten_pjrt_chunk!(out_bufs, args, $cd_arg, Val($chunk))),
+            )
+        end
     end
 
     result_cache = IdDict{Any,Symbol}()
@@ -1511,8 +1683,41 @@ Generate Julia code to call the XLA executable.
 - `is_pure`: Whether the function being compiled is pure (i.e., has no side effects)
 """
 function codegen_xla_call(
-    flatten_names, nresults, is_sharded::Bool, ndevices::Int, is_pure::Bool
+    flatten_names,
+    nresults,
+    is_sharded::Bool,
+    ndevices::Int,
+    is_pure::Bool;
+    outline::Bool=false,
+    sync::Bool=false,
 )
+    if outline && !is_sharded
+        concretized_res_names = Any[:((@inbounds(out_bufs[$i]),)) for i in 1:nresults]
+        xla_call_code = if nresults == 0 && is_pure
+            :()
+        else
+            quote
+                out_bufs = Vector{XLA.PJRT.AsyncBuffer}(undef, $nresults)
+                out_ptrs = Vector{Ptr{Cvoid}}(undef, $nresults)
+                future_ptrs = Vector{Ptr{Cvoid}}(undef, $nresults)
+                donated_args_u8 = Vector{UInt8}(donated_args_mask)
+                GC.@preserve in_bufs begin
+                    XLA.PJRT.execute_sharded_vec!(
+                        thunk.exec,
+                        thunk.device,
+                        in_ptrs,
+                        donated_args_u8,
+                        out_bufs,
+                        out_ptrs,
+                        future_ptrs,
+                        $sync,
+                    )
+                end
+            end
+        end
+        return concretized_res_names, xla_call_code
+    end
+
     flatten_buffer_refs = map(n -> :($n.buffer), flatten_names)
 
     base_symbol_name = is_sharded ? Symbol(:result_buffer_m, ndevices, :_) : :result_buffer_
