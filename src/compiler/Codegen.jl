@@ -1199,6 +1199,16 @@ function codegen_unflatten!(
                 unflatcode = :(args[$(path[2])])
 
                 need_to_unreshard = get(resharded_inputs, (:args, path[2:end]...), nothing)
+                if need_to_unreshard === nothing &&
+                    Reactant.TracedUtils.has_idx(result, argprefix)
+                    target_obj = resolve_path(concrete_args, path[2:end])
+                    if !(
+                        target_obj isa Union{AbstractConcreteArray,AbstractConcreteNumber}
+                    ) || !Sharding.is_sharded(target_obj)
+                        res_argpath = Reactant.TracedUtils.get_idx(result, argprefix)
+                        need_to_unreshard = get(resharded_inputs, res_argpath, nothing)
+                    end
+                end
                 if need_to_unreshard !== nothing
                     @assert runtime isa Val{:IFRT} "PJRT is not supported here. Use IFRT \
                                                     instead."
