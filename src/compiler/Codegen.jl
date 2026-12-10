@@ -1311,12 +1311,6 @@ function codegen_unflatten!(
                 continue
             end
 
-            need_to_unreshard = get(resharded_inputs, (:args, argpath[2:end]...), nothing)
-            if need_to_unreshard !== nothing
-                # TODO(@avik-pal): I need an MWE to debug this codepath
-                error("TODO(#2234): Not yet Implemented. Open an issue on Reactant.jl.")
-            end
-
             argres = :(args[$(argpath[2])])
             for p in argpath[3:end]
                 argres = :(traced_getfield($argres, $(Meta.quot(p))))
@@ -1325,12 +1319,28 @@ function codegen_unflatten!(
             sym = Symbol("result", var_idx[])
             var_idx[] += 1
 
-            push!(
-                resultgen_code,
-                quote
-                    $sym = $argres.data
-                end,
-            )
+            if path_to_shard_info !== nothing
+                argres_sym = Symbol("result_arg", var_idx[])
+                var_idx[] += 1
+                sharding_sym = Symbol("result_sharding", var_idx[])
+                var_idx[] += 1
+                push!(
+                    resultgen_code,
+                    quote
+                        $argres_sym = $argres
+                        $sym = $argres_sym.data
+                        $sharding_sym = $argres_sym.sharding
+                    end,
+                )
+                path_to_shard_info[path] = sharding_sym
+            else
+                push!(
+                    resultgen_code,
+                    quote
+                        $sym = $argres.data
+                    end,
+                )
+            end
 
             result_stores[path] = sym
         end
