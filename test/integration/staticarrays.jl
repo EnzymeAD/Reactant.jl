@@ -11,6 +11,21 @@ using StaticArrays, Reactant, Test
     @test @jit(h(p)) ≈ h(2.0)
 end
 
+@testset "products of traced and untraced static arrays" begin
+    R = SMatrix{2,2}(cos(0.3), sin(0.3), -sin(0.3), cos(0.3))
+    sym(p) = SMatrix{2,2}(p, 2p, 2p, 3p)
+    p = ConcreteRNumber(1.5)
+    for f in (
+        p -> R * sym(p),
+        p -> sym(p) * R,
+        p -> R * sym(p) * R',
+        p -> R * sym(p) * R' * R,
+        p -> R * sym(p) * SVector(1.0, p),
+    )
+        @test @jit(f(p)) ≈ f(1.5)
+    end
+end
+
 struct SVectorHolder{V} end
 sv_holder_fn(x, ::SVectorHolder) = x .+ 1
 sv_holder_specific_fn(x, ::SVectorHolder{SVector(1.0f0, 2.0f0, 3.0f0)}) = x .+ 2
