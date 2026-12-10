@@ -4,7 +4,7 @@ using Reactant: TracedRArray, @reactant_overlay
 using Reactant.TracedUtils: set_mlir_data!
 using NCCL: NCCL
 
-include("Types.jl")
+include("Communicator.jl")
 include("Ops.jl")
 
 const NCCL_COMM_WORLD = Ref{Union{Nothing,NCCL.Communicator}}(nothing)
