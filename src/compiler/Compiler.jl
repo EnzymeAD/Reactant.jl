@@ -1125,9 +1125,53 @@ Base.@nospecializeinfer function compile_mlir!(
     linear_results2 = TracedType[]
     results_mask = falses(length(results))
 
+    inv_seen_args = if is_sharded
+        inv = IdDict()
+        for (k, v) in seen_args
+            inv[v] = k
+        end
+        inv
+    else
+        nothing
+    end
+    concrete_args_for_preserve = fnwrapped ? (f, args...) : args
+    output_shardings = get(kwargs, :output_shardings, nothing)
+
     for (i, op) in enumerate(results)
-        if !MLIR.IR.is_block_arg(op) ||
-            !Reactant.TracedUtils.has_idx(linear_results[i], :args) # new buffer
+        can_preserve =
+            MLIR.IR.is_block_arg(op) &&
+            Reactant.TracedUtils.has_idx(linear_results[i], :args)
+        if can_preserve && is_sharded
+            src_arg = linear_args[MLIR.IR.block_arg_num(op) + 1]
+            src_carg = get(inv_seen_args, src_arg, nothing)
+            dst_res = linear_results[i]
+            dst_carg = get(inv_seen_args, dst_res, nothing)
+            if src_carg === nothing ||
+                dst_carg === nothing ||
+                !same_concrete_sharding(src_carg, dst_carg)
+                can_preserve = false
+            end
+            if can_preserve &&
+                output_shardings !== nothing &&
+                haskey(output_shardings, i) &&
+                !matches_output_sharding(src_carg, output_shardings[i])
+                can_preserve = false
+            end
+            if can_preserve
+                for p in Reactant.TracedUtils.get_paths(dst_res)
+                    if length(p) > 0 && p[1] == :resargs
+                        target_carg = resolve_path(concrete_args_for_preserve, p[2:end])
+                        if target_carg !== UNRESOLVED_PATH &&
+                            !same_concrete_sharding(src_carg, target_carg)
+                            can_preserve = false
+                            break
+                        end
+                    end
+                end
+            end
+        end
+
+        if !can_preserve # new buffer or sharding mismatch
             push!(nresults, op)
             push!(linear_results2, linear_results[i])
             results_mask[i] = true
