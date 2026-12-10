@@ -46,7 +46,7 @@ bazel_targets = ["//:$f" for f in all_files]
 # Build all targets simultaneously
 run(
     Cmd(
-        `$(bazel_cmd) build --action_env=JULIA=$(Base.julia_cmd().exec[1]) --jobs=$(Threads.nthreads()) --action_env=JULIA_DEPOT_PATH=$(Base.DEPOT_PATH) --repo_env HERMETIC_PYTHON_VERSION="3.12" --check_visibility=false --verbose_failures $bazel_targets`;
+        `$(bazel_cmd) build --action_env=JULIA=$(Base.julia_cmd().exec[1]) --jobs=$(Threads.nthreads()) --action_env=JULIA_DEPOT_PATH=$(join(Base.DEPOT_PATH, ':')) --strategy=Genrule=local --repo_env HERMETIC_PYTHON_VERSION="3.12" --check_visibility=false --verbose_failures $bazel_targets`;
         dir=@__DIR__,
     ),
 )
