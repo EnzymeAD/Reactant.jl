@@ -75,7 +75,7 @@ function #=Core.Compiler.=#optimize(
         )
         Core.Compiler.ipo_dataflow_analysis!(interp, ir, caller)
     elseif VERSION < v"1.13.0-rc1"
-        Core.Compiler.@timeit "optimizer" ir = Core.Compiler.run_passes_ipo_safe(
+        Core.Compiler.@timeit "optimizer" ir = auto_cf_optimize(
             opt.src, opt
         )
         Core.Compiler.ipo_dataflow_analysis!(interp, opt, ir, caller)
@@ -345,7 +345,9 @@ macro skip_rewrite_type(typ)
     end
 end
 
-include("auto_cf/AutoCF.jl")
+@static if VERSION ≥ v"1.12-" && v"1.13.0-rc1" ≥ VERSION
+    include("auto_cf/AutoCF.jl")
+end
 
 const no_rewrite_ancestor_modules = Module[MLIR, XLA, ProtoUtils, Proto, Enzyme.Compiler]
 
