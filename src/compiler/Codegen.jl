@@ -1405,7 +1405,7 @@ function codegen_unflatten_aliased_args!(
     write_code,
     preserved_args,
     linear_args,
-    resharded_inputs,
+    _resharded_inputs,
     orig_buffer_available,
     runtime;
     concrete_args=nothing,
@@ -1436,6 +1436,13 @@ function codegen_unflatten_aliased_args!(
         aliases_input = any(p -> p[1] == :args, paths)
         read_code = aliases_input ? pre_execution_read_code : post_execution_read_code
 
+        # If the source argument keeps its own buffer at `argpath`, mark that object as
+        # already having this value so any other path aliasing the exact same object (e.g.
+        # `f(w, u, Holder(u))`) does not emit a redundant `u.data = u.data` write-back.
+        if any(p -> p[1] === :resargs && p[2:end] == argpath[2:end], paths)
+            is_redundant_write!(written, concrete_args, argpath[2:end], (:data, pi))
+        end
+
         seen_dsts = Set{Any}()
         for path in paths
             initial_path = path
@@ -1456,12 +1463,6 @@ function codegen_unflatten_aliased_args!(
             path = path[3:end]
             for p in path
                 res = :(traced_getfield($res, $(Meta.quot(p))))
-            end
-
-            need_to_unreshard = get(resharded_inputs, (:args, argpath[2:end]...), nothing)
-            if need_to_unreshard !== nothing
-                # TODO(@avik-pal): I need an MWE to debug this codepath
-                error("TODO(#2234): Not yet Implemented. Open an issue on Reactant.jl.")
             end
 
             if isnothing(argpath_value)
