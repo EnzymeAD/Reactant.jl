@@ -3,7 +3,7 @@ using Reactant: MLIR, Sharding, TracedRNumber, RNumber
 using ReactantCore: ReactantCore
 using Reactant.TracedUtils: get_mlir_data, get_paths, set_paths!
 
-# NCCL.Communicator.handle is a Ptr{UInt64}, which we represent as UInt
+# NCCL.Communicator.handle is a Ptr, which we represent as UInt
 struct Communicator{D<:RNumber{UInt}}
     data::D
 end
