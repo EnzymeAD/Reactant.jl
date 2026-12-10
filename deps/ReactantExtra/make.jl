@@ -20,8 +20,7 @@ end
 
 options = load_options(joinpath(@__DIR__, "wrap.toml"))
 
-# In C++ mode Clang.jl reads enum constants as unsigned, so negative values of signed enums
-# (e.g. `LLVMAttributeFunctionIndex = -1`) are emitted as `0x00000000ffffffff` and `@cenum` fails to convert them
+# Clang.jl emits negative values of signed enums as unsigned in C++ mode (e.g. `-1` as `4294967295`); cast them back
 function rewrite!(dag::ExprDAG)
     for node in dag.nodes
         node.type isa Generators.AbstractEnumNodeType || continue
@@ -31,7 +30,7 @@ function rewrite!(dag::ExprDAG)
         T = head.args[3].args[2]
         T isa Type && T <: Signed || continue
         for expr in node.exprs[2:end]
-            Meta.isexpr(expr, :(=)) && expr.args[2] isa Unsigned || continue
+            Meta.isexpr(expr, :(=)) && expr.args[2] isa Integer || continue
             expr.args[2] = expr.args[2] % T
         end
     end
