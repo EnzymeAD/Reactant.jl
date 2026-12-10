@@ -834,6 +834,12 @@ Base.@nospecializeinfer function compile_mlir!(
     end
 
     # Stage 1 ends here: `f` is traced and optimized up to the platform lowering.
+    result_may_be_preserved = Bool[
+        Reactant.TracedUtils.has_idx(res, :args) for res in linear_results
+    ]
+    result_aliases = Int[
+        something(findfirst(Base.Fix1(===, res), linear_args), 0) for res in linear_results
+    ]
     stage2_inputs = CompileMlirStage2Inputs(
         f,
         fnname,
@@ -847,6 +853,8 @@ Base.@nospecializeinfer function compile_mlir!(
         lower_enzymexla_passes,
         jit,
         platform_lowering_pending,
+        result_may_be_preserved,
+        result_aliases,
     )
     return compile_mlir_stage2!(mod, compile_options, stage2_inputs)
 end
@@ -870,6 +878,10 @@ struct CompileMlirStage2Inputs
     jit::String
     # stage 1 skipped the platform lowering at the end of its pipeline
     platform_lowering_pending::Bool
+    # per traced result: it has an `:args` path, so `main` may drop it
+    result_may_be_preserved::Vector{Bool}
+    # per traced result: the index of the argument it is `===` to, or 0
+    result_aliases::Vector{Int}
 end
 
 """
@@ -894,6 +906,8 @@ Base.@nospecializeinfer function compile_mlir_stage2!(
         lower_enzymexla_passes,
         jit,
         platform_lowering_pending,
+        result_may_be_preserved,
+        result_aliases,
     ) = inputs
     (;
         fnwrapped,
@@ -1230,22 +1244,20 @@ Base.@nospecializeinfer function compile_mlir_stage2!(
     fnbody = MLIR.IR.first_block(MLIR.IR.region(func_op, 1))::MLIR.IR.Block
     ret = MLIR.IR.terminator(fnbody)::MLIR.IR.Operation
 
-    preserved_args = Tuple{TracedType,Int}[]
     results = [MLIR.IR.operand(ret, i) for i in 1:MLIR.IR.noperands(ret)]
     nresults = MLIR.IR.Value[]
-    linear_results2 = TracedType[]
     results_mask = falses(length(results))
+    # for each result, the 0-based number of the argument it returns unchanged, or -1
+    preserved_results = fill(-1, length(results))
 
     for (i, op) in enumerate(results)
-        if !MLIR.IR.is_block_arg(op) ||
-            !Reactant.TracedUtils.has_idx(linear_results[i], :args) # new buffer
+        if !MLIR.IR.is_block_arg(op) || !result_may_be_preserved[i] # new buffer
             push!(nresults, op)
-            push!(linear_results2, linear_results[i])
             results_mask[i] = true
             continue
         end
 
-        push!(preserved_args, (linear_results[i], MLIR.IR.block_arg_num(op)))
+        preserved_results[i] = MLIR.IR.block_arg_num(op)
     end
 
     MLIR.IR.dispose(ret)
@@ -1295,14 +1307,15 @@ Base.@nospecializeinfer function compile_mlir_stage2!(
 
     # Add a `donated` attr to the function arguments. This doesn't affect XLA, but lets us
     # check which arguments were donated.
-    preserved_args_idx = last.(preserved_args)
+    preserved_args_idx = filter(>=(0), preserved_results)
+    remaining_result_aliases = result_aliases[results_mask]
     donated_args_mask = Vector{Bool}(undef, length(linear_args))
-    for (i, arg) in enumerate(linear_args)
+    for i in eachindex(linear_args)
         if compile_options.donated_args == :auto
             if (i - 1) ∉ preserved_args_idx
                 donated_args_mask[i] = true
 
-                residx = findfirst(Base.Fix1(===, arg), linear_results2)
+                residx = findfirst(==(i), remaining_result_aliases)
                 if residx !== nothing && in_tys[i] == out_tys2[residx]
                     MLIR.API.mlirFuncSetArgAttr(
                         func3,
@@ -1348,6 +1361,14 @@ Base.@nospecializeinfer function compile_mlir_stage2!(
             )
         end
     end
+
+    linear_results2 = TracedType[
+        linear_results[i] for (i, present) in enumerate(results_mask) if present
+    ]
+    preserved_args = Tuple{TracedType,Int}[
+        (linear_results[i], argnum) for
+        (i, argnum) in enumerate(preserved_results) if argnum >= 0
+    ]
 
     concrete_result = make_tracer(
         OrderedIdDict(), traced_result, ("result",), TracedToConcrete; runtime
