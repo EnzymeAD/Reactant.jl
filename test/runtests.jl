@@ -218,8 +218,8 @@ end
     if (
         BACKEND in ("auto", "cpu", "cuda", "gpu") && (
             isempty(parsed_args.positionals) ||
-                "integration" ∈ parsed_args.positionals ||
-                "integration/mpi" ∈ parsed_args.positionals
+            "integration" ∈ parsed_args.positionals ||
+            "integration/mpi" ∈ parsed_args.positionals
         )
     )
         @testset "MPI" begin
@@ -261,12 +261,12 @@ end
     # NCCL only runs on CUDA GPUs; MPI launches the ranks and bootstraps the communicator
     if (
         BACKEND in ("auto", "cuda", "gpu") &&
-            (
-                isempty(parsed_args.positionals) ||
-                    "integration" ∈ parsed_args.positionals ||
-                    "integration/nccl" ∈ parsed_args.positionals
-            ) &&
-            lowercase(Reactant.XLA.platform_name(Reactant.XLA.default_backend())) == "cuda"
+        (
+            isempty(parsed_args.positionals) ||
+            "integration" ∈ parsed_args.positionals ||
+            "integration/nccl" ∈ parsed_args.positionals
+        ) &&
+        lowercase(Reactant.XLA.platform_name(Reactant.XLA.default_backend())) == "cuda"
     )
         @testset "NCCL" begin
             using MPI

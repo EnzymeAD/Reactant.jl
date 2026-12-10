@@ -113,7 +113,7 @@ end
 @testset "Broadcast!" begin
     rcomm = Reactant.to_rarray(comm)
 
-    @testset "root = $root" for root in 0:(NRANKS-1)
+    @testset "root = $root" for root in 0:(NRANKS - 1)
         @testset "$T" for T in DATATYPES
             # every rank ends with the `rank + 1` of `root`
             expected = fill(T(root + 1), 5)

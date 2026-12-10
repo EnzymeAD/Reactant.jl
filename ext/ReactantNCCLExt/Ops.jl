@@ -132,8 +132,8 @@ end
     Reactant.make_tracer(seen, (f, res), (gensym(:nccl_group),), Reactant.NoStopTracedTrack)
     escaping = [
         x for x in values(seen) if x isa Union{TracedRArray,TracedRNumber} &&
-            IR.is_op_res(get_mlir_data(x)) &&
-            IR.block(IR.op_owner(get_mlir_data(x))) == block
+        IR.is_op_res(get_mlir_data(x)) &&
+        IR.block(IR.op_owner(get_mlir_data(x))) == block
     ]
 
     MLIR.IR.@with_block block comm.nccl_yield(
