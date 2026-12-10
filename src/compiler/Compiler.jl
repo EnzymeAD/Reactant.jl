@@ -536,8 +536,6 @@ Base.@nospecializeinfer function compile_mlir!(
     # `:kernelad` is `:all` with extra passes to differentiate through kernel calls
     is_all = compile_options.optimization_passes === :all || is_kernelad
 
-    legal_to_run_shardy_passes = is_all
-
     # Raise any triton kernel that might exist as a custom call
     # We will lower them back later on, but having the full triton IR enables
     # optimizations / differentiation, so we unconditionally do it
@@ -834,6 +832,87 @@ Base.@nospecializeinfer function compile_mlir!(
     elseif compile_options.optimization_passes isa String
         run_pass_pipeline!(mod, compile_options.optimization_passes, "custom_pass")
     end
+
+    # Stage 1 ends here: `f` is traced and optimized up to the platform lowering.
+    stage2_inputs = CompileMlirStage2Inputs(
+        f,
+        fnname,
+        mlir_fn_res,
+        runtime,
+        backend,
+        recognize_comms,
+        lower_comms,
+        opt_passes,
+        opt_passes2,
+        lower_enzymexla_passes,
+        jit,
+        platform_lowering_pending,
+    )
+    return compile_mlir_stage2!(mod, compile_options, stage2_inputs)
+end
+
+"""
+    CompileMlirStage2Inputs
+
+The locals of `compile_mlir!` that `compile_mlir_stage2!` reads, under the same names.
+"""
+struct CompileMlirStage2Inputs
+    f::Any
+    fnname::String
+    mlir_fn_res::Reactant.TracedUtils.CompiledMlirFnResult
+    runtime::Union{Val{:PJRT},Val{:IFRT}}
+    backend::String
+    recognize_comms::Bool
+    lower_comms::Bool
+    opt_passes::String
+    opt_passes2::String
+    lower_enzymexla_passes::String
+    jit::String
+    # stage 1 skipped the platform lowering at the end of its pipeline
+    platform_lowering_pending::Bool
+end
+
+"""
+    compile_mlir_stage2!(mod, compile_options, inputs::CompileMlirStage2Inputs)
+
+Stage 2 of `compile_mlir!`: the pending platform lowering, the passes after it, padding,
+Shardy propagation and building `main`.
+"""
+Base.@nospecializeinfer function compile_mlir_stage2!(
+    mod, compile_options::CompileOptions, inputs::CompileMlirStage2Inputs
+)
+    (;
+        f,
+        fnname,
+        mlir_fn_res,
+        runtime,
+        backend,
+        recognize_comms,
+        lower_comms,
+        opt_passes,
+        opt_passes2,
+        lower_enzymexla_passes,
+        jit,
+        platform_lowering_pending,
+    ) = inputs
+    (;
+        fnwrapped,
+        traced_result,
+        seen_args,
+        linear_args,
+        skipped_args,
+        in_tys,
+        linear_results,
+        skipped_results,
+        is_sharded,
+    ) = mlir_fn_res
+    compiled_f = mlir_fn_res.f
+
+    is_kernelad = compile_options.optimization_passes === :kernelad
+    # `:kernelad` is `:all` with extra passes to differentiate through kernel calls
+    is_all = compile_options.optimization_passes === :all || is_kernelad
+
+    legal_to_run_shardy_passes = is_all
 
     if platform_lowering_pending
         run_pass_pipeline!(
