@@ -74,7 +74,7 @@ function overloaded_conv!(
         batch_group_count=1,
     )
 
-    set_mlir_data!(y, result.mlir_data)
+    set_mlir_data!(y, get_mlir_data(result))
     return y
 end
 
@@ -134,7 +134,7 @@ function overloaded_∇conv_filter!(
         feature_group_count=1,
         batch_group_count=NNlib.groupcount(cdims),
     )
-    set_mlir_data!(dw, result.mlir_data)
+    set_mlir_data!(dw, get_mlir_data(result))
 
     if !NNlib.flipkernel(cdims)
         set_mlir_data!(
@@ -228,7 +228,7 @@ function overloaded_∇conv_data!(
         feature_group_count,
         batch_group_count=1,
     )
-    set_mlir_data!(dx, result.mlir_data)
+    set_mlir_data!(dx, get_mlir_data(result))
 
     return dx
 end
@@ -270,7 +270,7 @@ function unfold_impl!(
     overloaded_conv!(y_temp, x, weight, cdims)
     result = reshape(y_temp, prod(spatial_out), C_out, size(x, N))
 
-    set_mlir_data!(y, materialize_traced_array(result).mlir_data)
+    set_mlir_data!(y, get_mlir_data(materialize_traced_array(result)))
     return y
 end
 

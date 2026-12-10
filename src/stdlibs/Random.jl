@@ -5,6 +5,7 @@ module TracedRandom
 # 2. https://github.com/JuliaRandom/Random123.jl/blob/master/src/common.jl
 
 using ..Reactant: Reactant, TracedUtils, Ops, TracedRArray, TracedRNumber, AnyTracedRArray
+using ..TracedUtils: get_mlir_data, set_mlir_data!
 using ..Reactant.Ops: @opcall
 import ..Reactant: ReactantRNG
 
@@ -83,7 +84,7 @@ end
     length(A) == 0 && return A
     res = @opcall rng_bit_generator(T, rng.seed, [size(A)...]; rng.algorithm)
     copyto!(rng.seed, res.output_state)
-    TracedUtils.set_mlir_data!(A, res.output.mlir_data)
+    set_mlir_data!(A, get_mlir_data(res.output))
     return A
 end
 
@@ -93,7 +94,7 @@ end
     length(A) == 0 && return A
     res = @opcall randn(T, rng.seed, [size(A)...]; rng.algorithm)
     copyto!(rng.seed, res.output_state)
-    TracedUtils.set_mlir_data!(A, res.output.mlir_data)
+    set_mlir_data!(A, get_mlir_data(res.output))
     return A
 end
 
@@ -103,7 +104,7 @@ end
     length(A) == 0 && return A
     res = @opcall randexp(T, rng.seed, [size(A)...]; rng.algorithm)
     copyto!(rng.seed, res.output_state)
-    TracedUtils.set_mlir_data!(A, res.output.mlir_data)
+    set_mlir_data!(A, get_mlir_data(res.output))
     return A
 end
 
@@ -147,7 +148,7 @@ for randfun in (:rand, :randn, :randexp)
         ) where {T}
             A = Reactant.promote_to(TracedRArray, fill(T(0)))
             $(overload_randfun!)(rng, A)
-            return TracedRNumber{T}((), A.mlir_data)
+            return TracedRNumber{T}((), get_mlir_data(A))
         end
     end
 end

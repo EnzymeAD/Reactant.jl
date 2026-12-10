@@ -809,18 +809,11 @@ function codegen_flatten!(
     xla_parameter_sharding_sym = missing
 
     for (i, arg) in enumerate(linear_args)
-        paths = (
-            (
-                p for
-                p in Reactant.TracedUtils.get_paths(arg) if length(p) > 0 && p[1] == :args
-            )...,
-        )
+        paths = ((p for p in get_paths(arg) if length(p) > 0 && p[1] == :args)...,)
         path = if length(paths) == 1
             paths[1]
         else
-            throw(
-                "Invalid path duplication $(Reactant.TracedUtils.get_paths(arg)) into $(paths)",
-            )
+            throw("Invalid path duplication $(get_paths(arg)) into $(paths)")
         end
 
         carg_sym = Symbol(:carg_, i)
@@ -1173,7 +1166,7 @@ function codegen_unflatten!(
         zip(concretized_res_names, linear_results, linear_result_shard_info)
         paths = (
             (
-                p for p in Reactant.TracedUtils.get_paths(result) if
+                p for p in get_paths(result) if
                 length(p) > 0 && (p[1] == resprefix || p[1] == resargprefix)
             )...,
         )
@@ -1291,19 +1284,11 @@ function codegen_unflatten!(
     resultgen_code = Expr[]
 
     for (result, arg_idx) in preserved_args
-        paths = (
-            (
-                p for p in Reactant.TracedUtils.get_paths(result) if
-                length(p) > 0 && (p[1] == :result)
-            )...,
-        )
+        paths = ((p for p in get_paths(result) if length(p) > 0 && (p[1] == :result))...,)
 
         for path in paths
             arg = linear_args[arg_idx + 1]
-            argpath = only((
-                p for
-                p in Reactant.TracedUtils.get_paths(arg) if length(p) > 0 && p[1] == :args
-            ))
+            argpath = only((p for p in get_paths(arg) if length(p) > 0 && p[1] == :args))
 
             path = path[2:end]
 
@@ -1414,16 +1399,14 @@ function codegen_unflatten_aliased_args!(
     for (pi, (result, arg_idx)) in enumerate(preserved_args)
         paths = (
             (
-                p for p in Reactant.TracedUtils.get_paths(result) if
+                p for p in get_paths(result) if
                 length(p) > 0 && (p[1] == :args || p[1] == :resargs)
             )...,
         )
         isempty(paths) && continue
 
         arg = linear_args[arg_idx + 1]
-        argpath = only((
-            p for p in Reactant.TracedUtils.get_paths(arg) if length(p) > 0 && p[1] == :args
-        ))
+        argpath = only((p for p in get_paths(arg) if length(p) > 0 && p[1] == :args))
         argpath_value = nothing
 
         if any(parg -> parg[2] == arg_idx, preserved_args)

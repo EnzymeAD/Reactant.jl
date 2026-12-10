@@ -169,13 +169,12 @@ function TracedUtils.set_mlir_data!(
 ) where {T,N}
     tdata = TracedRArray{T}(data)
     px = parent(x)
-    px.mlir_data = (
-        if ndims(px) == 1
-            @opcall reshape(tdata, length(tdata))
-        else
-            @opcall transpose(tdata, [2, 1])
-        end
-    ).mlir_data
+    res = if ndims(px) == 1
+        @opcall reshape(tdata, length(tdata))
+    else
+        @opcall transpose(tdata, [2, 1])
+    end
+    set_mlir_data!(px, get_mlir_data(res))
     return x
 end
 
@@ -189,14 +188,16 @@ function TracedUtils.set_mlir_data!(
     else
         @opcall(transpose(tdata, [2, 1]))
     end
-    px.mlir_data = (T <: Real ? transposed_data : @opcall(conj(transposed_data))).mlir_data
+    set_mlir_data!(
+        px, get_mlir_data(T <: Real ? transposed_data : @opcall(conj(transposed_data)))
+    )
     return x
 end
 
 function TracedUtils.set_mlir_data!(
     x::Diagonal{<:TracedRNumber{T},<:TracedRArray{T,1}}, data
 ) where {T}
-    parent(x).mlir_data = diag(TracedRArray{T}(data)).mlir_data
+    set_mlir_data!(parent(x), get_mlir_data(diag(TracedRArray{T}(data))))
     return x
 end
 
@@ -222,7 +223,7 @@ for (AT, dcomp, ocomp) in (
             @opcall(select(data_indicator, tdata, z)),
             @opcall(select(original_indicator, x.data, z)),
         )
-        set_mlir_data!(parent(x), res.mlir_data)
+        set_mlir_data!(parent(x), get_mlir_data(res))
         return x
     end
 end
@@ -249,9 +250,9 @@ function TracedUtils.set_mlir_data!(
     x::Tridiagonal{<:TracedRNumber{T},<:AnyTracedRVector}, data
 ) where {T}
     tdata = TracedRArray{T}(data)
-    set_mlir_data!(x.dl, materialize_traced_array(diag(tdata, -1)).mlir_data)
-    set_mlir_data!(x.d, materialize_traced_array(diag(tdata, 0)).mlir_data)
-    set_mlir_data!(x.du, materialize_traced_array(diag(tdata, 1)).mlir_data)
+    set_mlir_data!(x.dl, get_mlir_data(materialize_traced_array(diag(tdata, -1))))
+    set_mlir_data!(x.d, get_mlir_data(materialize_traced_array(diag(tdata, 0))))
+    set_mlir_data!(x.du, get_mlir_data(materialize_traced_array(diag(tdata, 1))))
     return x
 end
 
@@ -623,7 +624,7 @@ function overloaded_dot(x::AbstractVector, y::AbstractVector)
         materialize_traced_array(y);
         contracting_dimensions=([1], [1]),
     )
-    return TracedRNumber{Reactant.unwrapped_eltype(res)}((), res.mlir_data)
+    return TracedRNumber{Reactant.unwrapped_eltype(res)}((), get_mlir_data(res))
 end
 
 function overloaded_dot(x::AbstractArray, y::AbstractArray)

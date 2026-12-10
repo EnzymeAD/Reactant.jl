@@ -2,6 +2,7 @@ module TracedRNumberOverrides
 
 using ..Reactant: Reactant, TracedRNumber, TracedRArray, Ops, unwrapped_eltype
 using ..Ops: @opcall
+using ..TracedUtils: get_mlir_data, get_paths
 using ReactantCore: ReactantCore, @trace
 using Adapt: Adapt
 
@@ -21,9 +22,9 @@ Base.precision(x::TracedRNumber{T}; kwargs...) where {T} = precision(T; kwargs..
 
 Base.zero(::TracedRNumber{T}) where {T} = Reactant.promote_to(TracedRNumber{T}, zero(T))
 Base.one(::TracedRNumber{T}) where {T} = Reactant.promote_to(TracedRNumber{T}, one(T))
-Base.collect(x::TracedRNumber{T}) where {T} = TracedRArray{T,0}((), x.mlir_data, ())
+Base.collect(x::TracedRNumber{T}) where {T} = TracedRArray{T,0}((), get_mlir_data(x), ())
 
-Base.copy(x::TracedRNumber{T}) where {T} = TracedRNumber{T}((), x.mlir_data)
+Base.copy(x::TracedRNumber{T}) where {T} = TracedRNumber{T}((), get_mlir_data(x))
 
 Base.eps(::Type{TracedRNumber{T}}) where {T} = eps(T)
 Base.eps(x::TracedRNumber{T}) where {T} = eps(typeof(x))
@@ -95,7 +96,7 @@ function Base.isapprox(x::Real, y::TracedRNumber{<:AbstractFloat}; kwargs...)
 end
 
 function Base.show(io::IOty, X::TracedRNumber{T}) where {T,IOty<:Union{IO,IOContext}}
-    return print(io, "TracedRNumber{", T, "}(", X.paths, ")")
+    return print(io, "TracedRNumber{", T, "}(", get_paths(X), ")")
 end
 
 Base.only(A::TracedRNumber{T}) where {T} = A

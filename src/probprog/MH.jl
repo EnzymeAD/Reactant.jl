@@ -1,4 +1,5 @@
 using ..Reactant: TracedRArray
+using ..TracedUtils: get_mlir_data
 
 function mh(
     rng::AbstractRNG,
@@ -49,8 +50,8 @@ function mh(
     weight_type = MLIR.IR.TensorType(Int64[], MLIR.IR.Type(Float64))
     accepted_type = MLIR.IR.TensorType(Int64[], MLIR.IR.Type(Bool))
 
-    trace_mlir = TracedUtils.get_mlir_data(original_trace)
-    weight_mlir = TracedUtils.get_mlir_data(original_weight)
+    trace_mlir = get_mlir_data(original_trace)
+    weight_mlir = get_mlir_data(original_weight)
 
     mh_op = MLIR.Dialects.impulse.mh(
         trace_mlir,

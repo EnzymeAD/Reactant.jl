@@ -292,7 +292,7 @@ end
         )
     end
     res = fill(x; location)
-    return TracedRNumber{T}((), res.mlir_data)
+    return TracedRNumber{T}((), Reactant.TracedUtils.get_mlir_data(res))
 end
 
 @noinline function constant(x::Reactant.AbstractConcreteNumber{T}; kwargs...) where {T}
@@ -342,7 +342,10 @@ function fill(
     location=mlir_stacktrace("fill", @__FILE__, @__LINE__),
 ) where {T}
     return broadcast_in_dim(
-        TracedRArray{T,0}((), number.mlir_data, ()), Int64[], shape; location
+        TracedRArray{T,0}((), Reactant.TracedUtils.get_mlir_data(number), ()),
+        Int64[],
+        shape;
+        location,
     )
 end
 
@@ -388,7 +391,7 @@ end
 ) where {T,N}
     concat_inputs = Vector{MLIR.IR.Value}(undef, length(inputs))
     for (i, inp) in enumerate(inputs)
-        @inbounds concat_inputs[i] = inp.mlir_data
+        @inbounds concat_inputs[i] = Reactant.TracedUtils.get_mlir_data(inp)
     end
     res = MLIR.IR.result(
         MLIR.Dialects.stablehlo.concatenate(
@@ -469,7 +472,9 @@ for (dialect, op) in [
         ) where {T,N}
             res = MLIR.IR.result(
                 $(:($dialect.$op))(
-                    x.mlir_data; result=mlir_type(TracedRArray{T,N}, size(x)), location
+                    Reactant.TracedUtils.get_mlir_data(x);
+                    result=mlir_type(TracedRArray{T,N}, size(x)),
+                    location,
                 ),
             )
             return TracedRArray{T,N}((), res, size(x))
@@ -481,7 +486,9 @@ for (dialect, op) in [
         ) where {T}
             res = MLIR.IR.result(
                 $(:($dialect.$op))(
-                    x.mlir_data; result=mlir_type(TracedRArray{T,0}, ()), location
+                    Reactant.TracedUtils.get_mlir_data(x);
+                    result=mlir_type(TracedRArray{T,0}, ()),
+                    location,
                 ),
             )
             return TracedRNumber{T}((), res)
@@ -533,7 +540,11 @@ end
     x::TracedRArray{T,N}; location=mlir_stacktrace("conj", @__FILE__, @__LINE__)
 ) where {T,N}
     res = MLIR.IR.result(
-        chlo.conj(x.mlir_data; result=mlir_type(TracedRArray{T,N}, size(x)), location)
+        chlo.conj(
+            Reactant.TracedUtils.get_mlir_data(x);
+            result=mlir_type(TracedRArray{T,N}, size(x)),
+            location,
+        ),
     )
     return TracedRArray{T,N}((), res, size(x))
 end
@@ -542,7 +553,11 @@ end
     x::TracedRNumber{T}; location=mlir_stacktrace("conj", @__FILE__, @__LINE__)
 ) where {T}
     res = MLIR.IR.result(
-        chlo.conj(x.mlir_data; result=mlir_type(TracedRArray{T,0}, ()), location)
+        chlo.conj(
+            Reactant.TracedUtils.get_mlir_data(x);
+            result=mlir_type(TracedRArray{T,0}, ()),
+            location,
+        ),
     )
     return TracedRNumber{T}((), res)
 end
@@ -550,13 +565,13 @@ end
 @noinline function conj(
     x::TracedRArray{T,N}; location=mlir_stacktrace("conj", @__FILE__, @__LINE__)
 ) where {T<:Real,N}
-    return TracedRArray{T,N}((), x.mlir_data, size(x))
+    return TracedRArray{T,N}((), Reactant.TracedUtils.get_mlir_data(x), size(x))
 end
 
 @noinline function conj(
     x::TracedRNumber{T}; location=mlir_stacktrace("conj", @__FILE__, @__LINE__)
 ) where {T<:Real}
-    return TracedRNumber{T}((), x.mlir_data)
+    return TracedRNumber{T}((), Reactant.TracedUtils.get_mlir_data(x))
 end
 
 # binary elementwise ops
@@ -588,8 +603,8 @@ for (dialect, op) in [
         ) where {T,N}
             res = MLIR.IR.result(
                 $(:($dialect.$op))(
-                    a.mlir_data,
-                    b.mlir_data;
+                    Reactant.TracedUtils.get_mlir_data(a),
+                    Reactant.TracedUtils.get_mlir_data(b);
                     result=mlir_type(TracedRArray{T,N}, size(a)),
                     location,
                 ),
@@ -604,8 +619,8 @@ for (dialect, op) in [
         ) where {T}
             res = MLIR.IR.result(
                 $(:($dialect.$op))(
-                    a.mlir_data,
-                    b.mlir_data;
+                    Reactant.TracedUtils.get_mlir_data(a),
+                    Reactant.TracedUtils.get_mlir_data(b);
                     result=mlir_type(TracedRArray{T,0}, ()),
                     location,
                 ),
@@ -622,7 +637,10 @@ end
 ) where {T,N}
     res = MLIR.IR.result(
         enzymexla.math_hypot(
-            a.mlir_data, b.mlir_data; result=mlir_type(TracedRArray{T,N}, size(a)), location
+            Reactant.TracedUtils.get_mlir_data(a),
+            Reactant.TracedUtils.get_mlir_data(b);
+            result=mlir_type(TracedRArray{T,N}, size(a)),
+            location,
         ),
     )
     return TracedRArray{T,N}((), res, size(a))
@@ -635,7 +653,10 @@ end
 ) where {T}
     res = MLIR.IR.result(
         enzymexla.math_hypot(
-            a.mlir_data, b.mlir_data; result=mlir_type(TracedRArray{T,0}, ()), location
+            Reactant.TracedUtils.get_mlir_data(a),
+            Reactant.TracedUtils.get_mlir_data(b);
+            result=mlir_type(TracedRArray{T,0}, ()),
+            location,
         ),
     )
     return TracedRNumber{T}((), res)
@@ -652,7 +673,7 @@ for (dialect, op) in
         ) where {T,N}
             res = MLIR.IR.result(
                 $(:($dialect.$op))(
-                    x.mlir_data;
+                    Reactant.TracedUtils.get_mlir_data(x);
                     ($(result))=mlir_type(TracedRArray{Bool,N}, size(x)),
                     location,
                 ),
@@ -666,7 +687,9 @@ for (dialect, op) in
         ) where {T}
             res = MLIR.IR.result(
                 $(:($dialect.$op))(
-                    x.mlir_data; ($(result))=mlir_type(TracedRArray{Bool,0}, ()), location
+                    Reactant.TracedUtils.get_mlir_data(x);
+                    ($(result))=mlir_type(TracedRArray{Bool,0}, ()),
+                    location,
                 ),
             )
             return TracedRNumber{Bool}((), res)
@@ -679,7 +702,11 @@ end
     x::TracedRArray{Complex{T},N}; location=mlir_stacktrace("abs", @__FILE__, @__LINE__)
 ) where {T,N}
     res = MLIR.IR.result(
-        stablehlo.abs(x.mlir_data; result=mlir_type(TracedRArray{T,N}, size(x)), location)
+        stablehlo.abs(
+            Reactant.TracedUtils.get_mlir_data(x);
+            result=mlir_type(TracedRArray{T,N}, size(x)),
+            location,
+        ),
     )
     return TracedRArray{T,N}((), res, size(x))
 end
@@ -688,7 +715,11 @@ end
     x::TracedRNumber{Complex{T}}; location=mlir_stacktrace("abs", @__FILE__, @__LINE__)
 ) where {T}
     res = MLIR.IR.result(
-        stablehlo.abs(x.mlir_data; result=mlir_type(TracedRArray{T,0}, ()), location)
+        stablehlo.abs(
+            Reactant.TracedUtils.get_mlir_data(x);
+            result=mlir_type(TracedRArray{T,0}, ()),
+            location,
+        ),
     )
     return TracedRNumber{T}((), res)
 end
@@ -708,7 +739,11 @@ end
     # HLO reshape semantics collapse the opposite way
     res1 = transpose(x, Int64[N:-1:1...])
     restype = mlir_type(TracedRArray{T,length(dims)}, collect(Int64, Base.reverse(dims)))
-    res = MLIR.IR.result(stablehlo.reshape(res1.mlir_data; result_0=restype, location))
+    res = MLIR.IR.result(
+        stablehlo.reshape(
+            Reactant.TracedUtils.get_mlir_data(res1); result_0=restype, location
+        ),
+    )
     result = TracedRArray{T,length(dims)}((), res, collect(Int64, Base.reverse(dims)))
     # NOTE this last `transpose` is required for consistency with Julia's column-major order
     # do not remove, as it will be optimized away by the compiler
@@ -723,7 +758,10 @@ end
     dimension = MLIR.IR.Attribute(dim - 1)
     res = MLIR.IR.result(
         stablehlo.get_dimension_size(
-            x.mlir_data; result_0=mlir_type(TracedRArray{Int32,0}, ()), dimension, location
+            Reactant.TracedUtils.get_mlir_data(x);
+            result_0=mlir_type(TracedRArray{Int32,0}, ()),
+            dimension,
+            location,
         ),
     )
     return TracedRNumber{Int32}((), res)
@@ -738,8 +776,8 @@ end
     dimension = MLIR.IR.Attribute(dim - 1)
     res = MLIR.IR.result(
         stablehlo.set_dimension_size(
-            x.mlir_data,
-            dim_size.mlir_data;
+            Reactant.TracedUtils.get_mlir_data(x),
+            Reactant.TracedUtils.get_mlir_data(dim_size);
             result_0=mlir_type(TracedRArray{T,N}, size(x)),
             dimension,
             location,
@@ -758,7 +796,11 @@ end
     permutation = permutation .- 1
     result = mlir_type(TracedRArray{T,N}, rsize)
     permutation = MLIR.IR.DenseArrayAttribute(permutation)
-    res = MLIR.IR.result(stablehlo.transpose(x.mlir_data; result, permutation, location))
+    res = MLIR.IR.result(
+        stablehlo.transpose(
+            Reactant.TracedUtils.get_mlir_data(x); result, permutation, location
+        ),
+    )
     return TracedRArray{T,N}((), res, rsize)
 end
 
@@ -774,8 +816,8 @@ end
     rsize = size(x) .+ low .+ high .+ max.(size(x) .- 1, 0) .* interior
     res = MLIR.IR.result(
         stablehlo.pad(
-            x.mlir_data,
-            padding_value.mlir_data;
+            Reactant.TracedUtils.get_mlir_data(x),
+            Reactant.TracedUtils.get_mlir_data(padding_value);
             edge_padding_low=MLIR.IR.DenseArrayAttribute(low),
             edge_padding_high=MLIR.IR.DenseArrayAttribute(high),
             interior_padding=MLIR.IR.DenseArrayAttribute(interior),
@@ -807,7 +849,7 @@ end
 
     res = MLIR.IR.result(
         stablehlo.slice(
-            x.mlir_data;
+            Reactant.TracedUtils.get_mlir_data(x);
             result_0=mlir_type(TracedRArray{T,N}, rsize),
             start_indices=MLIR.IR.DenseArrayAttribute(start_indices),
             limit_indices=MLIR.IR.DenseArrayAttribute(limit_indices),
@@ -826,8 +868,8 @@ end
 ) where {T,N}
     res = MLIR.IR.result(
         stablehlo.complex(
-            real.mlir_data,
-            imag.mlir_data;
+            Reactant.TracedUtils.get_mlir_data(real),
+            Reactant.TracedUtils.get_mlir_data(imag);
             result=mlir_type(TracedRArray{Complex{T},N}, size(real)),
             location,
         ),
@@ -842,8 +884,8 @@ end
 ) where {T}
     res = MLIR.IR.result(
         stablehlo.complex(
-            real.mlir_data,
-            imag.mlir_data;
+            Reactant.TracedUtils.get_mlir_data(real),
+            Reactant.TracedUtils.get_mlir_data(imag);
             result=mlir_type(TracedRArray{Complex{T},0}, ()),
             location,
         ),
@@ -856,7 +898,9 @@ end
 ) where {T,N}
     res = MLIR.IR.result(
         stablehlo.real(
-            x.mlir_data; result=mlir_type(TracedRArray{Base.real(T),N}, size(x)), location
+            Reactant.TracedUtils.get_mlir_data(x);
+            result=mlir_type(TracedRArray{Base.real(T),N}, size(x)),
+            location,
         ),
     )
     return TracedRArray{Base.real(T),N}((), res, size(x))
@@ -867,7 +911,9 @@ end
 ) where {T}
     res = MLIR.IR.result(
         stablehlo.real(
-            x.mlir_data; result=mlir_type(TracedRArray{Base.real(T),0}, ()), location
+            Reactant.TracedUtils.get_mlir_data(x);
+            result=mlir_type(TracedRArray{Base.real(T),0}, ()),
+            location,
         ),
     )
     return TracedRNumber{Base.real(T)}((), res)
@@ -878,7 +924,9 @@ end
 ) where {T,N}
     res = MLIR.IR.result(
         stablehlo.imag(
-            x.mlir_data; result=mlir_type(TracedRArray{Base.real(T),N}, size(x)), location
+            Reactant.TracedUtils.get_mlir_data(x);
+            result=mlir_type(TracedRArray{Base.real(T),N}, size(x)),
+            location,
         ),
     )
     return TracedRArray{Base.real(T),N}((), res, size(x))
@@ -889,7 +937,9 @@ end
 ) where {T}
     res = MLIR.IR.result(
         stablehlo.imag(
-            x.mlir_data; result=mlir_type(TracedRArray{Base.real(T),0}, ()), location
+            Reactant.TracedUtils.get_mlir_data(x);
+            result=mlir_type(TracedRArray{Base.real(T),0}, ()),
+            location,
         ),
     )
     return TracedRNumber{Base.real(T)}((), res)
@@ -902,7 +952,9 @@ function bitcast_convert(
 ) where {T,U,N}
     res = MLIR.IR.result(
         stablehlo.bitcast_convert(
-            x.mlir_data; result_0=mlir_type(TracedRArray{U,N}, size(x)), location
+            Reactant.TracedUtils.get_mlir_data(x);
+            result_0=mlir_type(TracedRArray{U,N}, size(x)),
+            location,
         ),
     )
     return TracedRArray{U,N}((), res, size(x))
@@ -915,7 +967,9 @@ end
 ) where {T,U}
     res = MLIR.IR.result(
         stablehlo.bitcast_convert(
-            x.mlir_data; result_0=mlir_type(TracedRArray{U,0}, ()), location
+            Reactant.TracedUtils.get_mlir_data(x);
+            result_0=mlir_type(TracedRArray{U,0}, ()),
+            location,
         ),
     )
     return TracedRNumber{U}((), res)
@@ -958,7 +1012,7 @@ end
 
     res = MLIR.IR.result(
         stablehlo.fft(
-            x.mlir_data;
+            Reactant.TracedUtils.get_mlir_data(x);
             result_0=mlir_type(TracedRArray{Tout,N}, rsize),
             fft_type=MLIR.API.stablehloFftTypeAttrGet(MLIR.IR.current_context(), type),
             fft_length=MLIR.IR.DenseArrayAttribute(length),
@@ -976,7 +1030,10 @@ end
     lower = MLIR.IR.Attribute(lower)
     res = MLIR.IR.result(
         stablehlo.cholesky(
-            x.mlir_data; result=mlir_type(TracedRArray{T,N}, size(x)), lower, location
+            Reactant.TracedUtils.get_mlir_data(x);
+            result=mlir_type(TracedRArray{T,N}, size(x)),
+            lower,
+            location,
         ),
     )
     return TracedRArray{T,N}((), res, size(x))
@@ -990,9 +1047,9 @@ end
 ) where {T,N}
     res = MLIR.IR.result(
         stablehlo.clamp(
-            min.mlir_data,
-            x.mlir_data,
-            max.mlir_data;
+            Reactant.TracedUtils.get_mlir_data(min),
+            Reactant.TracedUtils.get_mlir_data(x),
+            Reactant.TracedUtils.get_mlir_data(max);
             result=mlir_type(TracedRArray{T,N}, size(x)),
             location,
         ),
@@ -1008,9 +1065,9 @@ end
 ) where {T}
     res = MLIR.IR.result(
         stablehlo.clamp(
-            min.mlir_data,
-            x.mlir_data,
-            max.mlir_data;
+            Reactant.TracedUtils.get_mlir_data(min),
+            Reactant.TracedUtils.get_mlir_data(x),
+            Reactant.TracedUtils.get_mlir_data(max);
             result=mlir_type(TracedRArray{T,0}, ()),
             location,
         ),
@@ -1080,8 +1137,8 @@ end
     end
 
     conv = MLIR.Dialects.stablehlo.convolution(
-        lhs.mlir_data,
-        rhs.mlir_data;
+        Reactant.TracedUtils.get_mlir_data(lhs),
+        Reactant.TracedUtils.get_mlir_data(rhs);
         result_0=MLIR.IR.TensorType(result_size, MLIR.IR.Type(T)),
         window_strides,
         padding=MLIR.IR.DenseElementsAttribute(padding'),
@@ -1214,8 +1271,8 @@ Base.@nospecializeinfer @noinline function dot_general(
 
     res = MLIR.IR.result(
         stablehlo.dot_general(
-            lhs.mlir_data,
-            rhs.mlir_data,
+            Reactant.TracedUtils.get_mlir_data(lhs),
+            Reactant.TracedUtils.get_mlir_data(rhs),
             MLIR.IR.Value[];
             result_0=mlir_type(TracedRArray{resT,length(ressize)}, ressize),
             dot_dimension_numbers,
@@ -1254,7 +1311,7 @@ end
     operands::Union{TracedRNumber,TracedRArray}...;
     location=mlir_stacktrace("optimization_barrier", @__FILE__, @__LINE__),
 )
-    values = [operand.mlir_data for operand in operands]
+    values = [Reactant.TracedUtils.get_mlir_data(operand) for operand in operands]
     op = stablehlo.optimization_barrier(values; location)
     return Tuple(
         map(enumerate(operands)) do (i, operand)
@@ -1277,7 +1334,7 @@ end
     config="",
     location=mlir_stacktrace("outfeed", @__FILE__, @__LINE__),
 )
-    values = [operand.mlir_data for operand in operands]
+    values = [Reactant.TracedUtils.get_mlir_data(operand) for operand in operands]
     outfeed_config = MLIR.IR.Attribute(config)
     res = MLIR.IR.result(
         stablehlo.outfeed(values, token.mlir_data; outfeed_config, location)
@@ -1293,7 +1350,7 @@ end
     is_host_transfer=nothing,
     location=mlir_stacktrace("send", @__FILE__, @__LINE__),
 )
-    values = [operand.mlir_data for operand in operands]
+    values = [Reactant.TracedUtils.get_mlir_data(operand) for operand in operands]
     channel_handle = MLIR.API.stablehloChannelHandleGet(
         MLIR.IR.current_context(), channel_id, channel_type
     )
@@ -1356,7 +1413,7 @@ function broadcast_in_dim(
 
     res = MLIR.IR.result(
         stablehlo.broadcast_in_dim(
-            x.mlir_data;
+            Reactant.TracedUtils.get_mlir_data(x);
             result_0=MLIR.IR.TensorType(result_size, MLIR.IR.Type(T)),
             broadcast_dimensions=MLIR.IR.DenseArrayAttribute(dims .- 1),
             location,
@@ -1375,7 +1432,7 @@ function broadcast_in_dim(
 
     res = MLIR.IR.result(
         stablehlo.broadcast_in_dim(
-            x.mlir_data;
+            Reactant.TracedUtils.get_mlir_data(x);
             result_0=MLIR.IR.TensorType(result_size, MLIR.IR.Type(T)),
             broadcast_dimensions=MLIR.IR.DenseArrayAttribute(dims .- 1),
             location,
@@ -1432,7 +1489,7 @@ end
     is_stable = MLIR.IR.Attribute(is_stable)
 
     op = stablehlo.sort(
-        [x.mlir_data for x in xs];
+        [Reactant.TracedUtils.get_mlir_data(x) for x in xs];
         result_0=[mlir_type(typeof(x), size(x)) for x in xs],
         dimension,
         is_stable,
@@ -1501,7 +1558,12 @@ end
     result_shape[dimension] = k
 
     out = stablehlo.custom_call(
-        [x.mlir_data, iota_arg.mlir_data, init_val.mlir_data, init_arg.mlir_data];
+        [
+            Reactant.TracedUtils.get_mlir_data(x),
+            Reactant.TracedUtils.get_mlir_data(iota_arg),
+            Reactant.TracedUtils.get_mlir_data(init_val),
+            Reactant.TracedUtils.get_mlir_data(init_arg),
+        ];
         result_0=[
             mlir_type(TracedRArray{T,N}, result_shape),
             mlir_type(TracedRArray{Int32,N}, result_shape),
@@ -1555,7 +1617,12 @@ end
     # debug option that used to force this is gone upstream and the raft path
     # is only taken for top_k ops declared unstable.
     op = chlo.top_k(
-        x.mlir_data; values, indices, k, is_stable=MLIR.IR.Attribute(is_stable), location
+        Reactant.TracedUtils.get_mlir_data(x);
+        values,
+        indices,
+        k,
+        is_stable=MLIR.IR.Attribute(is_stable),
+        location,
     )
     indices = add(
         TracedRArray{Int32,N}((), MLIR.IR.result(op, 2), rsize),
@@ -1642,7 +1709,7 @@ end
 ) where {T,N}
     res = MLIR.IR.result(
         stablehlo.reverse(
-            x.mlir_data;
+            Reactant.TracedUtils.get_mlir_data(x);
             result=mlir_type(TracedRArray{T,N}, size(x)),
             dimensions=MLIR.IR.DenseArrayAttribute(collect(Int64, dimensions .- 1)),
             location,
@@ -1706,7 +1773,11 @@ with the following fields:
         MLIR.IR.current_context(), algorithm
     )
     op = stablehlo.rng_bit_generator(
-        seed.mlir_data; output, output_state, rng_algorithm, location
+        Reactant.TracedUtils.get_mlir_data(seed);
+        output,
+        output_state,
+        rng_algorithm,
+        location,
     )
     return (;
         output_state=TracedRArray{UInt64,1}((), MLIR.IR.result(op, 1), size(seed)),
@@ -1886,7 +1957,9 @@ end
     results::Union{TracedRArray,TracedRNumber}...;
     location=mlir_stacktrace("return_", @__FILE__, @__LINE__),
 )
-    return stablehlo.return_([x.mlir_data for x in results]; location)
+    return stablehlo.return_(
+        [Reactant.TracedUtils.get_mlir_data(x) for x in results]; location
+    )
 end
 
 # control flow ops
@@ -1901,9 +1974,9 @@ end
 
     res = MLIR.IR.result(
         stablehlo.select(
-            pred.mlir_data,
-            on_true.mlir_data,
-            on_false.mlir_data;
+            Reactant.TracedUtils.get_mlir_data(pred),
+            Reactant.TracedUtils.get_mlir_data(on_true),
+            Reactant.TracedUtils.get_mlir_data(on_false);
             result=mlir_type(TracedRArray{T,N}, size(on_true)),
             location,
         ),
@@ -1919,9 +1992,9 @@ end
 ) where {T}
     res = MLIR.IR.result(
         stablehlo.select(
-            pred.mlir_data,
-            on_true.mlir_data,
-            on_false.mlir_data;
+            Reactant.TracedUtils.get_mlir_data(pred),
+            Reactant.TracedUtils.get_mlir_data(on_true),
+            Reactant.TracedUtils.get_mlir_data(on_false);
             result=mlir_type(TracedRArray{T,0}, ()),
             location,
         ),
@@ -1942,8 +2015,8 @@ end
 
     res = MLIR.IR.result(
         stablehlo.compare(
-            lhs.mlir_data,
-            rhs.mlir_data;
+            Reactant.TracedUtils.get_mlir_data(lhs),
+            Reactant.TracedUtils.get_mlir_data(rhs);
             comparison_direction=MLIR.API.stablehloComparisonDirectionAttrGet(
                 MLIR.IR.current_context(), comparison_direction
             ),
@@ -1967,7 +2040,9 @@ end
         (),
         MLIR.IR.result(
             stablehlo.convert(
-                x.mlir_data; result=mlir_type(TracedRArray{T,N}, size(x)), location
+                Reactant.TracedUtils.get_mlir_data(x);
+                result=mlir_type(TracedRArray{T,N}, size(x)),
+                location,
             ),
         ),
         size(x),
@@ -1982,7 +2057,11 @@ end
     return TracedRNumber{T}(
         (),
         MLIR.IR.result(
-            stablehlo.convert(x.mlir_data; result=mlir_type(TracedRNumber{T}), location)
+            stablehlo.convert(
+                Reactant.TracedUtils.get_mlir_data(x);
+                result=mlir_type(TracedRNumber{T}),
+                location,
+            ),
         ),
     )
 end
@@ -2267,11 +2346,11 @@ end
     )
     #! format: on
 
-    dest_values = [d.mlir_data for d in dest]
-    update_values = [u.mlir_data for u in updates]
+    dest_values = [Reactant.TracedUtils.get_mlir_data(d) for d in dest]
+    update_values = [Reactant.TracedUtils.get_mlir_data(u) for u in updates]
     scatter_op = stablehlo.scatter(
         dest_values,
-        scatter_indices.mlir_data,
+        Reactant.TracedUtils.get_mlir_data(scatter_indices),
         update_values;
         update_computation,
         scatter_dimension_numbers,
@@ -2362,8 +2441,8 @@ end
     return TracedRArray{T}(
         MLIR.IR.result(
             MLIR.Dialects.stablehlo.gather(
-                src.mlir_data,
-                gather_indices.mlir_data;
+                Reactant.TracedUtils.get_mlir_data(src),
+                Reactant.TracedUtils.get_mlir_data(gather_indices);
                 dimension_numbers,
                 slice_sizes,
                 indices_are_sorted,
@@ -2889,7 +2968,7 @@ end
 
     @assert length(all_paths) == length(result_types) + length(both_missing)
     if_compiled = MLIR.Dialects.stablehlo.if_(
-        cond.mlir_data;
+        Reactant.TracedUtils.get_mlir_data(cond);
         true_branch=tb_region,
         false_branch=fb_region,
         result_0=result_types,
@@ -3274,7 +3353,10 @@ result = Ops.case(
 
     # Create the case operation
     case_op = MLIR.Dialects.stablehlo.case(
-        index.mlir_data; branches=branch_regions, result_0=result_types, location
+        Reactant.TracedUtils.get_mlir_data(index);
+        branches=branch_regions,
+        result_0=result_types,
+        location,
     )
 
     # Use the first branch's traced results as a template
@@ -3354,9 +3436,9 @@ end
     for (_, v) in seen_cache
         v isa Reactant.TracedType || continue
         push!(linear_args, v)
-        push!(mlir_caller_args, v.mlir_data)
+        push!(mlir_caller_args, Reactant.TracedUtils.get_mlir_data(v))
         # make tracer inserted `()` into the path, here we remove it:
-        v.paths = v.paths[1:(end - 1)]
+        Reactant.TracedUtils.set_paths!(v, Reactant.TracedUtils.get_paths(v)[1:(end - 1)])
     end
 
     call_op = MLIR.Dialects.func.call(
@@ -3377,13 +3459,13 @@ end
 
     for r in seen_results
         if r isa TracedRNumber || r isa TracedRArray
-            r.paths = ()
+            Reactant.TracedUtils.set_paths!(r, ())
         end
     end
 
     for (i, res) in enumerate(linear_results)
         resv = MLIR.IR.result(call_op, i)
-        for path in res.paths
+        for path in Reactant.TracedUtils.get_paths(res)
             if length(path) == 0
                 continue
             end
@@ -3555,7 +3637,9 @@ Produces a [`Reactant.MLIR.Dialects.sdy.sharding_constraint`](@ref) operation wi
 
     resharded_value = MLIR.IR.result(
         MLIR.Dialects.sdy.sharding_constraint(
-            input.mlir_data; sharding=tensor_sharding_attr, location
+            Reactant.TracedUtils.get_mlir_data(input);
+            sharding=tensor_sharding_attr,
+            location,
         ),
         1,
     )
@@ -3680,8 +3764,8 @@ end
     reduced_shape = Tuple(deleteat!(collect(Int64, size(xs[1])), dimensions))
 
     op = stablehlo.reduce(
-        [x.mlir_data for x in xs],
-        [init_value.mlir_data for init_value in init_values];
+        [Reactant.TracedUtils.get_mlir_data(x) for x in xs],
+        [Reactant.TracedUtils.get_mlir_data(init_value) for init_value in init_values];
         result_0=[
             mlir_type(
                 TracedRArray{unwrapped_eltype(x),length(reduced_shape)}, reduced_shape
@@ -3728,12 +3812,14 @@ function standardize_start_indices(
 ) where {T,N}
     @assert length(start_indices) == N
     return MLIR.IR.Value[
-        standardize_start_index(
-            size(operand, i),
-            update === nothing ? nothing : size(update, i),
-            start_indices[i],
-            i,
-        ).mlir_data for i in 1:N
+        Reactant.TracedUtils.get_mlir_data(
+            standardize_start_index(
+                size(operand, i),
+                update === nothing ? nothing : size(update, i),
+                start_indices[i],
+                i,
+            ),
+        ) for i in 1:N
     ]
 end
 
@@ -3745,8 +3831,8 @@ end
 ) where {T,N}
     res = MLIR.IR.result(
         stablehlo.dynamic_update_slice(
-            operand.mlir_data,
-            update.mlir_data,
+            Reactant.TracedUtils.get_mlir_data(operand),
+            Reactant.TracedUtils.get_mlir_data(update),
             standardize_start_indices(operand, update, start_indices);
             location,
         ),
@@ -3763,7 +3849,7 @@ end
 ) where {T,N}
     res = MLIR.IR.result(
         stablehlo.dynamic_slice(
-            operand.mlir_data,
+            Reactant.TracedUtils.get_mlir_data(operand),
             standardize_start_indices(operand, nothing, start_indices);
             slice_sizes=collect(Int64, slice_sizes),
             location,
@@ -3876,7 +3962,7 @@ end
     location=mlir_stacktrace("batch", @__FILE__, @__LINE__),
 )
     op = MLIR.Dialects.enzyme.batch(
-        [i isa TracedRArray ? i.mlir_data : i for i in inputs];
+        [i isa TracedRArray ? Reactant.TracedUtils.get_mlir_data(i) : i for i in inputs];
         outputs=output_types,
         fn=MLIR.IR.FlatSymbolRefAttribute(
             String(Reactant.TracedUtils.get_attribute_by_name(fn, "sym_name"))
@@ -3940,8 +4026,8 @@ function triangular_solve(
 
     res = MLIR.IR.result(
         MLIR.Dialects.stablehlo.triangular_solve(
-            a.mlir_data,
-            b.mlir_data;
+            Reactant.TracedUtils.get_mlir_data(a),
+            Reactant.TracedUtils.get_mlir_data(b);
             left_side=left_side,
             lower=lower,
             transpose_a=transpose_attr,
@@ -3978,7 +4064,7 @@ Compute the row maximum pivoted LU factorization of `x` and return the factors `
     info_shape = batch_shape
 
     op = enzymexla.linalg_lu(
-        x.mlir_data;
+        Reactant.TracedUtils.get_mlir_data(x);
         output=MLIR.IR.TensorType(output_shape, MLIR.IR.Type(unwrapped_eltype(T))),
         pivots=MLIR.IR.TensorType(pivots_shape, MLIR.IR.Type(pT)),
         permutation=MLIR.IR.TensorType(permutation_shape, MLIR.IR.Type(pT)),
@@ -4017,7 +4103,7 @@ end
     info_size = batch_sizes
 
     svd_op = enzymexla.linalg_svd(
-        x.mlir_data;
+        Reactant.TracedUtils.get_mlir_data(x);
         U=mlir_type(TracedRArray{T,N}, U_size),
         S=mlir_type(TracedRArray{Base.real(T),N - 1}, S_size),
         Vt=mlir_type(TracedRArray{T,N}, Vt_size),
@@ -4075,10 +4161,10 @@ the batch shape `[...]` and is non-zero for the systems that could not be solved
     info_size = size(b)[1:(end - 2)]
 
     op = enzymexla.linalg_tridiagonal_solve(
-        dl.mlir_data,
-        d.mlir_data,
-        du.mlir_data,
-        b.mlir_data;
+        Reactant.TracedUtils.get_mlir_data(dl),
+        Reactant.TracedUtils.get_mlir_data(d),
+        Reactant.TracedUtils.get_mlir_data(du),
+        Reactant.TracedUtils.get_mlir_data(b);
         X=mlir_type(TracedRArray{T,M}, size(b)),
         info=mlir_type(TracedRArray{iT,M - 2}, info_size),
         location,
@@ -4118,8 +4204,8 @@ end
         N
 
     reduction = stablehlo.reduce_window(
-        [inp.mlir_data for inp in inputs],
-        [init.mlir_data for init in init_values];
+        [Reactant.TracedUtils.get_mlir_data(inp) for inp in inputs],
+        [Reactant.TracedUtils.get_mlir_data(init) for init in init_values];
         result_0=[
             mlir_type(TracedRArray{T,length(output_shape)}, output_shape) for
             _ in 1:length(inputs)
@@ -4169,11 +4255,11 @@ end
         (),
         MLIR.IR.result(
             stablehlo.batch_norm_inference(
-                operand.mlir_data,
-                scale.mlir_data,
-                offset.mlir_data,
-                mean.mlir_data,
-                variance.mlir_data;
+                Reactant.TracedUtils.get_mlir_data(operand),
+                Reactant.TracedUtils.get_mlir_data(scale),
+                Reactant.TracedUtils.get_mlir_data(offset),
+                Reactant.TracedUtils.get_mlir_data(mean),
+                Reactant.TracedUtils.get_mlir_data(variance);
                 epsilon=Float32(epsilon),
                 feature_index=feature_index - 1,
                 location,
@@ -4207,9 +4293,9 @@ end
     end
 
     batch_norm_train_op = stablehlo.batch_norm_training(
-        operand.mlir_data,
-        scale.mlir_data,
-        offset.mlir_data;
+        Reactant.TracedUtils.get_mlir_data(operand),
+        Reactant.TracedUtils.get_mlir_data(scale),
+        Reactant.TracedUtils.get_mlir_data(offset);
         epsilon=Float32(epsilon),
         feature_index=feature_index - 1,
         location,
@@ -4245,11 +4331,11 @@ end
     end
 
     batch_norm_grad_op = stablehlo.batch_norm_grad(
-        operand.mlir_data,
-        scale.mlir_data,
-        mean.mlir_data,
-        variance.mlir_data,
-        grad_output.mlir_data;
+        Reactant.TracedUtils.get_mlir_data(operand),
+        Reactant.TracedUtils.get_mlir_data(scale),
+        Reactant.TracedUtils.get_mlir_data(mean),
+        Reactant.TracedUtils.get_mlir_data(variance),
+        Reactant.TracedUtils.get_mlir_data(grad_output);
         epsilon=Float32(epsilon),
         feature_index=feature_index - 1,
         location,
@@ -4271,7 +4357,10 @@ end
     location=mlir_stacktrace("ignore_derivatives", @__FILE__, @__LINE__),
 )
     res = MLIR.IR.result(
-        enzyme.ignore_derivatives(input.mlir_data; output=mlir_type(input), location), 1
+        enzyme.ignore_derivatives(
+            Reactant.TracedUtils.get_mlir_data(input); output=mlir_type(input), location
+        ),
+        1,
     )
 
     if input isa TracedRArray
@@ -4288,7 +4377,7 @@ end
 )
     res = MLIR.IR.result(
         enzymexla.math_gelu(
-            x.mlir_data;
+            Reactant.TracedUtils.get_mlir_data(x);
             gelu_approximation=MLIR.API.enzymexlaGeluApproximationAttrGet(
                 MLIR.IR.current_context(), GELU_APPROXIMATION_MAP[approximation]
             ),
@@ -4323,7 +4412,14 @@ end
     return TracedRArray{T,N}(
         (),
         MLIR.IR.result(
-            enzymexla.wrap(input.mlir_data; lhs, rhs, dimension=dimension - 1, location), 1
+            enzymexla.wrap(
+                Reactant.TracedUtils.get_mlir_data(input);
+                lhs,
+                rhs,
+                dimension=dimension - 1,
+                location,
+            ),
+            1,
         ),
         sz,
     )
@@ -4346,7 +4442,13 @@ end
     return TracedRArray{T,N}(
         (),
         MLIR.IR.result(
-            enzymexla.extend(input.mlir_data; lhs, rhs, dimension=dimension - 1, location),
+            enzymexla.extend(
+                Reactant.TracedUtils.get_mlir_data(input);
+                lhs,
+                rhs,
+                dimension=dimension - 1,
+                location,
+            ),
             1,
         ),
         sz,
@@ -4366,7 +4468,7 @@ end
         (),
         MLIR.IR.result(
             enzymexla.rotate(
-                input.mlir_data;
+                Reactant.TracedUtils.get_mlir_data(input);
                 amount=Int32(amount),
                 dimension=Int32(dimension - 1),
                 location,
@@ -4391,10 +4493,10 @@ end
 
     res = MLIR.IR.result(
         enzymexla.blas_syrk(
-            A.mlir_data,
-            C.mlir_data,
-            constant(alpha; location).mlir_data,
-            constant(beta; location).mlir_data;
+            Reactant.TracedUtils.get_mlir_data(A),
+            Reactant.TracedUtils.get_mlir_data(C),
+            Reactant.TracedUtils.get_mlir_data(constant(alpha; location)),
+            Reactant.TracedUtils.get_mlir_data(constant(beta; location));
             uplo=uplo_attr,
             output_uplo=uplo_attr,
             transpose=MLIR.API.enzymexlaLapackTransposeAttrGet(
@@ -4442,7 +4544,9 @@ end
     for input in inputs
         if !haskey(cache, input)
             cache[input] = group_id
-            MLIR.Dialects.sdy.sharding_group(input.mlir_data; group_id=group_id, location)
+            MLIR.Dialects.sdy.sharding_group(
+                Reactant.TracedUtils.get_mlir_data(input); group_id=group_id, location
+            )
         end
     end
 
@@ -4657,7 +4761,7 @@ function julia_callback(
     callback_ptr_int = Int64(UInt(callback_ptr))
 
     # Build MLIR input values
-    input_values = MLIR.IR.Value[arg.mlir_data for arg in args]
+    input_values = MLIR.IR.Value[Reactant.TracedUtils.get_mlir_data(arg) for arg in args]
 
     # Build MLIR result types
     result_types = MLIR.IR.Type[]
@@ -4747,19 +4851,29 @@ end
     q_t = transpose(query, [4, 3, 2, 1]; location)
     k_t = transpose(key, [4, 3, 2, 1]; location)
     v_t = transpose(value, [4, 3, 2, 1]; location)
-    bias_t = bias === nothing ? nothing : transpose(bias, [4, 3, 2, 1]; location).mlir_data
-    mask_t = mask === nothing ? nothing : transpose(mask, [4, 3, 2, 1]; location).mlir_data
-    q_len_v = q_lengths === nothing ? nothing : q_lengths.mlir_data
-    kv_len_v = kv_lengths === nothing ? nothing : kv_lengths.mlir_data
+    bias_t = if bias === nothing
+        nothing
+    else
+        Reactant.TracedUtils.get_mlir_data(transpose(bias, [4, 3, 2, 1]; location))
+    end
+    mask_t = if mask === nothing
+        nothing
+    else
+        Reactant.TracedUtils.get_mlir_data(transpose(mask, [4, 3, 2, 1]; location))
+    end
+    q_len_v =
+        q_lengths === nothing ? nothing : Reactant.TracedUtils.get_mlir_data(q_lengths)
+    kv_len_v =
+        kv_lengths === nothing ? nothing : Reactant.TracedUtils.get_mlir_data(kv_lengths)
 
     LseT = T <: Union{Float16,Reactant.BFloat16} ? Float32 : T
     out_btnh_shape = (B, T_len, N_q, D_v)
     lse_bnt_shape = (B, N_q, T_len)
 
     op = enzymexla.ml_attention(
-        q_t.mlir_data,
-        k_t.mlir_data,
-        v_t.mlir_data,
+        Reactant.TracedUtils.get_mlir_data(q_t),
+        Reactant.TracedUtils.get_mlir_data(k_t),
+        Reactant.TracedUtils.get_mlir_data(v_t),
         bias_t;
         mask=mask_t,
         q_lengths=q_len_v,
@@ -4803,18 +4917,24 @@ end
     lse_t = transpose(lse, [3, 2, 1]; location)
     dout_t = transpose(d_output, [4, 3, 2, 1]; location)
     bias_t = bias === nothing ? nothing : transpose(bias, [4, 3, 2, 1]; location)
-    mask_t = mask === nothing ? nothing : transpose(mask, [4, 3, 2, 1]; location).mlir_data
-    q_len_v = q_lengths === nothing ? nothing : q_lengths.mlir_data
-    kv_len_v = kv_lengths === nothing ? nothing : kv_lengths.mlir_data
+    mask_t = if mask === nothing
+        nothing
+    else
+        Reactant.TracedUtils.get_mlir_data(transpose(mask, [4, 3, 2, 1]; location))
+    end
+    q_len_v =
+        q_lengths === nothing ? nothing : Reactant.TracedUtils.get_mlir_data(q_lengths)
+    kv_len_v =
+        kv_lengths === nothing ? nothing : Reactant.TracedUtils.get_mlir_data(kv_lengths)
 
     op = enzymexla.ml_attention_grad(
-        q_t.mlir_data,
-        k_t.mlir_data,
-        v_t.mlir_data,
-        out_t.mlir_data,
-        lse_t.mlir_data,
-        dout_t.mlir_data,
-        bias_t === nothing ? nothing : bias_t.mlir_data;
+        Reactant.TracedUtils.get_mlir_data(q_t),
+        Reactant.TracedUtils.get_mlir_data(k_t),
+        Reactant.TracedUtils.get_mlir_data(v_t),
+        Reactant.TracedUtils.get_mlir_data(out_t),
+        Reactant.TracedUtils.get_mlir_data(lse_t),
+        Reactant.TracedUtils.get_mlir_data(dout_t),
+        bias_t === nothing ? nothing : Reactant.TracedUtils.get_mlir_data(bias_t);
         mask=mask_t,
         q_lengths=q_len_v,
         kv_lengths=kv_len_v,

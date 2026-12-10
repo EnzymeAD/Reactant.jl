@@ -58,7 +58,7 @@ Base.elsize(::Type{<:AbstractConcreteNumber{T}}) where {T} = sizeof(T)
 Base.elsize(::Type{<:AbstractConcreteArray{T}}) where {T} = sizeof(T)
 
 function repath(x::TracedRNumber{T}, paths) where {T}
-    return TracedRNumber{T}(paths, x.mlir_data)
+    return TracedRNumber{T}(paths, TracedUtils.get_mlir_data(x))
 end
 
 @leaf TracedRNumber
@@ -89,7 +89,7 @@ mutable struct TracedRArray{T,N} <: RArray{TracedRNumber{T},N}
 end
 
 function repath(x::TracedRArray{T,N}, paths) where {T,N}
-    return TracedRArray{T,N}(paths, x.mlir_data, x.shape)
+    return TracedRArray{T,N}(paths, TracedUtils.get_mlir_data(x), x.shape)
 end
 
 @leaf TracedRArray
