@@ -131,14 +131,10 @@ end
     seen = Reactant.OrderedIdDict()
     Reactant.make_tracer(seen, (f, res), (gensym(:nccl_group),), Reactant.NoStopTracedTrack)
     escaping = [
-        x for
-        x in values(seen) if x isa Union{TracedRArray,TracedRNumber,TracedCommunicator} &&
-        IR.is_op_res(get_mlir_data(x)) &&
-        IR.block(IR.op_owner(get_mlir_data(x))) == block
+        x for x in values(seen) if x isa Union{TracedRArray,TracedRNumber} &&
+            IR.is_op_res(get_mlir_data(x)) &&
+            IR.block(IR.op_owner(get_mlir_data(x))) == block
     ]
-    if any(x -> x isa TracedCommunicator, escaping)
-        error("NCCL communicators created inside `NCCL.group` cannot be used outside of it")
-    end
 
     MLIR.IR.@with_block block comm.nccl_yield(
         IR.Value[get_mlir_data(x) for x in escaping]; location
