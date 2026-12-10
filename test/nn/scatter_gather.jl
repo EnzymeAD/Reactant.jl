@@ -507,6 +507,93 @@ end
     end
 end
 
+@testset "scatter 32bit indexing" begin
+    x = Reactant.TestUtils.construct_test_array(Float32, 10, 32)
+    x_ra = Reactant.to_rarray(x)
+
+    idxs = Int32.(mod1.(collect(1:32), 10))
+    idxs_ra = Reactant.to_rarray(idxs)
+
+    scatter_add(x, idxs) = NNlib.scatter(+, x, idxs; dstsize=(10, 10))
+
+    @test @jit(scatter_add(x_ra, idxs_ra)) ≈ scatter_add(x, idxs)
+    hlo = repr(@code_hlo(scatter_add(x_ra, idxs_ra)))
+    @test @filecheck begin
+        @check_not "i64>"
+        hlo
+    end
+    @test occursin("tensor<1x32xi32>", hlo)
+end
+
+@testset "gather/scatter index eltype $Ti" for Ti in (Int64, Int32)
+    # every destination but the last is addressed, some of them repeatedly
+    idx = Ti[4, 2, 4, 1, 5, 2, 4]
+    idx_ra = Reactant.to_rarray(idx)
+    x = Reactant.TestUtils.construct_test_array(Float32, 3, 7)
+
+    @testset "scatter $op, $name src" for op in (+, -, *, max, mean),
+        (name, src, dstsize) in (("vector", x[1, :], (6,)), ("matrix", x, (3, 6)))
+
+        src_ra = Reactant.to_rarray(src)
+
+        scatter_sized(src, idx) = NNlib.scatter(op, src, idx; dstsize)
+        expected = scatter_sized(src, idx)
+        @test @jit(scatter_sized(src_ra, idx_ra)) ≈ expected
+        @test @jit(scatter_sized(src_ra, idx)) ≈ expected
+
+        scatter_inferred(src, idx) = NNlib.scatter(op, src, idx)
+        @test @jit(scatter_inferred(src_ra, idx)) ≈ scatter_inferred(src, idx)
+
+        dst = Reactant.TestUtils.construct_test_array(Float32, dstsize...)
+        expected = NNlib.scatter!(op, copy(dst), src, idx)
+        dst_ra = Reactant.to_rarray(dst)
+        @test @jit(NNlib.scatter!(op, dst_ra, src_ra, idx_ra)) ≈ expected
+        @test dst_ra ≈ expected
+        @test @jit(NNlib.scatter!(op, Reactant.to_rarray(dst), src_ra, idx)) ≈ expected
+    end
+
+    @testset "gather, $name src" for (name, src) in (("vector", x[1, :]), ("matrix", x))
+        src_ra = Reactant.to_rarray(src)
+        expected = NNlib.gather(src, idx)
+        @test @jit(NNlib.gather(src_ra, idx_ra)) ≈ expected
+        @test @jit(NNlib.gather(src_ra, idx)) ≈ expected
+
+        dst_ra = Reactant.to_rarray(zero(expected))
+        @test @jit(NNlib.gather!(dst_ra, src_ra, idx_ra)) ≈ expected
+        @test dst_ra ≈ expected
+    end
+
+    @testset "tuple index" begin
+        tidx = [(Ti(1), Ti(2)), (Ti(3), Ti(4)), (Ti(1), Ti(2))]
+        src = x[1, 1:3]
+        src_ra = Reactant.to_rarray(src)
+
+        @test @jit(NNlib.scatter(+, src_ra, tidx; dstsize=(3, 5))) ≈
+            NNlib.scatter(+, src, tidx; dstsize=(3, 5))
+        @test @jit(NNlib.gather(Reactant.to_rarray(x), tidx)) ≈ NNlib.gather(x, tidx)
+    end
+end
+
+@testset "scatter gradient with Int32 indices" begin
+    dst = Reactant.TestUtils.construct_test_array(Float32, 2, 4)
+    src = Reactant.TestUtils.construct_test_array(Float32, 2, 5)
+    idx = Int32[4, 2, 1, 4, 3]
+
+    sumsq_scatter(dst, src, idx) = sum(abs2, NNlib.scatter!(+, dst, src, idx))
+
+    grads = @jit Enzyme.gradient(
+        Enzyme.Reverse,
+        Const(sumsq_scatter),
+        Reactant.to_rarray(dst),
+        Reactant.to_rarray(src),
+        Reactant.to_rarray(idx),
+    )
+    res = NNlib.scatter!(+, copy(dst), src, idx)
+    @test grads[1] ≈ 2 .* res
+    @test grads[2] ≈ 2 .* NNlib.gather(res, idx)
+    @test grads[3] === nothing
+end
+
 @testset "gather/scatter wrapped traced arrays" begin
     @testset "gather $name" for (name, wrap, idx) in (
         ("reshaped src", x -> reshape(x, 2, :), [1, 6, 3]),
