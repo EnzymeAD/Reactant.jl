@@ -374,8 +374,8 @@ function create_result(
     result_stores,
     path_to_shard_info,
     to_unreshard_results,
-    _unresharded_code::Vector{Expr},
-    _unresharded_arrays_cache,
+    unresharded_code::Vector{Expr},
+    unresharded_arrays_cache,
     used_shardinfo,
     result_cache,
     var_idx,
@@ -390,11 +390,28 @@ function create_result(
         delete!(result_stores, path)
         if path_to_shard_info !== nothing && haskey(path_to_shard_info, path)
             if haskey(to_unreshard_results, path)
-                error("TODO(#2234): Not yet Implemented.")
+                if !haskey(unresharded_arrays_cache, restore)
+                    unresharded_array_sym = gensym(:unresharded_array)
+                    push!(
+                        unresharded_code,
+                        :(
+                            $unresharded_array_sym = generate_unresharded_ifrt_array(
+                                $(restore),
+                                $(to_unreshard_results[path][1]),
+                                $(to_unreshard_results[path][2]),
+                                global_mesh,
+                            )
+                        ),
+                    )
+                    unresharded_arrays_cache[restore] = unresharded_array_sym
+                end
+                pop!(path_to_shard_info, path)
+                result = :(ConcreteIFRTNumber{$T}($(unresharded_arrays_cache[restore])))
+            else
+                sharding = pop!(path_to_shard_info, path)
+                push!(used_shardinfo, sharding)
+                result = :(ConcreteIFRTNumber{$T}($(restore), $sharding))
             end
-            sharding = pop!(path_to_shard_info, path)
-            push!(used_shardinfo, sharding)
-            result = :(ConcreteIFRTNumber{$T}($(restore), $sharding))
         else
             result = :(ConcreteIFRTNumber{$T}($restore))
         end
@@ -490,13 +507,15 @@ function create_result(
                     )
                     unresharded_arrays_cache[restore] = unresharded_array_sym
                 end
-                return :(ConcreteIFRTArray{$T,$N}(
+                pop!(path_to_shard_info, path)
+                result = :(ConcreteIFRTArray{$T,$N}(
                     $(unresharded_arrays_cache[restore]), $(tocopy.shape)
                 ))
+            else
+                sharding = pop!(path_to_shard_info, path)
+                push!(used_shardinfo, sharding)
+                result = :(ConcreteIFRTArray{$T,$N}($(restore), $(tocopy.shape), $sharding))
             end
-            sharding = pop!(path_to_shard_info, path)
-            push!(used_shardinfo, sharding)
-            result = :(ConcreteIFRTArray{$T,$N}($(restore), $(tocopy.shape), $sharding))
         else
             result = :(ConcreteIFRTArray{$T,$N}($(restore), $(tocopy.shape)))
         end
