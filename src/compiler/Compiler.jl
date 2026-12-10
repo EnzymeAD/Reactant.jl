@@ -349,6 +349,13 @@ function platform_pass_strings(
     return (; kern, jit, lower_enzymexla_passes)
 end
 
+# Profiler, dump and error key of the `:all`, `:kernelad` and `:after_enzyme` pipeline.
+function _main_pipeline_key(compile_options::CompileOptions)
+    compile_options.optimization_passes === :after_enzyme && return "after_enzyme"
+    compile_options.optimization_passes === :kernelad && return "kernelad"
+    return "all"
+end
+
 # The pass pipeline is independent of the model's Julia function and argument types.
 Base.@nospecializeinfer function compile_mlir!(
     mod,
@@ -538,6 +545,7 @@ Base.@nospecializeinfer function compile_mlir!(
         run_pass_pipeline!(mod, "raise-triton-custom-call", "raise_triton_custom_call")
     end
 
+    platform_lowering_pending = false
     if is_all || compile_options.optimization_passes === :after_enzyme
         raise_pass_list = String[kern, raise_passes]
         run_pass_pipeline!(
@@ -564,18 +572,14 @@ Base.@nospecializeinfer function compile_mlir!(
                         "enzyme-simplify-math", legalize_chlo_to_stablehlo..., opt_passes2
                     ],
                     compile_options.raise_first ? String[] : raise_pass_list,
-                    String[lower_enzymexla_passes, jit],
                 ),
                 ",",
             ),
-            if compile_options.optimization_passes === :after_enzyme
-                "after_enzyme"
-            elseif is_kernelad
-                "kernelad"
-            else
-                "all"
-            end,
+            _main_pipeline_key(compile_options),
         )
+        # The platform lowering that ends this pipeline runs below as its own pipeline.
+        # Its first pass is module-level, so the split leaves the pass order unchanged.
+        platform_lowering_pending = true
     elseif compile_options.optimization_passes === :before_kernel
         run_pass_pipeline!(
             mod,
@@ -829,6 +833,14 @@ Base.@nospecializeinfer function compile_mlir!(
         run_pass_pipeline!(mod, "enzyme-batch", "enzyme-batch")
     elseif compile_options.optimization_passes isa String
         run_pass_pipeline!(mod, compile_options.optimization_passes, "custom_pass")
+    end
+
+    if platform_lowering_pending
+        run_pass_pipeline!(
+            mod,
+            join([lower_enzymexla_passes, jit], ","),
+            _main_pipeline_key(compile_options),
+        )
     end
 
     if is_all && (
