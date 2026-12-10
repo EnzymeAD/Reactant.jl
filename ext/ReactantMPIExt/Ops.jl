@@ -149,18 +149,17 @@ end
     c_cast = builtin.unrealized_conversion_cast(
         IR.Value[get_mlir_data(c.data)]; outputs=IR.Type[mlir_type(TracedComm)], location
     )
-    type_request = mlir_type(TracedRequest)
+    type_requested = MLIR.API.enzymexlaCommMpiRequestedTypeGet(mlir_type(buf))
     op = comm.mpi_isend(
         get_mlir_data(buf),
         get_mlir_data(dest),
         get_mlir_data(tag),
         IR.result(c_cast);
-        aliasedBuffer=Reactant.Ops.mlir_type(buf),
-        request=type_request,
+        requested=type_requested,
         location,
     )
-    buf_alias = TracedRArray(IR.result(op, 1))
-    req = IR.result(op, 2)
+    buf_alias = TracedRArray(IR.result(op))
+    req = IR.result(op)
     tensor_type = IR.TensorType(Int[], IR.Type(RequestInt); location)
     cast_op = builtin.unrealized_conversion_cast(
         IR.Value[req]; outputs=IR.Type[tensor_type], location
@@ -199,17 +198,18 @@ end
     c_cast = builtin.unrealized_conversion_cast(
         IR.Value[get_mlir_data(c.data)]; outputs=IR.Type[mlir_type(TracedComm)], location
     )
+    type_requested = MLIR.API.enzymexlaCommMpiRequestedTypeGet(mlir_type(buf))
     op = comm.mpi_irecv(
         get_mlir_data(src),
         get_mlir_data(tag),
         IR.result(c_cast);
         buffer=mlir_type(buf),
-        request=mlir_type(TracedRequest),
+        requested=type_requested,
         location,
     )
-    set_mlir_data!(buf, IR.result(op, 1))
+    set_mlir_data!(buf, IR.result(op))
 
-    req = IR.result(op, 2)
+    req = IR.result(op)
     tensor_type = IR.TensorType(Int[], IR.Type(RequestInt); location)
     cast_op = builtin.unrealized_conversion_cast(
         IR.Value[req]; outputs=IR.Type[tensor_type], location
@@ -220,14 +220,14 @@ end
 @noinline function wait(
     request::TracedRequest; location=mlir_stacktrace("comm.mpi.wait", @__FILE__, @__LINE__)
 )
-    req_type = mlir_type(TracedRequest)
+    req_type = MLIR.API.enzymexlaCommMpiRequestedTypeGet(mlir_type(request.buffer))
     cast_op = builtin.unrealized_conversion_cast(
         IR.Value[get_mlir_data(request.data)]; outputs=IR.Type[req_type], location
     )
     req = IR.result(cast_op)
 
     buffer = get_mlir_data(request.buffer)
-    alias = comm.mpi_wait(req, buffer; aliasedBuffer=IR.type(buffer), location)
+    alias = comm.mpi_wait(req, buffer; buffer=IR.type(buffer), location)
     set_mlir_data!(request.buffer, IR.result(alias))
     return nothing
 end
@@ -236,8 +236,8 @@ end
     requests::AbstractVector{<:TracedRequest};
     location=mlir_stacktrace("comm.mpi.waitall", @__FILE__, @__LINE__),
 )
-    req_type = mlir_type(TracedRequest)
     reqs = map(requests) do request
+        req_type = MLIR.API.enzymexlaCommMpiRequestedTypeGet(mlir_type(request.buffer))
         cast_op = builtin.unrealized_conversion_cast(
             IR.Value[get_mlir_data(request.data)]; outputs=IR.Type[req_type], location
         )
