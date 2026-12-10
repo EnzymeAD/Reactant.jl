@@ -760,10 +760,9 @@ end
 #TODO: clean synthetic insertion in the tree
 
 #Specialization to run the custom pass to rewrite the JuliaIR (after type inference) to enable tracing of control-flow structures
-function CC.optimize(
+function auto_cf_optimize(
         interp::Reactant.ReactantInterp,
-        opt::CC.OptimizationState,
-        caller::CC.InferenceResult,
+        opt::CC.OptimizationState
     )
     analysis = get(get_meta(interp).analysis_map, mi_key(opt.linfo), nothing)
     standard_pipeline = isnothing(analysis) || isempty(analysis.tree)
@@ -776,12 +775,8 @@ function CC.optimize(
         )
     end
 
-    CC.ipo_dataflow_analysis!(interp, opt, ir, caller)
-    ir, _ = Reactant.rewrite_insts!(ir, interp)
-    CC.verify_ir(ir)
-    res = CC.finish(interp, opt, ir, caller)
     AUTO_CF_LOG[] && (standard_pipeline || @error "end custom optimizer: $(opt.linfo)")
-    return res
+    return ir
 end
 
 include("cf_runtime.jl")

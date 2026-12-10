@@ -1,3 +1,5 @@
+#Added results to support early return and break does not appear in the JuliaIR -> handle them using runtime ref const.
+# TODO: optimizer after autocf pass: set them to nothing
 const acf_signal_return = Ref{Union{Nothing, Reactant.TracedRNumber{Bool}}}(nothing)
 const acf_return = Ref{Union{Nothing, Any}}(nothing)
 
