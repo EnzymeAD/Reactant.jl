@@ -1,3 +1,7 @@
 [deps]
 ArgParse = "c7e460c6-2fb9-53a9-8c5b-16f535851c63"
 Preferences = "21216c6a-2e73-6563-6e65-726566657250"
+ROCm_Runtime = "3129f4d2-de71-4ff3-9833-76037e3ea355"
+
+[compat]
+ROCm_Runtime = "10"
