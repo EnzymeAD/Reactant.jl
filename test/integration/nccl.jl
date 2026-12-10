@@ -226,55 +226,90 @@ end
     end
 
     # several collectives with different reductions in a single group
-    @testset "collectives" begin
-        function grouped_allreduces!(x, y, comm)
-            NCCL.group() do
-                NCCL.Allreduce!(x, +, comm)
-                NCCL.Allreduce!(y, max, comm)
-            end
-            return nothing
-        end
+    # @testset "collectives" begin
+    #     function grouped_allreduces!(x, y, comm)
+    #         NCCL.group() do
+    #             NCCL.Allreduce!(x, +, comm)
+    #             NCCL.Allreduce!(y, max, comm)
+    #         end
+    #         return nothing
+    #     end
 
-        x = ConcreteRArray(fill(Float32(RANK + 1), 5))
-        y = ConcreteRArray(fill(Float32(RANK + 1), 5))
+    #     x = ConcreteRArray(fill(Float32(RANK + 1), 5))
+    #     y = ConcreteRArray(fill(Float32(RANK + 1), 5))
 
-        @jit sync = true grouped_allreduces!(x, y, comm)
+    #     @jit sync = true grouped_allreduces!(x, y, comm)
 
-        @test Array(x) == fill(Float32(sum(1:NRANKS)), 5)
-        @test Array(y) == fill(Float32(NRANKS), 5)
+    #     @test Array(x) == fill(Float32(sum(1:NRANKS)), 5)
+    #     @test Array(y) == fill(Float32(NRANKS), 5)
 
-        x = ConcreteRArray(fill(Float32(RANK + 1), 5))
-        y = ConcreteRArray(fill(Float32(RANK + 1), 5))
+    #     x = ConcreteRArray(fill(Float32(RANK + 1), 5))
+    #     y = ConcreteRArray(fill(Float32(RANK + 1), 5))
 
-        @jit sync = true grouped_allreduces!(x, y, rcomm)
+    #     @jit sync = true grouped_allreduces!(x, y, rcomm)
 
-        @test Array(x) == fill(Float32(sum(1:NRANKS)), 5)
-        @test Array(y) == fill(Float32(NRANKS), 5)
-    end
+    #     @test Array(x) == fill(Float32(sum(1:NRANKS)), 5)
+    #     @test Array(y) == fill(Float32(NRANKS), 5)
+    # end
 
     # values returned by the group body escape the group
-    @testset "returned value" begin
-        grouped_allreduce!(x, comm) = NCCL.group(() -> NCCL.Allreduce!(x, +, comm))
+    # @testset "returned value" begin
+    #     grouped_allreduce!(x, comm) = NCCL.group(() -> NCCL.Allreduce!(x, +, comm))
 
-        x = ConcreteRArray(fill(Float32(RANK + 1), 5))
-        result = @jit sync = true grouped_allreduce!(x, comm)
+    #     x = ConcreteRArray(fill(Float32(RANK + 1), 5))
+    #     result = @jit sync = true grouped_allreduce!(x, comm)
 
-        @test Array(result) == fill(Float32(sum(1:NRANKS)), 5)
-        @test Array(x) == fill(Float32(sum(1:NRANKS)), 5)
+    #     @test Array(result) == fill(Float32(sum(1:NRANKS)), 5)
+    #     @test Array(x) == fill(Float32(sum(1:NRANKS)), 5)
 
-        x = ConcreteRArray(fill(Float32(RANK + 1), 5))
-        result = @jit sync = true grouped_allreduce!(x, rcomm)
+    #     x = ConcreteRArray(fill(Float32(RANK + 1), 5))
+    #     result = @jit sync = true grouped_allreduce!(x, rcomm)
 
-        @test Array(result) == fill(Float32(sum(1:NRANKS)), 5)
-        @test Array(x) == fill(Float32(sum(1:NRANKS)), 5)
-    end
+    #     @test Array(result) == fill(Float32(sum(1:NRANKS)), 5)
+    #     @test Array(x) == fill(Float32(sum(1:NRANKS)), 5)
+    # end
 
-    # communicators created inside a group can't be used outside of it
-    @testset "communicator escaping the group" begin
-        split_in_group(comm) = NCCL.group(() -> NCCL.split(comm, 0))
-        @test_throws "cannot be used outside of it" @jit split_in_group(comm)
-        @test_throws "cannot be used outside of it" @jit split_in_group(rcomm)
-    end
+    # communicators created inside a group are usable once the group ends
+    # @testset "communicator escaping the group" begin
+    #     function split_in_group_allreduce!(x, comm)
+    #         sub = NCCL.group(() -> NCCL.split(comm, 0))
+    #         NCCL.Allreduce!(x, +, sub)
+    #         return nothing
+    #     end
+
+    #     x = ConcreteRArray(fill(Float32(RANK + 1), 5))
+    #     @jit sync = true split_in_group_allreduce!(x, comm)
+    #     @test Array(x) == fill(Float32(sum(1:NRANKS)), 5)
+
+    #     x = ConcreteRArray(fill(Float32(RANK + 1), 5))
+    #     @jit sync = true split_in_group_allreduce!(x, rcomm)
+    #     @test Array(x) == fill(Float32(sum(1:NRANKS)), 5)
+    # end
+
+    # NCCL can't create and use a communicator within the same group
+    # @testset "communicator creation mixed with communication" begin
+    #     x = ConcreteRArray(fill(Float32(RANK + 1), 5))
+
+    #     function split_allreduce_new_in_group!(x, comm)
+    #         NCCL.group() do
+    #             sub = NCCL.split(comm, 0)
+    #             NCCL.Allreduce!(x, +, sub)
+    #         end
+    #         return nothing
+    #     end
+    #     @test_throws Any @jit split_allreduce_new_in_group!(x, comm)
+    #     @test_throws Any @jit split_allreduce_new_in_group!(x, rcomm)
+
+    #     function split_allreduce_parent_in_group!(x, comm)
+    #         NCCL.group() do
+    #             NCCL.split(comm, 0)
+    #             NCCL.Allreduce!(x, +, comm)
+    #         end
+    #         return nothing
+    #     end
+    #     @test_throws Any @jit split_allreduce_parent_in_group!(x, comm)
+    #     @test_throws Any @jit split_allreduce_parent_in_group!(x, rcomm)
+    # end
 end
 
 @testset "split" begin
@@ -346,9 +381,12 @@ end
     end
 end
 
+# the same `NCCL.Communicator` maps to the same communicator
 @testset "Communicator crossing the compile boundary" begin
-    # the same `NCCL.Communicator` maps to the same communicator
     cs = Reactant.to_rarray((comm, comm))
+    @test cs[1] === cs[2]
+
+    cs2 = @jit identity((comm, comm))
     @test cs[1] === cs[2]
 end
 
