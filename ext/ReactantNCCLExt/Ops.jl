@@ -113,7 +113,9 @@ end
     return TracedRArray{T,N}((), IR.result(op), size(buf))
 end
 
-@noinline function group(f; location=mlir_stacktrace("comm.nccl.group", @__FILE__, @__LINE__))
+@noinline function group(
+    f; location=mlir_stacktrace("comm.nccl.group", @__FILE__, @__LINE__)
+)
     block = IR.Block()
     IR.activate(block)
     Reactant.Ops.activate_constant_context!(block)
@@ -129,7 +131,8 @@ end
     seen = Reactant.OrderedIdDict()
     Reactant.make_tracer(seen, (f, res), (gensym(:nccl_group),), Reactant.NoStopTracedTrack)
     escaping = [
-        x for x in values(seen) if x isa Union{TracedRArray,TracedRNumber,TracedCommunicator} &&
+        x for
+        x in values(seen) if x isa Union{TracedRArray,TracedRNumber,TracedCommunicator} &&
         IR.is_op_res(get_mlir_data(x)) &&
         IR.block(IR.op_owner(get_mlir_data(x))) == block
     ]
@@ -137,11 +140,15 @@ end
         error("NCCL communicators created inside `NCCL.group` cannot be used outside of it")
     end
 
-    MLIR.IR.@with_block block comm.nccl_yield(IR.Value[get_mlir_data(x) for x in escaping]; location)
+    MLIR.IR.@with_block block comm.nccl_yield(
+        IR.Value[get_mlir_data(x) for x in escaping]; location
+    )
 
     region = IR.Region()
     push!(region, block)
-    op = comm.nccl_group(; results=IR.Type[IR.type(get_mlir_data(x)) for x in escaping], region, location)
+    op = comm.nccl_group(;
+        results=IR.Type[IR.type(get_mlir_data(x)) for x in escaping], region, location
+    )
 
     for (i, x) in enumerate(escaping)
         set_mlir_data!(x, IR.result(op, i))

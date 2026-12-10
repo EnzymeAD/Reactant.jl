@@ -48,14 +48,16 @@ end
 end
 
 @reactant_overlay function NCCL.Recv!(recvbuf, comm; source::Integer, stream=nothing)
-    recvbuf isa TracedRArray || error("`recvbuf` in NCCL.Recv! must be a traced array when tracing")
+    recvbuf isa TracedRArray ||
+        error("`recvbuf` in NCCL.Recv! must be a traced array when tracing")
     isnothing(stream) || throw(ArgumentError("stream argument is not supported"))
     comm = materialize_nccl_comm(comm)
     return Ops.recv!(recvbuf, source, comm)
 end
 
 @reactant_overlay function NCCL.Allreduce!(sendbuf, recvbuf, op, comm; stream=nothing)
-    recvbuf isa TracedRArray || error("`recvbuf` in NCCL.Allreduce! must be a traced array when tracing")
+    recvbuf isa TracedRArray ||
+        error("`recvbuf` in NCCL.Allreduce! must be a traced array when tracing")
     isnothing(stream) || throw(ArgumentError("stream argument is not supported"))
     comm = materialize_nccl_comm(comm)
     sendbuf_traced = sendbuf isa TracedRArray ? sendbuf : Reactant.Ops.constant(sendbuf)
@@ -65,7 +67,8 @@ end
 end
 
 @reactant_overlay function NCCL.Allreduce!(sendrecvbuf, op, comm; stream=nothing)
-    sendrecvbuf isa TracedRArray || error("`sendrecvbuf` in NCCL.Allreduce! must be a traced array when tracing")
+    sendrecvbuf isa TracedRArray ||
+        error("`sendrecvbuf` in NCCL.Allreduce! must be a traced array when tracing")
     isnothing(stream) || throw(ArgumentError("stream argument is not supported"))
     comm = materialize_nccl_comm(comm)
     res = Ops.allreduce(sendrecvbuf, op, comm)
@@ -73,8 +76,11 @@ end
     return sendrecvbuf
 end
 
-@reactant_overlay function NCCL.Broadcast!(sendbuf, recvbuf, comm; root::Integer=0, stream=nothing)
-    recvbuf isa TracedRArray || error("`recvbuf` in NCCL.Broadcast! must be a traced array when tracing")
+@reactant_overlay function NCCL.Broadcast!(
+    sendbuf, recvbuf, comm; root::Integer=0, stream=nothing
+)
+    recvbuf isa TracedRArray ||
+        error("`recvbuf` in NCCL.Broadcast! must be a traced array when tracing")
     isnothing(stream) || throw(ArgumentError("stream argument is not supported"))
     comm = materialize_nccl_comm(comm)
     sendbuf_traced = sendbuf isa TracedRArray ? sendbuf : Reactant.Ops.constant(sendbuf)
@@ -83,8 +89,11 @@ end
     return recvbuf
 end
 
-@reactant_overlay function NCCL.Broadcast!(sendrecvbuf, comm; root::Integer=0, stream=nothing)
-    sendrecvbuf isa TracedRArray || error("`sendrecvbuf` in NCCL.Broadcast! must be a traced array when tracing")
+@reactant_overlay function NCCL.Broadcast!(
+    sendrecvbuf, comm; root::Integer=0, stream=nothing
+)
+    sendrecvbuf isa TracedRArray ||
+        error("`sendrecvbuf` in NCCL.Broadcast! must be a traced array when tracing")
     isnothing(stream) || throw(ArgumentError("stream argument is not supported"))
     comm = materialize_nccl_comm(comm)
     res = Ops.broadcast(sendrecvbuf, root, comm)
