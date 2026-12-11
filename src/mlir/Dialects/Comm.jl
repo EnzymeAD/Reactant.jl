@@ -14,13 +14,18 @@ import ..Dialects: operandsegmentsizes, resultsegmentsizes
 import ...API
 
 function mpi_allreduce(
-    sendbuf::Value, comm::Value; recvbuf::IR.Type, reduceOp, location=Location()
+    sendbuf::Value,
+    comm::Value;
+    recvbuf=nothing::Union{Nothing,IR.Type},
+    reduceOp,
+    location=Location(),
 )
-    op_ty_results = IR.Type[recvbuf,]
+    op_ty_results = IR.Type[]
     operands = Value[sendbuf, comm]
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[NamedAttribute("reduceOp", reduceOp),]
+    !isnothing(recvbuf) && push!(op_ty_results, recvbuf)
 
     return create_operation(
         "comm.mpi.allreduce",
@@ -29,8 +34,8 @@ function mpi_allreduce(
         owned_regions,
         successors,
         attributes,
-        results=op_ty_results,
-        result_inference=false,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
     )
 end
 
@@ -54,13 +59,18 @@ function mpi_barrier(comm::Value; location=Location())
 end
 
 function mpi_bcast(
-    inBuffer::Value, root::Value, comm::Value; outBuffer::IR.Type, location=Location()
+    inBuffer::Value,
+    root::Value,
+    comm::Value;
+    outBuffer=nothing::Union{Nothing,IR.Type},
+    location=Location(),
 )
-    op_ty_results = IR.Type[outBuffer,]
+    op_ty_results = IR.Type[]
     operands = Value[inBuffer, root, comm]
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[]
+    !isnothing(outBuffer) && push!(op_ty_results, outBuffer)
 
     return create_operation(
         "comm.mpi.bcast",
@@ -69,17 +79,20 @@ function mpi_bcast(
         owned_regions,
         successors,
         attributes,
-        results=op_ty_results,
-        result_inference=false,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
     )
 end
 
-function mpi_comm_rank(comm::Value; rank::IR.Type, location=Location())
-    op_ty_results = IR.Type[rank,]
+function mpi_comm_rank(
+    comm::Value; rank=nothing::Union{Nothing,IR.Type}, location=Location()
+)
+    op_ty_results = IR.Type[]
     operands = Value[comm,]
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[]
+    !isnothing(rank) && push!(op_ty_results, rank)
 
     return create_operation(
         "comm.mpi.comm_rank",
@@ -88,17 +101,20 @@ function mpi_comm_rank(comm::Value; rank::IR.Type, location=Location())
         owned_regions,
         successors,
         attributes,
-        results=op_ty_results,
-        result_inference=false,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
     )
 end
 
-function mpi_comm_size(comm::Value; size::IR.Type, location=Location())
-    op_ty_results = IR.Type[size,]
+function mpi_comm_size(
+    comm::Value; size=nothing::Union{Nothing,IR.Type}, location=Location()
+)
+    op_ty_results = IR.Type[]
     operands = Value[comm,]
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[]
+    !isnothing(size) && push!(op_ty_results, size)
 
     return create_operation(
         "comm.mpi.comm_size",
@@ -107,19 +123,24 @@ function mpi_comm_size(comm::Value; size::IR.Type, location=Location())
         owned_regions,
         successors,
         attributes,
-        results=op_ty_results,
-        result_inference=false,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
     )
 end
 
 function mpi_comm_split(
-    comm::Value, color::Value, key::Value; newcomm::IR.Type, location=Location()
+    comm::Value,
+    color::Value,
+    key::Value;
+    newcomm=nothing::Union{Nothing,IR.Type},
+    location=Location(),
 )
-    op_ty_results = IR.Type[newcomm,]
+    op_ty_results = IR.Type[]
     operands = Value[comm, color, key]
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[]
+    !isnothing(newcomm) && push!(op_ty_results, newcomm)
 
     return create_operation(
         "comm.mpi.comm_split",
@@ -128,17 +149,18 @@ function mpi_comm_split(
         owned_regions,
         successors,
         attributes,
-        results=op_ty_results,
-        result_inference=false,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
     )
 end
 
-function mpi_constant(; result::IR.Type, value, location=Location())
-    op_ty_results = IR.Type[result,]
+function mpi_constant(; result=nothing::Union{Nothing,IR.Type}, value, location=Location())
+    op_ty_results = IR.Type[]
     operands = Value[]
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[NamedAttribute("value", value),]
+    !isnothing(result) && push!(op_ty_results, result)
 
     return create_operation(
         "comm.mpi.constant",
@@ -147,20 +169,21 @@ function mpi_constant(; result::IR.Type, value, location=Location())
         owned_regions,
         successors,
         attributes,
-        results=op_ty_results,
-        result_inference=false,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
     )
 end
 
+"""
+`mpi_irecv`
+
+The receive buffer is held by the result until `comm.mpi.wait` or `comm.mpi.waitall` returns it, since reading it
+is not valid before the request completes.
+"""
 function mpi_irecv(
-    source::Value,
-    tag::Value,
-    comm::Value;
-    buffer::IR.Type,
-    request::IR.Type,
-    location=Location(),
+    source::Value, tag::Value, comm::Value; requested::IR.Type, location=Location()
 )
-    op_ty_results = IR.Type[buffer, request]
+    op_ty_results = IR.Type[requested,]
     operands = Value[source, tag, comm]
     owned_regions = Region[]
     successors = Block[]
@@ -178,20 +201,26 @@ function mpi_irecv(
     )
 end
 
+"""
+`mpi_isend`
+
+The sent buffer is held by the result until `comm.mpi.wait` or `comm.mpi.waitall` returns it, since modifying or
+freeing it is not valid before the request completes.
+"""
 function mpi_isend(
     buffer::Value,
     dest::Value,
     tag::Value,
     comm::Value;
-    aliasedBuffer::IR.Type,
-    request::IR.Type,
+    requested=nothing::Union{Nothing,IR.Type},
     location=Location(),
 )
-    op_ty_results = IR.Type[aliasedBuffer, request]
+    op_ty_results = IR.Type[]
     operands = Value[buffer, dest, tag, comm]
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[]
+    !isnothing(requested) && push!(op_ty_results, requested)
 
     return create_operation(
         "comm.mpi.isend",
@@ -200,8 +229,8 @@ function mpi_isend(
         owned_regions,
         successors,
         attributes,
-        results=op_ty_results,
-        result_inference=false,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
     )
 end
 
@@ -248,17 +277,17 @@ end
 """
 `mpi_wait`
 
-It takes an input buffer and a request, and produces an output buffer that aliases the input buffer.
-This is required for guarding the use of the buffer after the wait, since using or freeing the buffer is not guaranteed to be valid before the wait operation.
+Completes the request and returns the buffer it holds.
 """
 function mpi_wait(
-    request::Value, buffer::Value; aliasedBuffer::IR.Type, location=Location()
+    requested::Value; buffer=nothing::Union{Nothing,IR.Type}, location=Location()
 )
-    op_ty_results = IR.Type[aliasedBuffer,]
-    operands = Value[request, buffer]
+    op_ty_results = IR.Type[]
+    operands = Value[requested,]
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[]
+    !isnothing(buffer) && push!(op_ty_results, buffer)
 
     return create_operation(
         "comm.mpi.wait",
@@ -267,28 +296,27 @@ function mpi_wait(
         owned_regions,
         successors,
         attributes,
-        results=op_ty_results,
-        result_inference=false,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
     )
 end
 
 """
 `mpi_waitall`
 
-It takes multiple input buffers and requests, and produces multiple output buffers that alias the input buffers.
-This is required for guarding the use of the buffers after the wait, since using or freeing the buffers is not guaranteed to be valid before the wait operation.
+Completes the requests and returns the buffers they hold, in the same order.
 """
 function mpi_waitall(
-    requests::Vector{Value},
-    buffers::Vector{Value};
-    aliasedBuffers::Vector{IR.Type},
+    requesteds::Vector{Value};
+    buffers=nothing::Union{Nothing,Vector{IR.Type}},
     location=Location(),
 )
-    op_ty_results = IR.Type[aliasedBuffers...,]
-    operands = Value[requests..., buffers...]
+    op_ty_results = IR.Type[]
+    operands = Value[requesteds...,]
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[]
+    !isnothing(buffers) && push!(op_ty_results, buffers...)
 
     return create_operation(
         "comm.mpi.waitall",
@@ -297,8 +325,8 @@ function mpi_waitall(
         owned_regions,
         successors,
         attributes,
-        results=op_ty_results,
-        result_inference=false,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
     )
 end
 
@@ -382,12 +410,15 @@ function nccl_comm_abort(comm::Value; location=Location())
     )
 end
 
-function nccl_comm_count(comm::Value; count::IR.Type, location=Location())
-    op_ty_results = IR.Type[count,]
+function nccl_comm_count(
+    comm::Value; count=nothing::Union{Nothing,IR.Type}, location=Location()
+)
+    op_ty_results = IR.Type[]
     operands = Value[comm,]
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[]
+    !isnothing(count) && push!(op_ty_results, count)
 
     return create_operation(
         "comm.nccl.comm_count",
@@ -396,17 +427,20 @@ function nccl_comm_count(comm::Value; count::IR.Type, location=Location())
         owned_regions,
         successors,
         attributes,
-        results=op_ty_results,
-        result_inference=false,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
     )
 end
 
-function nccl_comm_cudevice(comm::Value; cu_device::IR.Type, location=Location())
-    op_ty_results = IR.Type[cu_device,]
+function nccl_comm_cudevice(
+    comm::Value; cu_device=nothing::Union{Nothing,IR.Type}, location=Location()
+)
+    op_ty_results = IR.Type[]
     operands = Value[comm,]
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[]
+    !isnothing(cu_device) && push!(op_ty_results, cu_device)
 
     return create_operation(
         "comm.nccl.comm_cudevice",
@@ -415,8 +449,8 @@ function nccl_comm_cudevice(comm::Value; cu_device::IR.Type, location=Location()
         owned_regions,
         successors,
         attributes,
-        results=op_ty_results,
-        result_inference=false,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
     )
 end
 
@@ -459,13 +493,18 @@ function nccl_comm_finalize(comm::Value; location=Location())
 end
 
 function nccl_comm_split(
-    comm::Value, color::Value, key::Value; new_comm::IR.Type, location=Location()
+    comm::Value,
+    color::Value,
+    key::Value;
+    new_comm=nothing::Union{Nothing,IR.Type},
+    location=Location(),
 )
-    op_ty_results = IR.Type[new_comm,]
+    op_ty_results = IR.Type[]
     operands = Value[comm, color, key]
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[]
+    !isnothing(new_comm) && push!(op_ty_results, new_comm)
 
     return create_operation(
         "comm.nccl.comm_split",
@@ -474,17 +513,20 @@ function nccl_comm_split(
         owned_regions,
         successors,
         attributes,
-        results=op_ty_results,
-        result_inference=false,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
     )
 end
 
-function nccl_comm_user_rank(comm::Value; user_rank::IR.Type, location=Location())
-    op_ty_results = IR.Type[user_rank,]
+function nccl_comm_user_rank(
+    comm::Value; user_rank=nothing::Union{Nothing,IR.Type}, location=Location()
+)
+    op_ty_results = IR.Type[]
     operands = Value[comm,]
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[]
+    !isnothing(user_rank) && push!(op_ty_results, user_rank)
 
     return create_operation(
         "comm.nccl.comm_user_rank",
@@ -493,17 +535,18 @@ function nccl_comm_user_rank(comm::Value; user_rank::IR.Type, location=Location(
         owned_regions,
         successors,
         attributes,
-        results=op_ty_results,
-        result_inference=false,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
     )
 end
 
-function nccl_get_comm_world(; comm::IR.Type, location=Location())
-    op_ty_results = IR.Type[comm,]
+function nccl_get_comm_world(; comm=nothing::Union{Nothing,IR.Type}, location=Location())
+    op_ty_results = IR.Type[]
     operands = Value[]
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[]
+    !isnothing(comm) && push!(op_ty_results, comm)
 
     return create_operation(
         "comm.nccl.get_comm_world",
@@ -512,8 +555,8 @@ function nccl_get_comm_world(; comm::IR.Type, location=Location())
         owned_regions,
         successors,
         attributes,
-        results=op_ty_results,
-        result_inference=false,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
     )
 end
 

@@ -27,6 +27,8 @@ function map_mpi_comm(c::MPI.Comm)
     end
 end
 
+RequestedType(buffer_type::IR.Type) = IR.Type(MLIR.API.enzymexlaCommMpiRequestedTypeGet(buffer_type))
+
 function __init__()
     MPI_OP_MAP[MPI.OP_NULL.val] = MLIR.API.ENZYMEXLA_COMM_MPI_OP_NULL
     MPI_OP_MAP[MPI.BAND.val] = MLIR.API.ENZYMEXLA_COMM_MPI_BAND
@@ -149,23 +151,29 @@ end
     c_cast = builtin.unrealized_conversion_cast(
         IR.Value[get_mlir_data(c.data)]; outputs=IR.Type[mlir_type(TracedComm)], location
     )
-    type_request = mlir_type(TracedRequest)
+
+    buffer_type = mlir_type(buf)
+    future_type = RequestedType(buffer_type)
     op = comm.mpi_isend(
         get_mlir_data(buf),
         get_mlir_data(dest),
         get_mlir_data(tag),
         IR.result(c_cast);
-        aliasedBuffer=Reactant.Ops.mlir_type(buf),
-        request=type_request,
+        requested=future_type,
         location,
     )
-    buf_alias = TracedRArray(IR.result(op, 1))
-    req = IR.result(op, 2)
-    tensor_type = IR.TensorType(Int[], IR.Type(RequestInt); location)
+    future = IR.result(op)
+
+    request_type = IR.TensorType(Int[], IR.Type(RequestInt); location)
     cast_op = builtin.unrealized_conversion_cast(
-        IR.Value[req]; outputs=IR.Type[tensor_type], location
+        IR.Value[future]; outputs=IR.Type[buffer_type, request_type], location
     )
-    return Request(IR.result(cast_op), buf_alias)
+
+    # `buf_alias` cannot be `nothing` because we need to keep the buffer alive until the request is completed
+    # e.g. if mpi.wait is inside control flow, the buffer must be carried to it.
+    buf_alias = TracedRArray(IR.result(cast_op, 1))
+    request = IR.result(cast_op, 2)
+    return Request(request, buf_alias)
 end
 
 @noinline function recv!(
@@ -199,59 +207,63 @@ end
     c_cast = builtin.unrealized_conversion_cast(
         IR.Value[get_mlir_data(c.data)]; outputs=IR.Type[mlir_type(TracedComm)], location
     )
+
+    buffer_type = mlir_type(buf)
+    future_type = RequestedType(buffer_type)
     op = comm.mpi_irecv(
         get_mlir_data(src),
         get_mlir_data(tag),
         IR.result(c_cast);
         buffer=mlir_type(buf),
-        request=mlir_type(TracedRequest),
+        requested=future_type,
         location,
     )
-    set_mlir_data!(buf, IR.result(op, 1))
 
-    req = IR.result(op, 2)
-    tensor_type = IR.TensorType(Int[], IR.Type(RequestInt); location)
+    # TODO point buffer's MLIR value to the `comm.mpi.requested<...>` type instead of the `tensor` value so compilation
+    # fails if the buffer is used before the request is completed (`mpi.wait(all)` will correctly update the value)
+    # set_mlir_data!(buf, IR.result(op))
+
+    future = IR.result(op)
+    request_type = IR.TensorType(Int[], IR.Type(RequestInt); location)
     cast_op = builtin.unrealized_conversion_cast(
-        IR.Value[req]; outputs=IR.Type[tensor_type], location
+        IR.Value[future]; outputs=IR.Type[buffer_type, request_type], location
     )
-    return Request(IR.result(cast_op), buf)
+
+    set_mlir_data!(buf, IR.result(cast_op, 1))
+    return Request(IR.result(cast_op, 2), buf)
 end
 
 @noinline function wait(
-    request::TracedRequest; location=mlir_stacktrace("comm.mpi.wait", @__FILE__, @__LINE__)
+    future::TracedRequest; location=mlir_stacktrace("comm.mpi.wait", @__FILE__, @__LINE__)
 )
-    req_type = mlir_type(TracedRequest)
+    buffer = get_mlir_data(future.buffer)
+    request = get_mlir_data(future.data)
     cast_op = builtin.unrealized_conversion_cast(
-        IR.Value[get_mlir_data(request.data)]; outputs=IR.Type[req_type], location
+        IR.Value[buffer, request]; outputs=IR.Type[mlir_type(future)], location
     )
-    req = IR.result(cast_op)
-
-    buffer = get_mlir_data(request.buffer)
-    alias = comm.mpi_wait(req, buffer; aliasedBuffer=IR.type(buffer), location)
-    set_mlir_data!(request.buffer, IR.result(alias))
+    alias = comm.mpi_wait(IR.result(cast_op); buffer=IR.type(buffer), location)
+    set_mlir_data!(future.buffer, IR.result(alias))
     return nothing
 end
 
 @noinline function waitall(
-    requests::AbstractVector{<:TracedRequest};
+    futures::AbstractVector{<:TracedRequest};
     location=mlir_stacktrace("comm.mpi.waitall", @__FILE__, @__LINE__),
 )
-    req_type = mlir_type(TracedRequest)
-    reqs = map(requests) do request
+    future_values = map(futures) do future
+        buffer = get_mlir_data(future.buffer)
+        request = get_mlir_data(future.data)
         cast_op = builtin.unrealized_conversion_cast(
-            IR.Value[get_mlir_data(request.data)]; outputs=IR.Type[req_type], location
+            IR.Value[buffer, request]; outputs=IR.Type[mlir_type(future)], location
         )
         IR.result(cast_op)
     end
 
-    buffers = [req.buffer for req in requests]
-    buffer_values = get_mlir_data.(buffers)
-    aliases = comm.mpi_waitall(
-        reqs, buffer_values; aliasedBuffers=IR.type.(buffer_values), location
-    )
+    buffer_types = IR.Type[mlir_type(fut.buffer) for fut in futures]
+    aliases = comm.mpi_waitall(future_values; buffers=buffer_types, location)
 
-    for (i, buffer) in enumerate(buffers)
-        set_mlir_data!(buffer, IR.result(aliases, i))
+    for (i, future) in enumerate(futures)
+        set_mlir_data!(future.buffer, IR.result(aliases, i))
     end
     return nothing
 end

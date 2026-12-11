@@ -25282,6 +25282,12 @@ function enzymexlaCommMpiRequestTypeGet(ctx)
     )::MlirType
 end
 
+function enzymexlaCommMpiRequestedTypeGet(bufferType)
+    @ccall Reactant_jll.libReactantExtra.enzymexlaCommMpiRequestedTypeGet(
+        bufferType::MlirType
+    )::MlirType
+end
+
 @cenum EnzymeXlaCommMpiComm::UInt32 begin
     ENZYMEXLA_COMM_MPI_COMM_NULL = 0x0000000000000100
     ENZYMEXLA_COMM_MPI_COMM_WORLD = 0x0000000000000101
