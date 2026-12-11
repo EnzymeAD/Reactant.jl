@@ -430,6 +430,16 @@ function is_reactant_method(mi::Core.MethodInstance)
     return mt === REACTANT_METHOD_TABLE
 end
 
+# Whether tracing compiles `method` for its `@nospecialize`-widened signature. Not for
+# Reactant's overlay methods: their bodies are not rewritten, so the overlays they call apply
+# only to calls inference resolves, which widening would turn into native dynamic dispatch.
+function honors_nospecialize(method::Method)
+    method.nospecialize == 0 && return false
+    return !(
+        isdefined(method, :external_mt) && method.external_mt === REACTANT_METHOD_TABLE
+    )
+end
+
 struct EnsureReturnType{T} end
 
 # Carries the signature of the method a `Core.invoke` named, so that tracing
@@ -914,7 +924,32 @@ function call_llvm_generator(
 
     match = lookup_result::Core.MethodMatch
 
-    mi = if invoke_sig === nothing
+    mi = if invoke_sig === nothing && honors_nospecialize(match.method)
+        # Honor `@nospecialize` the way native dispatch does: compile one instance for the
+        # widened signature, instead of one per concrete argument type. This keeps large
+        # arguments boxed through the call, rather than unboxed field by field and reboxed
+        # at every inner `call_with_reactant`.
+        sig = ccall(
+            :jl_normalize_to_compilable_sig,
+            Any,
+            (Any, Any, Any, Cint),
+            match.spec_types,
+            match.sparams,
+            match.method,
+            0,
+        )
+        ti, env = ccall(
+            :jl_type_intersection_with_env, Any, (Any, Any), sig, match.method.sig
+        )::Core.SimpleVector
+        ccall(
+            :jl_specializations_get_linfo,
+            Ref{Core.MethodInstance},
+            (Any, Any, Any),
+            match.method,
+            ti,
+            env,
+        )
+    elseif invoke_sig === nothing
         ccall(
             :jl_specializations_get_linfo,
             Ref{Core.MethodInstance},
@@ -1028,6 +1063,13 @@ function call_llvm_generator(
     # crashes on Julia <= 1.11 when `specTypes` contains an abstract `<: Function` type (e.g.
     # `Union{Function,Type}` in nested `@trace` loops, where `Function.name.mt` is undefined).
     entry_name = string("reactant_", mi.def isa Method ? mi.def.name : :toplevel)
+    # A signature widened to an abstract `Vararg` by `@nospecialize` is compiled with the
+    # jlcall ABI (`japi1`), whose function GPUCompiler reports as the `specfunc`. It already
+    # takes `(f, args, nargs)`, as the wrapper below calls it.
+    widened_vararg =
+        mi.def isa Method &&
+        honors_nospecialize(mi.def) &&
+        Base.isvarargtype(Base.unwrap_unionall(mi.specTypes).parameters[end])
     config = GPUCompiler.CompilerConfig(
         GPUCompiler.NativeCompilerTarget(; jlruntime=true, llvm_always_inline=false),
         CompilerParams(use_native_interpreter);
@@ -1039,7 +1081,7 @@ function call_llvm_generator(
         cleanup=false,
         only_entry=false,
         validate=false,
-        entry_abi=:func,
+        entry_abi=widened_vararg ? :specfunc : :func,
     )
 
     job = GPUCompiler.CompilerJob(mi, config, world)

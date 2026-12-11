@@ -640,7 +640,7 @@ function threads_to_workgroupsize(threads, ndrange)
     end
 end
 
-function Reactant.ka_with_reactant(ndrange, workgroupsize, obj, args...)
+function Reactant.ka_with_reactant(ndrange, workgroupsize, obj, @nospecialize(args...))
     backend = KA.backend(obj)
 
     ndrange, workgroupsize, iterspace, dynamic = KA.launch_config(
