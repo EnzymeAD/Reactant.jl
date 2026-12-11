@@ -716,7 +716,7 @@ Base.@nospecializeinfer function finalize_mlir_fn(
             @assert has_idx(v, argprefix)
 
             newpaths = Tuple[]
-            for path in v.paths
+            for path in get_paths(v)
                 if length(path) == 0
                     continue
                 end
@@ -766,7 +766,7 @@ Base.@nospecializeinfer function finalize_mlir_fn(
     if !isnothing(verify_arg_names) && typeof.(linear_args) != typeof.(linear_results)
         argis = []
         for arg in linear_args
-            for path in arg.paths
+            for path in get_paths(arg)
                 if length(path) == 0
                     continue
                 end
@@ -778,7 +778,7 @@ Base.@nospecializeinfer function finalize_mlir_fn(
         end
         resis = []
         for arg in linear_results
-            for path in arg.paths
+            for path in get_paths(arg)
                 if length(path) == 0
                     continue
                 end
@@ -828,9 +828,11 @@ Base.@nospecializeinfer function finalize_mlir_fn(
             end
         end
 
-        arg_info = sort([(Base.pointer_from_objref(arg), arg.paths) for arg in linear_args])
+        arg_info = sort([
+            (Base.pointer_from_objref(arg), get_paths(arg)) for arg in linear_args
+        ])
         res_info = sort([
-            (Base.pointer_from_objref(arg), arg.paths) for arg in linear_results
+            (Base.pointer_from_objref(arg), get_paths(arg)) for arg in linear_results
         ])
 
         arg_info_ni = [ai for ai in arg_info if !(ai in res_info)]
@@ -1301,12 +1303,13 @@ function elem_apply(f, args::Vararg{Any,Nargs}) where {Nargs}
         push_val!(batch_inputs, ogarg, path[3:end])
 
         if ogarg isa Base.RefValue
-            batch_inputs[end] =
-                (@opcall broadcast_in_dim(
+            batch_inputs[end] = get_mlir_data(
+                @opcall broadcast_in_dim(
                     TracedRArray(batch_inputs[end]),
                     Int64[],
                     collect(Int64, input_shapes[1]),
-                )).mlir_data
+                )
+            )
         end
     end
 
@@ -1331,7 +1334,7 @@ function elem_apply(f, args::Vararg{Any,Nargs}) where {Nargs}
     for a in linear_results
         resv = MLIR.IR.result(res, residx)
         residx += 1
-        for path in a.paths
+        for path in get_paths(a)
             if length(path) == 0
                 continue
             end

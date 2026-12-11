@@ -1,3 +1,5 @@
+using .TracedUtils: get_mlir_data, set_mlir_data!, set_paths!
+
 @enumx EnzymeActivity begin
     OUT = 0
     DUPLICATED = 1
@@ -320,18 +322,18 @@ function set_act!(inp, path, reverse, tostore; emptypath=false, width=1)
     end
 
     if width == 1
-        TracedUtils.set_mlir_data!(x, tostore)
+        set_mlir_data!(x, tostore)
     elseif x isa AbstractArray
-        TracedUtils.set_mlir_data!(x, tostore)
+        set_mlir_data!(x, tostore)
     else
         tostore_traced = TracedRArray(tostore)
         @assert length(x) == size(tostore_traced, ndims(tostore_traced))
         for (i, sl) in enumerate(eachslice(tostore_traced; dims=ndims(tostore_traced)))
-            TracedUtils.set_mlir_data!(x[i], TracedUtils.get_mlir_data(sl))
+            set_mlir_data!(x[i], get_mlir_data(sl))
         end
     end
 
-    emptypath && TracedUtils.set_paths!(x, ())
+    emptypath && set_paths!(x, ())
     return nothing
 end
 
@@ -415,7 +417,7 @@ function overload_autodiff(
             for p in path[3:end]
                 x = Compiler.traced_getfield(x, p)
             end
-            x = TracedUtils.get_mlir_data(x)
+            x = get_mlir_data(x)
             reverse_seeds[path] = x
         end
     end
@@ -436,20 +438,14 @@ function overload_autodiff(
                 (CMode <: ForwardMode && !(A <: Const) && !diff_leaf)
 
             if leaf_needs_primal
-                push!(
-                    outtys,
-                    TracedUtils.transpose_ty(MLIR.IR.type(TracedUtils.get_mlir_data(a))),
-                )
+                push!(outtys, TracedUtils.transpose_ty(MLIR.IR.type(get_mlir_data(a))))
             end
 
             if fwd_shadow
                 push!(
                     outtys,
                     TracedUtils.batch_ty(
-                        width,
-                        TracedUtils.transpose_ty(
-                            MLIR.IR.type(TracedUtils.get_mlir_data(a))
-                        ),
+                        width, TracedUtils.transpose_ty(MLIR.IR.type(get_mlir_data(a)))
                     ),
                 )
             end
@@ -466,7 +462,7 @@ function overload_autodiff(
                 else
                     cst = @opcall fill(one(unwrapped_eltype(a)), (size(a)..., width))
                 end
-                cst = cst.mlir_data
+                cst = get_mlir_data(cst)
             end
 
             if CMode <: ReverseMode && TracedUtils.has_idx(a, argprefix)
@@ -513,19 +509,14 @@ function overload_autodiff(
                 push!(ret_activity, act)
             end
 
-            push!(
-                outtys, TracedUtils.transpose_ty(MLIR.IR.type(TracedUtils.get_mlir_data(a)))
-            )
+            push!(outtys, TracedUtils.transpose_ty(MLIR.IR.type(get_mlir_data(a))))
             if CMode <: ForwardMode &&
                 act != EnzymeActivity.CONST &&
                 act != EnzymeActivity.CONST_NO_NEED
                 push!(
                     outtys,
                     TracedUtils.batch_ty(
-                        width,
-                        TracedUtils.transpose_ty(
-                            MLIR.IR.type(TracedUtils.get_mlir_data(a))
-                        ),
+                        width, TracedUtils.transpose_ty(MLIR.IR.type(get_mlir_data(a)))
                     ),
                 )
             end
@@ -603,9 +594,7 @@ function overload_autodiff(
                     ttval = TracedRArray(tval)
                     for (i, sl) in enumerate(eachslice(ttval; dims=ndims(ttval)))
                         TracedUtils.set!(
-                            dresult[i],
-                            path[2:end],
-                            @allowscalar(TracedUtils.get_mlir_data(sl))
+                            dresult[i], path[2:end], @allowscalar(get_mlir_data(sl))
                         )
                     end
                 end

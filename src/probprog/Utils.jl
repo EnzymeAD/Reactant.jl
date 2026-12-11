@@ -10,6 +10,7 @@ using ..Reactant:
     TracedSetPath
 
 import ..Reactant: make_tracer
+using ..TracedUtils: get_mlir_data, get_paths, set_paths!
 
 const TRACING_TRACE = ScopedValue{Union{Nothing,TracedTrace}}(nothing)
 
@@ -82,8 +83,8 @@ function process_probprog_function(f, args, op_name, with_rng=true)
     for (_, v) in seen_cache
         v isa TracedType || continue
         push!(linear_args, v)
-        push!(mlir_caller_args, v.mlir_data)
-        v.paths = v.paths[1:(end - 1)]
+        push!(mlir_caller_args, get_mlir_data(v))
+        set_paths!(v, get_paths(v)[1:(end - 1)])
     end
 
     return (;
@@ -123,7 +124,7 @@ function process_probprog_outputs(
         res = linear_results[i]
         resv = MLIR.IR.result(op, i + offset)
 
-        for path in res.paths
+        for path in get_paths(res)
             if length(path) == 0
                 continue
             end
@@ -157,10 +158,10 @@ function trace_logpdf_function(logdensity_fn, sample_pos, args)
     for (_, v) in seen
         v isa TracedType || continue
         push!(traced_vals, v)
-        v.paths = v.paths[1:(end - 1)]
+        set_paths!(v, get_paths(v)[1:(end - 1)])
     end
 
-    saved_paths = Tuple[v.paths for v in traced_vals]
+    saved_paths = Tuple[get_paths(v) for v in traced_vals]
     TracedUtils.make_mlir_fn(
         logdensity_fn,
         (sample_pos, args...),
@@ -171,11 +172,11 @@ function trace_logpdf_function(logdensity_fn, sample_pos, args)
         args_in_result=:result,
     )
     for (i, v) in enumerate(traced_vals)
-        v.paths = saved_paths[i]
+        set_paths!(v, saved_paths[i])
     end
 
     fn_attr = MLIR.IR.FlatSymbolRefAttribute(logpdf_name)
-    extra_mlir_data = MLIR.IR.Value[v.mlir_data for v in traced_vals]
+    extra_mlir_data = MLIR.IR.Value[get_mlir_data(v) for v in traced_vals]
     return fn_attr, extra_mlir_data
 end
 

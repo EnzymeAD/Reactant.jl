@@ -19,6 +19,7 @@ import ..Reactant:
     TracedType,
     MPI_REQUEST_WIDTH
 import Reactant: OptimizeCommunicationOptions, ShardyPropagationOptions, CompileOptions
+using ..Reactant.TracedUtils: get_mlir_data, get_paths
 using Reactant_jll: Reactant_jll
 
 include("Macros.jl")
@@ -947,9 +948,11 @@ Base.@nospecializeinfer function compile_mlir!(
 
                     pad_op = MLIR.Dialects.stablehlo.pad(
                         results[i],
-                        Reactant.TracedUtils.promote_to(
-                            TracedRNumber{Reactant.unwrapped_eltype(res)}, 0
-                        ).mlir_data;
+                        get_mlir_data(
+                            Reactant.TracedUtils.promote_to(
+                                TracedRNumber{Reactant.unwrapped_eltype(res)}, 0
+                            ),
+                        );
                         edge_padding_low=MLIR.IR.DenseArrayAttribute(
                             fill(0, length(padding))
                         ),

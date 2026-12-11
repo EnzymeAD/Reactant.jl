@@ -1,6 +1,7 @@
 module TestUtils
 
 using ..Reactant: Reactant, TracedRArray, TracedRNumber, TracedUtils
+using ..TracedUtils: get_mlir_data
 using Reactant.Ops: @opcall
 using ReactantCore: ReactantCore
 using LinearAlgebra: LinearAlgebra
@@ -183,7 +184,7 @@ function finite_difference_gradient(
 
     results = deepcopy(args)
     for (path, grad_res) in zip(gradient_result_map_path, gradient_results)
-        TracedUtils.set!(results, path[2:end], grad_res.mlir_data)
+        TracedUtils.set!(results, path[2:end], get_mlir_data(grad_res))
     end
     results = _unwrap_annotations(results)
     length(args) == 1 && return results[1]

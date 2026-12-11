@@ -39,7 +39,7 @@ function overloaded_cholesky(
         ),
     )
     if N == 2
-        info = TracedRNumber{Bool}((), info.mlir_data)
+        info = TracedRNumber{Bool}((), get_mlir_data(info))
     end
 
     return BatchedCholesky(factors, 'U', info)
