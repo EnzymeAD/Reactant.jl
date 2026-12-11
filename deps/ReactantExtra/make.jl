@@ -20,7 +20,21 @@ end
 
 options = load_options(joinpath(@__DIR__, "wrap.toml"))
 
-function rewrite!(dag::ExprDAG) end
+# Clang.jl emits negative values of signed enums as unsigned in C++ mode (e.g. `-1` as `4294967295`); cast them back
+function rewrite!(dag::ExprDAG)
+    for node in dag.nodes
+        node.type isa Generators.AbstractEnumNodeType || continue
+        isempty(node.exprs) && continue
+        head = node.exprs[1]
+        Meta.isexpr(head, :macrocall) && Meta.isexpr(head.args[3], :(::)) || continue
+        T = head.args[3].args[2]
+        T isa Type && T <: Signed || continue
+        for expr in node.exprs[2:end]
+            Meta.isexpr(expr, :(=)) && expr.args[2] isa Integer || continue
+            expr.args[2] = expr.args[2] % T
+        end
+    end
+end
 
 @add_def off_t
 @add_def MlirTypesCallback
