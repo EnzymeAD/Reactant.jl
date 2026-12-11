@@ -1,6 +1,7 @@
 using Reactant
 using Reactant: MLIR, TracedRNumber, RNumber
 using Reactant.MLIR: IR
+using Reactant.Ops: mlir_type
 using MPI
 
 const RequestInt = sizeof(MPI.API.MPI_Request) == 4 ? Int32 : Int64
