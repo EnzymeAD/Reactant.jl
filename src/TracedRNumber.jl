@@ -817,6 +817,15 @@ for (jlop, hloop) in (
     @eval $(jlop)(@nospecialize(lhs::TracedRNumber)) = @opcall $(hloop)(lhs)
 end
 
+# `Base.abs2(::Number)` is `abs(x)^2`, which differs from `Base.abs2(::Complex)`
+# in two ways: its derivative divides by `abs(x)`, so the gradient at zero is
+# NaN, and `abs` is Inf for an infinite part with the other NaN, where Julia's
+# `abs2` is NaN.
+function Base.abs2(x::TracedRNumber{<:Complex})
+    re, im = real(x), imag(x)
+    return re * re + im * im
+end
+
 # Degree-based trigonometric wrappers for TracedRNumber
 # These convert to radians internally so Reactant can lower to
 # StableHLO-supported radian trigonometric operations.

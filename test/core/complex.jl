@@ -1,5 +1,6 @@
 using Test
 using Reactant
+using Enzyme
 
 const RunningOnTPU = Reactant.XLA.platform_name(Reactant.XLA.default_backend()) == "tpu"
 
@@ -78,6 +79,19 @@ end
     x = Reactant.TestUtils.construct_test_array(ComplexF32, 10, 10)
     x_ra = Reactant.to_rarray(x)
     @test @jit(sum(abs2, x_ra)) ≈ sum(abs2, x)
+end
+
+abs2_grad(z) = Enzyme.gradient(Enzyme.Reverse, Base.Fix1(sum, abs2), z)[1]
+
+@testset "abs2" begin
+    # As Base's `abs2(::Complex)`, `real^2 + imag^2`, not `abs(z)^2`:
+    # NaN for an infinite part with the other NaN
+    z = ComplexF64[0, 1 + 2im, complex(Inf, NaN), complex(NaN, -Inf)]
+    @test isequal(Array(@jit(abs2.(Reactant.to_rarray(z)))), abs2.(z))
+
+    # and a gradient that does not divide by `abs(z)`, which is zero at zero
+    z = ComplexF64[0, 1 + 2im]
+    @test @jit(abs2_grad(Reactant.to_rarray(z))) ≈ ComplexF64[0, 2 + 4im]
 end
 
 @testset "create complex numbers" begin
