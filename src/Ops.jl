@@ -3533,7 +3533,16 @@ We return a NamedTuple with the following fields:
 )
     cache = Reactant.Compiler.sdycache(; throw_error=ReactantCore.within_compile())
     key = (m.logical_device_ids, m.axis_names, size(m))
-    cache !== nothing && haskey(cache, key) && return cache[key]
+    if cache !== nothing && haskey(cache, key)
+        cached = cache[key]
+        # The cache key doesn't include the physical device ids, so make sure we don't
+        # silently reuse a mesh which is placed on a different set of devices.
+        @assert cached.mesh.device_ids == m.device_ids "All meshes must have the same \
+                                                        device ids, got \
+                                                        $(cached.mesh.device_ids) and \
+                                                        $(m.device_ids)"
+        return cached
+    end
     result = mesh(
         [k => Int64(v) for (k, v) in zip(m.axis_names, size(m))],
         m.logical_device_ids;
@@ -3622,7 +3631,7 @@ Produces a [`Reactant.MLIR.Dialects.sdy.sharding_constraint`](@ref) operation wi
 
     cache = Reactant.Compiler.sdycache()
     key = (sharding.mesh.logical_device_ids, sharding.mesh.axis_names, size(sharding.mesh))
-    haskey(cache, key) || mesh(sharding.mesh; location)
+    mesh(sharding.mesh; location)
     (; sym_name, mesh_attr) = cache[key]
 
     tensor_sharding_attr, dialect = Reactant.Sharding.get_tensor_sharding_attribute(
