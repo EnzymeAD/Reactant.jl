@@ -570,6 +570,7 @@ csizeof(::Type{PJRT_Memory}) = Csize_t(16)
     PJRT_Buffer_Type_U1 = 31
     PJRT_Buffer_Type_F6E2M3FN = 32
     PJRT_Buffer_Type_F6E3M2FN = 33
+    PJRT_Buffer_Type_F8E5M3FNU = 34
 end
 
 struct PJRT_ShapeSpec
@@ -10429,6 +10430,7 @@ struct PJRT_ExternalDmaAccess_FunctionTable
     destroy::Ptr{Cvoid}
     get_event::Ptr{Cvoid}
     get_info::Ptr{Cvoid}
+    get_region_id::Ptr{Cvoid}
 end
 
 struct PJRT_ExternalDmaAccess
@@ -10440,7 +10442,7 @@ csizeof(::Type{PJRT_RawBuffer_FunctionTable}) = Csize_t(136)
 
 csizeof(::Type{PJRT_RawBuffer}) = Csize_t(8)
 
-csizeof(::Type{PJRT_ExternalDmaAccess_FunctionTable}) = Csize_t(40)
+csizeof(::Type{PJRT_ExternalDmaAccess_FunctionTable}) = Csize_t(48)
 
 csizeof(::Type{PJRT_ExternalDmaAccess}) = Csize_t(16)
 
@@ -12708,7 +12710,7 @@ csizeof(::Type{PJRT_Xla_Transform_Extension}) = Csize_t(56)
 
 const PJRT_API_MAJOR = 0
 
-const PJRT_API_MINOR = 119
+const PJRT_API_MINOR = 120
 
 const PJRT_API_ABI_VERSION_EXTENSION_VERSION = 1
 

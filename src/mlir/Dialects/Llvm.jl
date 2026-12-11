@@ -493,6 +493,7 @@ end
 
 Call the specified llvm intrinsic. If the intrinsic is overloaded, use
 the MLIR function type of this op to determine which intrinsic to call.
+The `strictfp` attribute becomes the call-site attribute of the same name.
 """
 function call_intrinsic(
     args::Vector{Value},
@@ -504,6 +505,7 @@ function call_intrinsic(
     op_bundle_tags=nothing,
     arg_attrs=nothing,
     res_attrs=nothing,
+    strictfp=nothing,
     location=Location(),
 )
     op_ty_results = IR.Type[]
@@ -521,6 +523,7 @@ function call_intrinsic(
         push!(attributes, NamedAttribute("op_bundle_tags", op_bundle_tags))
     !isnothing(arg_attrs) && push!(attributes, NamedAttribute("arg_attrs", arg_attrs))
     !isnothing(res_attrs) && push!(attributes, NamedAttribute("res_attrs", res_attrs))
+    !isnothing(strictfp) && push!(attributes, NamedAttribute("strictfp", strictfp))
 
     return create_operation(
         "llvm.call_intrinsic",
@@ -557,6 +560,11 @@ If this operatin has the `no_inline` attribute, then this specific function call
 will never be inlined. The opposite behavior will occur if the call has `always_inline`
 attribute. The `inline_hint` attribute indicates that it is desirable to inline
 this function call.
+
+The `strictfp` attribute marks a call that must not assume the default
+floating-point environment. In a function that uses constrained
+floating-point intrinsics, LLVM requires every call to have it, either at
+the call site or on the callee.
 
 Examples:
 
@@ -617,6 +625,7 @@ function call(
     no_inline=nothing,
     always_inline=nothing,
     inline_hint=nothing,
+    strictfp=nothing,
     access_groups=nothing,
     alias_scopes=nothing,
     noalias_scopes=nothing,
@@ -684,6 +693,7 @@ function call(
     !isnothing(always_inline) &&
         push!(attributes, NamedAttribute("always_inline", always_inline))
     !isnothing(inline_hint) && push!(attributes, NamedAttribute("inline_hint", inline_hint))
+    !isnothing(strictfp) && push!(attributes, NamedAttribute("strictfp", strictfp))
     !isnothing(access_groups) &&
         push!(attributes, NamedAttribute("access_groups", access_groups))
     !isnothing(alias_scopes) &&
@@ -1813,6 +1823,8 @@ considered undefined behavior at this time.
 If `tail_call_kind` is used, the operation behaves like the specified
 tail call kind. The `musttail` kind it\'s not available for this operation,
 since it isn\'t supported by LLVM\'s inline asm.
+The `convergent` and `strictfp` attributes become the call-site attributes
+of the same name.
 """
 function inline_asm(
     operands::Vector{Value};
@@ -1825,6 +1837,7 @@ function inline_asm(
     convergent=nothing,
     asm_dialect=nothing,
     operand_attrs=nothing,
+    strictfp=nothing,
     location=Location(),
 )
     op_ty_results = IR.Type[]
@@ -1845,6 +1858,7 @@ function inline_asm(
     !isnothing(asm_dialect) && push!(attributes, NamedAttribute("asm_dialect", asm_dialect))
     !isnothing(operand_attrs) &&
         push!(attributes, NamedAttribute("operand_attrs", operand_attrs))
+    !isnothing(strictfp) && push!(attributes, NamedAttribute("strictfp", strictfp))
 
     return create_operation(
         "llvm.inline_asm",
@@ -1945,6 +1959,7 @@ function invoke(
     CConv=nothing,
     default_func_attrs=nothing,
     uniform_work_group_size=nothing,
+    strictfp=nothing,
     op_bundle_sizes,
     op_bundle_tags=nothing,
     normalDest::Block,
@@ -1984,6 +1999,7 @@ function invoke(
     !isnothing(uniform_work_group_size) && push!(
         attributes, NamedAttribute("uniform_work_group_size", uniform_work_group_size)
     )
+    !isnothing(strictfp) && push!(attributes, NamedAttribute("strictfp", strictfp))
     !isnothing(op_bundle_tags) &&
         push!(attributes, NamedAttribute("op_bundle_tags", op_bundle_tags))
 
@@ -2031,6 +2047,10 @@ llvm.func internal @internal_func() {
 The `function_entry_count` attribute models function-level `!prof`
 entry-count metadata. It stores the entry count and any trailing import
 GUID operands in a single `#llvm.function_entry_count` attribute.
+
+The `strictfp` attribute marks a function that must not assume the default
+floating-point environment, for example because it uses constrained
+floating-point intrinsics. The inliner does not inline such a function.
 """
 function func(;
     sym_name,
@@ -2085,6 +2105,7 @@ function func(;
     noduplicate=nothing,
     no_caller_saved_registers=nothing,
     nocallback=nothing,
+    strictfp=nothing,
     modular_format=nothing,
     nobuiltins=nothing,
     allocsize=nothing,
@@ -2193,6 +2214,7 @@ function func(;
         NamedAttribute("no_caller_saved_registers", no_caller_saved_registers),
     )
     !isnothing(nocallback) && push!(attributes, NamedAttribute("nocallback", nocallback))
+    !isnothing(strictfp) && push!(attributes, NamedAttribute("strictfp", strictfp))
     !isnothing(modular_format) &&
         push!(attributes, NamedAttribute("modular_format", modular_format))
     !isnothing(nobuiltins) && push!(attributes, NamedAttribute("nobuiltins", nobuiltins))

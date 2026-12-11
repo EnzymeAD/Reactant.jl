@@ -2516,10 +2516,12 @@ struct OpMetadata
     stack_frame_id::Int32
     scheduling_name::String
     metadata_payload::Union{Nothing,Payload}
+    scheduler_cost_us::Float32
+    scheduler_cost_source::String
 end
 PB.reserved_fields(::Type{OpMetadata}) = (names = ["creation_pass_id", "logical_creation_pass_id"], numbers = Union{Int,UnitRange{Int}}[6, 7, 11, 13, 14])
-PB.default_values(::Type{OpMetadata}) = (;op_type = "", op_name = "", source_file = "", source_line = zero(Int32), source_end_line = zero(Int32), source_column = zero(Int32), source_end_column = zero(Int32), profile_type = Vector{ProfileType.T}(), size_of_generated_code_in_bytes = zero(Int64), size_of_memory_working_set_in_bytes = zero(Int64), profile_info = nothing, deduplicated_name = "", stack_frame_id = zero(Int32), scheduling_name = "", metadata_payload = nothing)
-PB.field_numbers(::Type{OpMetadata}) = (;op_type = 1, op_name = 2, source_file = 3, source_line = 4, source_end_line = 17, source_column = 18, source_end_column = 19, profile_type = 5, size_of_generated_code_in_bytes = 8, size_of_memory_working_set_in_bytes = 9, profile_info = 10, deduplicated_name = 12, stack_frame_id = 15, scheduling_name = 16, metadata_payload = 20)
+PB.default_values(::Type{OpMetadata}) = (;op_type = "", op_name = "", source_file = "", source_line = zero(Int32), source_end_line = zero(Int32), source_column = zero(Int32), source_end_column = zero(Int32), profile_type = Vector{ProfileType.T}(), size_of_generated_code_in_bytes = zero(Int64), size_of_memory_working_set_in_bytes = zero(Int64), profile_info = nothing, deduplicated_name = "", stack_frame_id = zero(Int32), scheduling_name = "", metadata_payload = nothing, scheduler_cost_us = zero(Float32), scheduler_cost_source = "")
+PB.field_numbers(::Type{OpMetadata}) = (;op_type = 1, op_name = 2, source_file = 3, source_line = 4, source_end_line = 17, source_column = 18, source_end_column = 19, profile_type = 5, size_of_generated_code_in_bytes = 8, size_of_memory_working_set_in_bytes = 9, profile_info = 10, deduplicated_name = 12, stack_frame_id = 15, scheduling_name = 16, metadata_payload = 20, scheduler_cost_us = 21, scheduler_cost_source = 22)
 
 function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:OpMetadata}, _endpos::Int=0, _group::Bool=false)
     op_type = ""
@@ -2537,6 +2539,8 @@ function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:OpMetadata}, _endpos::In
     stack_frame_id = zero(Int32)
     scheduling_name = ""
     metadata_payload = Ref{Union{Nothing,Payload}}(nothing)
+    scheduler_cost_us = zero(Float32)
+    scheduler_cost_source = ""
     while !PB.message_done(d, _endpos, _group)
         field_number, wire_type = PB.decode_tag(d)
         if field_number == 1
@@ -2569,11 +2573,15 @@ function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:OpMetadata}, _endpos::In
             scheduling_name = PB.decode(d, String)
         elseif field_number == 20
             PB.decode!(d, metadata_payload)
+        elseif field_number == 21
+            scheduler_cost_us = PB.decode(d, Float32)
+        elseif field_number == 22
+            scheduler_cost_source = PB.decode(d, String)
         else
             Base.skip(d, wire_type)
         end
     end
-    return OpMetadata(op_type, op_name, source_file, source_line, source_end_line, source_column, source_end_column, profile_type[], size_of_generated_code_in_bytes, size_of_memory_working_set_in_bytes, profile_info[], deduplicated_name, stack_frame_id, scheduling_name, metadata_payload[])
+    return OpMetadata(op_type, op_name, source_file, source_line, source_end_line, source_column, source_end_column, profile_type[], size_of_generated_code_in_bytes, size_of_memory_working_set_in_bytes, profile_info[], deduplicated_name, stack_frame_id, scheduling_name, metadata_payload[], scheduler_cost_us, scheduler_cost_source)
 end
 
 function PB.encode(e::PB.AbstractProtoEncoder, x::OpMetadata)
@@ -2593,6 +2601,8 @@ function PB.encode(e::PB.AbstractProtoEncoder, x::OpMetadata)
     x.stack_frame_id != zero(Int32) && PB.encode(e, 15, x.stack_frame_id)
     !isempty(x.scheduling_name) && PB.encode(e, 16, x.scheduling_name)
     !isnothing(x.metadata_payload) && PB.encode(e, 20, x.metadata_payload)
+    x.scheduler_cost_us !== zero(Float32) && PB.encode(e, 21, x.scheduler_cost_us)
+    !isempty(x.scheduler_cost_source) && PB.encode(e, 22, x.scheduler_cost_source)
     return position(e.io) - initpos
 end
 function PB._encoded_size(x::OpMetadata)
@@ -2612,6 +2622,8 @@ function PB._encoded_size(x::OpMetadata)
     x.stack_frame_id != zero(Int32) && (encoded_size += PB._encoded_size(x.stack_frame_id, 15))
     !isempty(x.scheduling_name) && (encoded_size += PB._encoded_size(x.scheduling_name, 16))
     !isnothing(x.metadata_payload) && (encoded_size += PB._encoded_size(x.metadata_payload, 20))
+    x.scheduler_cost_us !== zero(Float32) && (encoded_size += PB._encoded_size(x.scheduler_cost_us, 21))
+    !isempty(x.scheduler_cost_source) && (encoded_size += PB._encoded_size(x.scheduler_cost_source, 22))
     return encoded_size
 end
 
