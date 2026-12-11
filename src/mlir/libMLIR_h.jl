@@ -13325,7 +13325,7 @@ end
 """
     mlirExecutionEngineCreate(op, optLevel, numPaths, sharedLibPaths, enableObjectDump, enablePIC)
 
-Creates an ExecutionEngine for the provided ModuleOp. The ModuleOp is expected to be "translatable" to LLVM IR (only contains operations in dialects that implement the `LLVMTranslationDialectInterface`). The module ownership stays with the client and can be destroyed as soon as the call returns. `optLevel` is the optimization level to be used for transformation and code generation. LLVM passes at `optLevel` are run before code generation. The number and array of paths corresponding to shared libraries that will be loaded are specified via `numPaths` and `sharedLibPaths` respectively. The `enablePIC` arguments controls the relocation model, when true the generated code is emitted as "position independent", making it possible to save it and reload it as a shared object in another process. TODO: figure out other options.
+Creates an ExecutionEngine for the provided ModuleOp. The ModuleOp is expected to be "translatable" to LLVM IR (only contains operations in dialects that implement the `LLVMTranslationDialectInterface`). The module ownership stays with the client and can be destroyed as soon as the call returns. `optLevel` is the optimization level to be used for transformation and code generation. LLVM passes at `optLevel` are run before code generation. The number and array of paths corresponding to shared libraries that will be loaded are specified via `numPaths` and `sharedLibPaths` respectively. The translations of the builtin and LLVM dialects are registered in the module's context automatically. Translations of any other dialect in the module must be registered by the caller beforehand, e.g. with [`mlirRegisterAllLLVMTranslations`](@ref). The `enablePIC` arguments controls the relocation model, when true the generated code is emitted as "position independent", making it possible to save it and reload it as a shared object in another process. TODO: figure out other options.
 """
 function mlirExecutionEngineCreate(
     op, optLevel, numPaths, sharedLibPaths, enableObjectDump, enablePIC
@@ -14435,6 +14435,52 @@ function mlirTranslateOperationToSMTLIB(
     )::MlirLogicalResult
 end
 
+mutable struct LLVMOpaqueValue end
+
+"""
+Represents an individual value in LLVM IR.
+
+This models llvm::Value.
+"""
+const LLVMValueRef = Ptr{LLVMOpaqueValue}
+
+# typedef void ( * LLVMFatalErrorHandler ) ( const char * Reason )
+"""
+` LLVMCError`
+
+@{
+"""
+const LLVMFatalErrorHandler = Ptr{Cvoid}
+
+"""
+    LLVMInstallFatalErrorHandler(Handler)
+
+Install a fatal error handler. By default, if LLVM detects a fatal error, it will call exit(1). This may not be appropriate in many contexts. For example, doing exit(1) will bypass many crash reporting/tracing system tools. This function allows you to install a callback that will be invoked prior to the call to exit(1).
+"""
+function LLVMInstallFatalErrorHandler(Handler)
+    @ccall Reactant_jll.libReactantExtra.LLVMInstallFatalErrorHandler(
+        Handler::LLVMFatalErrorHandler
+    )::Cvoid
+end
+
+"""
+    LLVMResetFatalErrorHandler()
+
+Reset the fatal error handler. This resets LLVM's fatal error handling behavior to the default.
+"""
+function LLVMResetFatalErrorHandler()
+    @ccall Reactant_jll.libReactantExtra.LLVMResetFatalErrorHandler()::Cvoid
+end
+
+"""
+    LLVMEnablePrettyStackTrace()
+
+Enable LLVM's built-in stack trace code. This intercepts the OS's crash signals and prints which component of LLVM you were in at the time if the crash.
+"""
+function LLVMEnablePrettyStackTrace()
+    @ccall Reactant_jll.libReactantExtra.LLVMEnablePrettyStackTrace()::Cvoid
+end
+
 """
 ` LLVMCSupportTypes Types and Enumerations`
 
@@ -14478,15 +14524,6 @@ Each value in the LLVM IR has a type, an [`LLVMTypeRef`](@ref).
 llvm::Type
 """
 const LLVMTypeRef = Ptr{LLVMOpaqueType}
-
-mutable struct LLVMOpaqueValue end
-
-"""
-Represents an individual value in LLVM IR.
-
-This models llvm::Value.
-"""
-const LLVMValueRef = Ptr{LLVMOpaqueValue}
 
 mutable struct LLVMOpaqueBasicBlock end
 
@@ -14633,22 +14670,8686 @@ llvm::DbgRecord
 """
 const LLVMDbgRecordRef = Ptr{LLVMOpaqueDbgRecord}
 
+mutable struct LLVMOpaqueTargetData end
+
+"""
+` LLVMC LLVM-C: C interface to LLVM`
+
+This module exposes parts of the LLVM library as a C API.
+
+@{
+"""
+const LLVMTargetDataRef = Ptr{LLVMOpaqueTargetData}
+
+"""
+    LLVMOpcode
+
+External users depend on the following values being stable. It is not safe to reorder them.
+"""
+@cenum LLVMOpcode::UInt32 begin
+    LLVMRet = 0x0000000000000001
+    LLVMUncondBr = 0x0000000000000046
+    LLVMCondBr = 0x0000000000000047
+    LLVMSwitch = 0x0000000000000003
+    LLVMIndirectBr = 0x0000000000000004
+    LLVMInvoke = 0x0000000000000005
+    LLVMUnreachable = 0x0000000000000007
+    LLVMCallBr = 0x0000000000000043
+    LLVMFNeg = 0x0000000000000042
+    LLVMAdd = 0x0000000000000008
+    LLVMFAdd = 0x0000000000000009
+    LLVMSub = 0x000000000000000a
+    LLVMFSub = 0x000000000000000b
+    LLVMMul = 0x000000000000000c
+    LLVMFMul = 0x000000000000000d
+    LLVMUDiv = 0x000000000000000e
+    LLVMSDiv = 0x000000000000000f
+    LLVMFDiv = 0x0000000000000010
+    LLVMURem = 0x0000000000000011
+    LLVMSRem = 0x0000000000000012
+    LLVMFRem = 0x0000000000000013
+    LLVMShl = 0x0000000000000014
+    LLVMLShr = 0x0000000000000015
+    LLVMAShr = 0x0000000000000016
+    LLVMAnd = 0x0000000000000017
+    LLVMOr = 0x0000000000000018
+    LLVMXor = 0x0000000000000019
+    LLVMAlloca = 0x000000000000001a
+    LLVMLoad = 0x000000000000001b
+    LLVMStore = 0x000000000000001c
+    LLVMGetElementPtr = 0x000000000000001d
+    LLVMTrunc = 0x000000000000001e
+    LLVMZExt = 0x000000000000001f
+    LLVMSExt = 0x0000000000000020
+    LLVMFPToUI = 0x0000000000000021
+    LLVMFPToSI = 0x0000000000000022
+    LLVMUIToFP = 0x0000000000000023
+    LLVMSIToFP = 0x0000000000000024
+    LLVMFPTrunc = 0x0000000000000025
+    LLVMFPExt = 0x0000000000000026
+    LLVMPtrToInt = 0x0000000000000027
+    LLVMPtrToAddr = 0x0000000000000045
+    LLVMIntToPtr = 0x0000000000000028
+    LLVMBitCast = 0x0000000000000029
+    LLVMAddrSpaceCast = 0x000000000000003c
+    LLVMICmp = 0x000000000000002a
+    LLVMFCmp = 0x000000000000002b
+    LLVMPHI = 0x000000000000002c
+    LLVMCall = 0x000000000000002d
+    LLVMSelect = 0x000000000000002e
+    LLVMUserOp1 = 0x000000000000002f
+    LLVMUserOp2 = 0x0000000000000030
+    LLVMVAArg = 0x0000000000000031
+    LLVMExtractElement = 0x0000000000000032
+    LLVMInsertElement = 0x0000000000000033
+    LLVMShuffleVector = 0x0000000000000034
+    LLVMExtractValue = 0x0000000000000035
+    LLVMInsertValue = 0x0000000000000036
+    LLVMFreeze = 0x0000000000000044
+    LLVMBitInsert = 0x0000000000000048
+    LLVMBitExtract = 0x0000000000000049
+    LLVMFence = 0x0000000000000037
+    LLVMAtomicCmpXchg = 0x0000000000000038
+    LLVMAtomicRMW = 0x0000000000000039
+    LLVMResume = 0x000000000000003a
+    LLVMLandingPad = 0x000000000000003b
+    LLVMCleanupRet = 0x000000000000003d
+    LLVMCatchRet = 0x000000000000003e
+    LLVMCatchPad = 0x000000000000003f
+    LLVMCleanupPad = 0x0000000000000040
+    LLVMCatchSwitch = 0x0000000000000041
+end
+
+@cenum LLVMTypeKind::UInt32 begin
+    LLVMVoidTypeKind = 0x0000000000000000
+    LLVMHalfTypeKind = 0x0000000000000001
+    LLVMFloatTypeKind = 0x0000000000000002
+    LLVMDoubleTypeKind = 0x0000000000000003
+    LLVMX86_FP80TypeKind = 0x0000000000000004
+    LLVMFP128TypeKind = 0x0000000000000005
+    LLVMPPC_FP128TypeKind = 0x0000000000000006
+    LLVMLabelTypeKind = 0x0000000000000007
+    LLVMIntegerTypeKind = 0x0000000000000008
+    LLVMFunctionTypeKind = 0x0000000000000009
+    LLVMStructTypeKind = 0x000000000000000a
+    LLVMArrayTypeKind = 0x000000000000000b
+    LLVMPointerTypeKind = 0x000000000000000c
+    LLVMVectorTypeKind = 0x000000000000000d
+    LLVMMetadataTypeKind = 0x000000000000000e
+    LLVMTokenTypeKind = 0x0000000000000010
+    LLVMScalableVectorTypeKind = 0x0000000000000011
+    LLVMBFloatTypeKind = 0x0000000000000012
+    LLVMX86_AMXTypeKind = 0x0000000000000013
+    LLVMTargetExtTypeKind = 0x0000000000000014
+    LLVMByteTypeKind = 0x0000000000000015
+end
+
+@cenum LLVMLinkage::UInt32 begin
+    LLVMExternalLinkage = 0x0000000000000000
+    LLVMAvailableExternallyLinkage = 0x0000000000000001
+    LLVMLinkOnceAnyLinkage = 0x0000000000000002
+    LLVMLinkOnceODRLinkage = 0x0000000000000003
+    LLVMLinkOnceODRAutoHideLinkage = 0x0000000000000004
+    LLVMWeakAnyLinkage = 0x0000000000000005
+    LLVMWeakODRLinkage = 0x0000000000000006
+    LLVMAppendingLinkage = 0x0000000000000007
+    LLVMInternalLinkage = 0x0000000000000008
+    LLVMPrivateLinkage = 0x0000000000000009
+    LLVMDLLImportLinkage = 0x000000000000000a
+    LLVMDLLExportLinkage = 0x000000000000000b
+    LLVMExternalWeakLinkage = 0x000000000000000c
+    LLVMGhostLinkage = 0x000000000000000d
+    LLVMCommonLinkage = 0x000000000000000e
+    LLVMLinkerPrivateLinkage = 0x000000000000000f
+    LLVMLinkerPrivateWeakLinkage = 0x0000000000000010
+end
+
+@cenum LLVMVisibility::UInt32 begin
+    LLVMDefaultVisibility = 0x0000000000000000
+    LLVMHiddenVisibility = 0x0000000000000001
+    LLVMProtectedVisibility = 0x0000000000000002
+end
+
+@cenum LLVMUnnamedAddr::UInt32 begin
+    LLVMNoUnnamedAddr = 0x0000000000000000
+    LLVMLocalUnnamedAddr = 0x0000000000000001
+    LLVMGlobalUnnamedAddr = 0x0000000000000002
+end
+
+@cenum LLVMDLLStorageClass::UInt32 begin
+    LLVMDefaultStorageClass = 0x0000000000000000
+    LLVMDLLImportStorageClass = 0x0000000000000001
+    LLVMDLLExportStorageClass = 0x0000000000000002
+end
+
+@cenum LLVMCallConv::UInt32 begin
+    LLVMCCallConv = 0x0000000000000000
+    LLVMFastCallConv = 0x0000000000000008
+    LLVMColdCallConv = 0x0000000000000009
+    LLVMGHCCallConv = 0x000000000000000a
+    LLVMHiPECallConv = 0x000000000000000b
+    LLVMAnyRegCallConv = 0x000000000000000d
+    LLVMPreserveMostCallConv = 0x000000000000000e
+    LLVMPreserveAllCallConv = 0x000000000000000f
+    LLVMSwiftCallConv = 0x0000000000000010
+    LLVMCXXFASTTLSCallConv = 0x0000000000000011
+    LLVMX86StdcallCallConv = 0x0000000000000040
+    LLVMX86FastcallCallConv = 0x0000000000000041
+    LLVMARMAPCSCallConv = 0x0000000000000042
+    LLVMARMAAPCSCallConv = 0x0000000000000043
+    LLVMARMAAPCSVFPCallConv = 0x0000000000000044
+    LLVMMSP430INTRCallConv = 0x0000000000000045
+    LLVMX86ThisCallCallConv = 0x0000000000000046
+    LLVMPTXKernelCallConv = 0x0000000000000047
+    LLVMPTXDeviceCallConv = 0x0000000000000048
+    LLVMSPIRFUNCCallConv = 0x000000000000004b
+    LLVMSPIRKERNELCallConv = 0x000000000000004c
+    LLVMIntelOCLBICallConv = 0x000000000000004d
+    LLVMX8664SysVCallConv = 0x000000000000004e
+    LLVMWin64CallConv = 0x000000000000004f
+    LLVMX86VectorCallCallConv = 0x0000000000000050
+    LLVMHHVMCallConv = 0x0000000000000051
+    LLVMHHVMCCallConv = 0x0000000000000052
+    LLVMX86INTRCallConv = 0x0000000000000053
+    LLVMAVRINTRCallConv = 0x0000000000000054
+    LLVMAVRSIGNALCallConv = 0x0000000000000055
+    LLVMAVRBUILTINCallConv = 0x0000000000000056
+    LLVMAMDGPUVSCallConv = 0x0000000000000057
+    LLVMAMDGPUGSCallConv = 0x0000000000000058
+    LLVMAMDGPUPSCallConv = 0x0000000000000059
+    LLVMAMDGPUCSCallConv = 0x000000000000005a
+    LLVMAMDGPUKERNELCallConv = 0x000000000000005b
+    LLVMX86RegCallCallConv = 0x000000000000005c
+    LLVMAMDGPUHSCallConv = 0x000000000000005d
+    LLVMMSP430BUILTINCallConv = 0x000000000000005e
+    LLVMAMDGPULSCallConv = 0x000000000000005f
+    LLVMAMDGPUESCallConv = 0x0000000000000060
+end
+
+@cenum LLVMValueKind::UInt32 begin
+    LLVMArgumentValueKind = 0x0000000000000000
+    LLVMBasicBlockValueKind = 0x0000000000000001
+    LLVMMemoryUseValueKind = 0x0000000000000002
+    LLVMMemoryDefValueKind = 0x0000000000000003
+    LLVMMemoryPhiValueKind = 0x0000000000000004
+    LLVMFunctionValueKind = 0x0000000000000005
+    LLVMGlobalAliasValueKind = 0x0000000000000006
+    LLVMGlobalIFuncValueKind = 0x0000000000000007
+    LLVMGlobalVariableValueKind = 0x0000000000000008
+    LLVMBlockAddressValueKind = 0x0000000000000009
+    LLVMConstantExprValueKind = 0x000000000000000a
+    LLVMConstantArrayValueKind = 0x000000000000000b
+    LLVMConstantStructValueKind = 0x000000000000000c
+    LLVMConstantVectorValueKind = 0x000000000000000d
+    LLVMUndefValueValueKind = 0x000000000000000e
+    LLVMConstantAggregateZeroValueKind = 0x000000000000000f
+    LLVMConstantDataArrayValueKind = 0x0000000000000010
+    LLVMConstantDataVectorValueKind = 0x0000000000000011
+    LLVMConstantIntValueKind = 0x0000000000000012
+    LLVMConstantByteValueKind = 0x0000000000000013
+    LLVMConstantFPValueKind = 0x0000000000000014
+    LLVMConstantPointerNullValueKind = 0x0000000000000015
+    LLVMConstantTokenNoneValueKind = 0x0000000000000016
+    LLVMMetadataAsValueValueKind = 0x0000000000000017
+    LLVMInlineAsmValueKind = 0x0000000000000018
+    LLVMInstructionValueKind = 0x0000000000000019
+    LLVMPoisonValueValueKind = 0x000000000000001a
+    LLVMConstantTargetNoneValueKind = 0x000000000000001b
+    LLVMConstantPtrAuthValueKind = 0x000000000000001c
+end
+
+@cenum LLVMIntPredicate::UInt32 begin
+    LLVMIntEQ = 0x0000000000000020
+    LLVMIntNE = 0x0000000000000021
+    LLVMIntUGT = 0x0000000000000022
+    LLVMIntUGE = 0x0000000000000023
+    LLVMIntULT = 0x0000000000000024
+    LLVMIntULE = 0x0000000000000025
+    LLVMIntSGT = 0x0000000000000026
+    LLVMIntSGE = 0x0000000000000027
+    LLVMIntSLT = 0x0000000000000028
+    LLVMIntSLE = 0x0000000000000029
+end
+
+@cenum LLVMRealPredicate::UInt32 begin
+    LLVMRealPredicateFalse = 0x0000000000000000
+    LLVMRealOEQ = 0x0000000000000001
+    LLVMRealOGT = 0x0000000000000002
+    LLVMRealOGE = 0x0000000000000003
+    LLVMRealOLT = 0x0000000000000004
+    LLVMRealOLE = 0x0000000000000005
+    LLVMRealONE = 0x0000000000000006
+    LLVMRealORD = 0x0000000000000007
+    LLVMRealUNO = 0x0000000000000008
+    LLVMRealUEQ = 0x0000000000000009
+    LLVMRealUGT = 0x000000000000000a
+    LLVMRealUGE = 0x000000000000000b
+    LLVMRealULT = 0x000000000000000c
+    LLVMRealULE = 0x000000000000000d
+    LLVMRealUNE = 0x000000000000000e
+    LLVMRealPredicateTrue = 0x000000000000000f
+end
+
+@cenum LLVMThreadLocalMode::UInt32 begin
+    LLVMNotThreadLocal = 0x0000000000000000
+    LLVMGeneralDynamicTLSModel = 0x0000000000000001
+    LLVMLocalDynamicTLSModel = 0x0000000000000002
+    LLVMInitialExecTLSModel = 0x0000000000000003
+    LLVMLocalExecTLSModel = 0x0000000000000004
+end
+
+@cenum LLVMAtomicOrdering::UInt32 begin
+    LLVMAtomicOrderingNotAtomic = 0x0000000000000000
+    LLVMAtomicOrderingUnordered = 0x0000000000000001
+    LLVMAtomicOrderingMonotonic = 0x0000000000000002
+    LLVMAtomicOrderingAcquire = 0x0000000000000004
+    LLVMAtomicOrderingRelease = 0x0000000000000005
+    LLVMAtomicOrderingAcquireRelease = 0x0000000000000006
+    LLVMAtomicOrderingSequentiallyConsistent = 0x0000000000000007
+end
+
+@cenum LLVMAtomicRMWBinOp::UInt32 begin
+    LLVMAtomicRMWBinOpXchg = 0x0000000000000000
+    LLVMAtomicRMWBinOpAdd = 0x0000000000000001
+    LLVMAtomicRMWBinOpSub = 0x0000000000000002
+    LLVMAtomicRMWBinOpAnd = 0x0000000000000003
+    LLVMAtomicRMWBinOpNand = 0x0000000000000004
+    LLVMAtomicRMWBinOpOr = 0x0000000000000005
+    LLVMAtomicRMWBinOpXor = 0x0000000000000006
+    LLVMAtomicRMWBinOpMax = 0x0000000000000007
+    LLVMAtomicRMWBinOpMin = 0x0000000000000008
+    LLVMAtomicRMWBinOpUMax = 0x0000000000000009
+    LLVMAtomicRMWBinOpUMin = 0x000000000000000a
+    LLVMAtomicRMWBinOpFAdd = 0x000000000000000b
+    LLVMAtomicRMWBinOpFSub = 0x000000000000000c
+    LLVMAtomicRMWBinOpFMax = 0x000000000000000d
+    LLVMAtomicRMWBinOpFMin = 0x000000000000000e
+    LLVMAtomicRMWBinOpUIncWrap = 0x000000000000000f
+    LLVMAtomicRMWBinOpUDecWrap = 0x0000000000000010
+    LLVMAtomicRMWBinOpUSubCond = 0x0000000000000011
+    LLVMAtomicRMWBinOpUSubSat = 0x0000000000000012
+    LLVMAtomicRMWBinOpFMaximum = 0x0000000000000013
+    LLVMAtomicRMWBinOpFMinimum = 0x0000000000000014
+    LLVMAtomicRMWBinOpFMaximumNum = 0x0000000000000015
+    LLVMAtomicRMWBinOpFMinimumNum = 0x0000000000000016
+end
+
+@cenum LLVMDiagnosticSeverity::UInt32 begin
+    LLVMDSError = 0x0000000000000000
+    LLVMDSWarning = 0x0000000000000001
+    LLVMDSRemark = 0x0000000000000002
+    LLVMDSNote = 0x0000000000000003
+end
+
+@cenum LLVMInlineAsmDialect::UInt32 begin
+    LLVMInlineAsmDialectATT = 0x0000000000000000
+    LLVMInlineAsmDialectIntel = 0x0000000000000001
+end
+
+@cenum LLVMModuleFlagBehavior::UInt32 begin
+    LLVMModuleFlagBehaviorError = 0x0000000000000000
+    LLVMModuleFlagBehaviorWarning = 0x0000000000000001
+    LLVMModuleFlagBehaviorRequire = 0x0000000000000002
+    LLVMModuleFlagBehaviorOverride = 0x0000000000000003
+    LLVMModuleFlagBehaviorAppend = 0x0000000000000004
+    LLVMModuleFlagBehaviorAppendUnique = 0x0000000000000005
+end
+
+"""
+    __JL_Ctag_1
+
+Attribute index are either LLVMAttributeReturnIndex, LLVMAttributeFunctionIndex or a parameter number from 1 to N.
+"""
+@cenum __JL_Ctag_1::Int32 begin
+    LLVMAttributeReturnIndex = 0
+    LLVMAttributeFunctionIndex = -1
+end
+
+const LLVMAttributeIndex = Cuint
+
+"""
+    LLVMTailCallKind
+
+Tail call kind for [`LLVMSetTailCallKind`](@ref) and [`LLVMGetTailCallKind`](@ref).
+
+Note that 'musttail' implies 'tail'.
+
+# See also
+CallInst::TailCallKind
+"""
+@cenum LLVMTailCallKind::UInt32 begin
+    LLVMTailCallKindNone = 0x0000000000000000
+    LLVMTailCallKindTail = 0x0000000000000001
+    LLVMTailCallKindMustTail = 0x0000000000000002
+    LLVMTailCallKindNoTail = 0x0000000000000003
+end
+
+@cenum __JL_Ctag_2::UInt32 begin
+    LLVMFastMathAllowReassoc = 0x0000000000000001
+    LLVMFastMathNoNaNs = 0x0000000000000002
+    LLVMFastMathNoInfs = 0x0000000000000004
+    LLVMFastMathNoSignedZeros = 0x0000000000000008
+    LLVMFastMathAllowReciprocal = 0x0000000000000010
+    LLVMFastMathAllowContract = 0x0000000000000020
+    LLVMFastMathApproxFunc = 0x0000000000000040
+    LLVMFastMathNone = 0x0000000000000000
+    LLVMFastMathAll = 0x000000000000007f
+end
+
+"""
+Flags to indicate what fast-math-style optimizations are allowed on operations.
+
+See https://llvm.org/docs/LangRef.html#fast-math-flags
+"""
+const LLVMFastMathFlags = Cuint
+
+@cenum __JL_Ctag_3::UInt32 begin
+    LLVMGEPFlagInBounds = 0x0000000000000001
+    LLVMGEPFlagNUSW = 0x0000000000000002
+    LLVMGEPFlagNUW = 0x0000000000000004
+end
+
+"""
+Flags that constrain the allowed wrap semantics of a getelementptr instruction.
+
+See https://llvm.org/docs/LangRef.html#getelementptr-instruction
+"""
+const LLVMGEPNoWrapFlags = Cuint
+
+@cenum LLVMDbgRecordKind::UInt32 begin
+    LLVMDbgRecordLabel = 0x0000000000000000
+    LLVMDbgRecordDeclare = 0x0000000000000001
+    LLVMDbgRecordValue = 0x0000000000000002
+    LLVMDbgRecordAssign = 0x0000000000000003
+end
+
+"""
+    LLVMShutdown()
+
+Deallocate and destroy all ManagedStatic variables.
+
+# See also
+llvm::llvm\\_shutdown, ManagedStatic
+"""
+function LLVMShutdown()
+    @ccall Reactant_jll.libReactantExtra.LLVMShutdown()::Cvoid
+end
+
+"""
+    LLVMGetVersion(Major, Minor, Patch)
+
+Return the major, minor, and patch version of LLVM
+
+The version components are returned via the function's three output parameters or skipped if a NULL pointer was supplied.
+"""
+function LLVMGetVersion(Major, Minor, Patch)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetVersion(
+        Major::Ptr{Cuint}, Minor::Ptr{Cuint}, Patch::Ptr{Cuint}
+    )::Cvoid
+end
+
+function LLVMCreateMessage(Message)
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateMessage(Message::Cstring)::Cstring
+end
+
+function LLVMDisposeMessage(Message)
+    @ccall Reactant_jll.libReactantExtra.LLVMDisposeMessage(Message::Cstring)::Cvoid
+end
+
+# typedef void ( * LLVMDiagnosticHandler ) ( LLVMDiagnosticInfoRef , void * )
+"""
+` LLVMCCoreContext Contexts`
+
+Contexts are execution states for the core LLVM IR system.
+
+Most types are tied to a context instance. Multiple contexts can exist simultaneously. A single context is not thread safe. However, different contexts can execute on different threads simultaneously.
+
+@{
+"""
+const LLVMDiagnosticHandler = Ptr{Cvoid}
+
+# typedef void ( * LLVMYieldCallback ) ( LLVMContextRef , void * )
+const LLVMYieldCallback = Ptr{Cvoid}
+
+"""
+    LLVMContextCreate()
+
+Create a new context.
+
+Every call to this function should be paired with a call to [`LLVMContextDispose`](@ref)() or the context will leak memory.
+"""
+function LLVMContextCreate()
+    @ccall Reactant_jll.libReactantExtra.LLVMContextCreate()::LLVMContextRef
+end
+
+function LLVMGetGlobalContext()
+    @ccall Reactant_jll.libReactantExtra.LLVMGetGlobalContext()::LLVMContextRef
+end
+
+"""
+    LLVMContextSetDiagnosticHandler(C, Handler, DiagnosticContext)
+
+Set the diagnostic handler for this context.
+"""
+function LLVMContextSetDiagnosticHandler(C, Handler, DiagnosticContext)
+    @ccall Reactant_jll.libReactantExtra.LLVMContextSetDiagnosticHandler(
+        C::LLVMContextRef, Handler::LLVMDiagnosticHandler, DiagnosticContext::Ptr{Cvoid}
+    )::Cvoid
+end
+
+"""
+    LLVMContextGetDiagnosticHandler(C)
+
+Get the diagnostic handler of this context.
+"""
+function LLVMContextGetDiagnosticHandler(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMContextGetDiagnosticHandler(
+        C::LLVMContextRef
+    )::LLVMDiagnosticHandler
+end
+
+"""
+    LLVMContextGetDiagnosticContext(C)
+
+Get the diagnostic context of this context.
+"""
+function LLVMContextGetDiagnosticContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMContextGetDiagnosticContext(
+        C::LLVMContextRef
+    )::Ptr{Cvoid}
+end
+
+"""
+    LLVMContextSetYieldCallback(C, Callback, OpaqueHandle)
+
+Set the yield callback function for this context.
+
+# See also
+[`LLVMContext`](@ref)::setYieldCallback()
+"""
+function LLVMContextSetYieldCallback(C, Callback, OpaqueHandle)
+    @ccall Reactant_jll.libReactantExtra.LLVMContextSetYieldCallback(
+        C::LLVMContextRef, Callback::LLVMYieldCallback, OpaqueHandle::Ptr{Cvoid}
+    )::Cvoid
+end
+
+"""
+    LLVMContextShouldDiscardValueNames(C)
+
+Retrieve whether the given context is set to discard all value names.
+
+# See also
+[`LLVMContext`](@ref)::shouldDiscardValueNames()
+"""
+function LLVMContextShouldDiscardValueNames(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMContextShouldDiscardValueNames(
+        C::LLVMContextRef
+    )::LLVMBool
+end
+
+"""
+    LLVMContextSetDiscardValueNames(C, Discard)
+
+Set whether the given context discards all value names.
+
+If true, only the names of GlobalValue objects will be available in the IR. This can be used to save memory and runtime, especially in release mode.
+
+# See also
+[`LLVMContext`](@ref)::setDiscardValueNames()
+"""
+function LLVMContextSetDiscardValueNames(C, Discard)
+    @ccall Reactant_jll.libReactantExtra.LLVMContextSetDiscardValueNames(
+        C::LLVMContextRef, Discard::LLVMBool
+    )::Cvoid
+end
+
+"""
+    LLVMContextDispose(C)
+
+Destroy a context instance.
+
+This should be called for every call to [`LLVMContextCreate`](@ref)() or memory will be leaked.
+"""
+function LLVMContextDispose(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMContextDispose(C::LLVMContextRef)::Cvoid
+end
+
+"""
+    LLVMGetDiagInfoDescription(DI)
+
+Return a string representation of the DiagnosticInfo. Use [`LLVMDisposeMessage`](@ref) to free the string.
+
+# See also
+DiagnosticInfo::print()
+"""
+function LLVMGetDiagInfoDescription(DI)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetDiagInfoDescription(
+        DI::LLVMDiagnosticInfoRef
+    )::Cstring
+end
+
+"""
+    LLVMGetDiagInfoSeverity(DI)
+
+Return an enum [`LLVMDiagnosticSeverity`](@ref).
+
+# See also
+DiagnosticInfo::getSeverity()
+"""
+function LLVMGetDiagInfoSeverity(DI)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetDiagInfoSeverity(
+        DI::LLVMDiagnosticInfoRef
+    )::LLVMDiagnosticSeverity
+end
+
+function LLVMGetMDKindIDInContext(C, Name, SLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetMDKindIDInContext(
+        C::LLVMContextRef, Name::Cstring, SLen::Cuint
+    )::Cuint
+end
+
+function LLVMGetMDKindID(Name, SLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetMDKindID(Name::Cstring, SLen::Cuint)::Cuint
+end
+
+"""
+    LLVMGetSyncScopeID(C, Name, SLen)
+
+Maps a synchronization scope name to a ID unique within this context.
+"""
+function LLVMGetSyncScopeID(C, Name, SLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetSyncScopeID(
+        C::LLVMContextRef, Name::Cstring, SLen::Csize_t
+    )::Cuint
+end
+
+"""
+    LLVMGetEnumAttributeKindForName(Name, SLen)
+
+Return an unique id given the name of a enum attribute, or 0 if no attribute by that name exists.
+
+See http://llvm.org/docs/LangRef.html#parameter-attributes and http://llvm.org/docs/LangRef.html#function-attributes for the list of available attributes.
+
+NB: Attribute names and/or id are subject to change without going through the C API deprecation cycle.
+"""
+function LLVMGetEnumAttributeKindForName(Name, SLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetEnumAttributeKindForName(
+        Name::Cstring, SLen::Csize_t
+    )::Cuint
+end
+
+function LLVMGetLastEnumAttributeKind()
+    @ccall Reactant_jll.libReactantExtra.LLVMGetLastEnumAttributeKind()::Cuint
+end
+
+"""
+    LLVMCreateEnumAttribute(C, KindID, Val)
+
+Create an enum attribute.
+"""
+function LLVMCreateEnumAttribute(C, KindID, Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateEnumAttribute(
+        C::LLVMContextRef, KindID::Cuint, Val::UInt64
+    )::LLVMAttributeRef
+end
+
+"""
+    LLVMGetEnumAttributeKind(A)
+
+Get the unique id corresponding to the enum attribute passed as argument.
+"""
+function LLVMGetEnumAttributeKind(A)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetEnumAttributeKind(
+        A::LLVMAttributeRef
+    )::Cuint
+end
+
+"""
+    LLVMGetEnumAttributeValue(A)
+
+Get the enum attribute's value. 0 is returned if none exists.
+"""
+function LLVMGetEnumAttributeValue(A)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetEnumAttributeValue(
+        A::LLVMAttributeRef
+    )::UInt64
+end
+
+"""
+    LLVMCreateTypeAttribute(C, KindID, type_ref)
+
+Create a type attribute
+"""
+function LLVMCreateTypeAttribute(C, KindID, type_ref)
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateTypeAttribute(
+        C::LLVMContextRef, KindID::Cuint, type_ref::LLVMTypeRef
+    )::LLVMAttributeRef
+end
+
+"""
+    LLVMGetTypeAttributeValue(A)
+
+Get the type attribute's value.
+"""
+function LLVMGetTypeAttributeValue(A)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetTypeAttributeValue(
+        A::LLVMAttributeRef
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMCreateConstantRangeAttribute(C, KindID, NumBits, LowerWords, UpperWords)
+
+Create a ConstantRange attribute.
+
+LowerWords and UpperWords need to be NumBits divided by 64 rounded up elements long.
+"""
+function LLVMCreateConstantRangeAttribute(C, KindID, NumBits, LowerWords, UpperWords)
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateConstantRangeAttribute(
+        C::LLVMContextRef,
+        KindID::Cuint,
+        NumBits::Cuint,
+        LowerWords::Ptr{UInt64},
+        UpperWords::Ptr{UInt64},
+    )::LLVMAttributeRef
+end
+
+"""
+    LLVMDenormalModeKind
+
+Represent different denormal handling kinds for use with [`LLVMCreateDenormalFPEnvAttribute`](@ref).
+"""
+@cenum LLVMDenormalModeKind::UInt32 begin
+    LLVMDenormalModeKindIEEE = 0x0000000000000000
+    LLVMDenormalModeKindPreserveSign = 0x0000000000000001
+    LLVMDenormalModeKindPositiveZero = 0x0000000000000002
+    LLVMDenormalModeKindDynamic = 0x0000000000000003
+end
+
+"""
+    LLVMCreateDenormalFPEnvAttribute(C, DefaultModeOutput, DefaultModeInput, FloatModeOutput, FloatModeInput)
+
+Create a DenormalFPEnv attribute.
+
+`DefaultModeOutput` is the assumed denormal handling for the outputs of most floating-point types.
+
+`DefaultModeInput` is the assumed denormal handling for the inputs of most floating-point types.
+
+`FloatModeOutput` is the assumed denormal handling for the outputs of float. This should always be the same as as DefaultModeOutput for most targets.
+
+`FloatModeInput` is the assumed denormal handling for the inputs of float. This should always be the same as as DefaultModeInput for most targets.
+"""
+function LLVMCreateDenormalFPEnvAttribute(
+    C, DefaultModeOutput, DefaultModeInput, FloatModeOutput, FloatModeInput
+)
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateDenormalFPEnvAttribute(
+        C::LLVMContextRef,
+        DefaultModeOutput::LLVMDenormalModeKind,
+        DefaultModeInput::LLVMDenormalModeKind,
+        FloatModeOutput::LLVMDenormalModeKind,
+        FloatModeInput::LLVMDenormalModeKind,
+    )::LLVMAttributeRef
+end
+
+"""
+    LLVMCreateStringAttribute(C, K, KLength, V, VLength)
+
+Create a string attribute.
+"""
+function LLVMCreateStringAttribute(C, K, KLength, V, VLength)
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateStringAttribute(
+        C::LLVMContextRef, K::Cstring, KLength::Cuint, V::Cstring, VLength::Cuint
+    )::LLVMAttributeRef
+end
+
+"""
+    LLVMGetStringAttributeKind(A, Length)
+
+Get the string attribute's kind.
+"""
+function LLVMGetStringAttributeKind(A, Length)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetStringAttributeKind(
+        A::LLVMAttributeRef, Length::Ptr{Cuint}
+    )::Cstring
+end
+
+"""
+    LLVMGetStringAttributeValue(A, Length)
+
+Get the string attribute's value.
+"""
+function LLVMGetStringAttributeValue(A, Length)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetStringAttributeValue(
+        A::LLVMAttributeRef, Length::Ptr{Cuint}
+    )::Cstring
+end
+
+"""
+    LLVMIsEnumAttribute(A)
+
+Check for the different types of attributes.
+"""
+function LLVMIsEnumAttribute(A)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsEnumAttribute(A::LLVMAttributeRef)::LLVMBool
+end
+
+function LLVMIsStringAttribute(A)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsStringAttribute(
+        A::LLVMAttributeRef
+    )::LLVMBool
+end
+
+function LLVMIsTypeAttribute(A)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsTypeAttribute(A::LLVMAttributeRef)::LLVMBool
+end
+
+"""
+    LLVMGetTypeByName2(C, Name)
+
+Obtain a Type from a context by its registered name.
+"""
+function LLVMGetTypeByName2(C, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetTypeByName2(
+        C::LLVMContextRef, Name::Cstring
+    )::LLVMTypeRef
+end
+
+function LLVMModuleCreateWithName(ModuleID)
+    @ccall Reactant_jll.libReactantExtra.LLVMModuleCreateWithName(
+        ModuleID::Cstring
+    )::LLVMModuleRef
+end
+
+"""
+    LLVMModuleCreateWithNameInContext(ModuleID, C)
+
+Create a new, empty module in a specific context.
+
+Every invocation should be paired with [`LLVMDisposeModule`](@ref)() or memory will be leaked.
+"""
+function LLVMModuleCreateWithNameInContext(ModuleID, C)
+    @ccall Reactant_jll.libReactantExtra.LLVMModuleCreateWithNameInContext(
+        ModuleID::Cstring, C::LLVMContextRef
+    )::LLVMModuleRef
+end
+
+"""
+    LLVMCloneModule(M)
+
+Return an exact copy of the specified module.
+"""
+function LLVMCloneModule(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMCloneModule(M::LLVMModuleRef)::LLVMModuleRef
+end
+
+"""
+    LLVMDisposeModule(M)
+
+Destroy a module instance.
+
+This must be called for every created module or memory will be leaked.
+"""
+function LLVMDisposeModule(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMDisposeModule(M::LLVMModuleRef)::Cvoid
+end
+
+"""
+    LLVMIsNewDbgInfoFormat(M)
+
+Soon to be deprecated. See https://llvm.org/docs/RemoveDIsDebugInfo.html#c-api-changes
+
+Returns true if the module is in the new debug info mode which uses non-instruction debug records instead of debug intrinsics for variable location tracking.
+"""
+function LLVMIsNewDbgInfoFormat(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsNewDbgInfoFormat(M::LLVMModuleRef)::LLVMBool
+end
+
+"""
+    LLVMSetIsNewDbgInfoFormat(M, UseNewFormat)
+
+Soon to be deprecated. See https://llvm.org/docs/RemoveDIsDebugInfo.html#c-api-changes
+
+Convert module into desired debug info format.
+"""
+function LLVMSetIsNewDbgInfoFormat(M, UseNewFormat)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetIsNewDbgInfoFormat(
+        M::LLVMModuleRef, UseNewFormat::LLVMBool
+    )::Cvoid
+end
+
+"""
+    LLVMGetModuleIdentifier(M, Len)
+
+Obtain the identifier of a module.
+
+# Arguments
+* `M`: [`Module`](@ref) to obtain identifier of
+* `Len`: Out parameter which holds the length of the returned string.
+# Returns
+The identifier of M.
+# See also
+[`Module`](@ref)::getModuleIdentifier()
+"""
+function LLVMGetModuleIdentifier(M, Len)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetModuleIdentifier(
+        M::LLVMModuleRef, Len::Ptr{Csize_t}
+    )::Cstring
+end
+
+"""
+    LLVMSetModuleIdentifier(M, Ident, Len)
+
+Set the identifier of a module to a string Ident with length Len.
+
+# Arguments
+* `M`: The module to set identifier
+* `Ident`: The string to set M's identifier to
+* `Len`: Length of Ident
+# See also
+[`Module`](@ref)::setModuleIdentifier()
+"""
+function LLVMSetModuleIdentifier(M, Ident, Len)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetModuleIdentifier(
+        M::LLVMModuleRef, Ident::Cstring, Len::Csize_t
+    )::Cvoid
+end
+
+"""
+    LLVMGetSourceFileName(M, Len)
+
+Obtain the module's original source file name.
+
+# Arguments
+* `M`: [`Module`](@ref) to obtain the name of
+* `Len`: Out parameter which holds the length of the returned string
+# Returns
+The original source file name of M
+# See also
+[`Module`](@ref)::getSourceFileName()
+"""
+function LLVMGetSourceFileName(M, Len)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetSourceFileName(
+        M::LLVMModuleRef, Len::Ptr{Csize_t}
+    )::Cstring
+end
+
+"""
+    LLVMSetSourceFileName(M, Name, Len)
+
+Set the original source file name of a module to a string Name with length Len.
+
+# Arguments
+* `M`: The module to set the source file name of
+* `Name`: The string to set M's source file name to
+* `Len`: Length of Name
+# See also
+[`Module`](@ref)::setSourceFileName()
+"""
+function LLVMSetSourceFileName(M, Name, Len)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetSourceFileName(
+        M::LLVMModuleRef, Name::Cstring, Len::Csize_t
+    )::Cvoid
+end
+
+"""
+    LLVMGetDataLayoutStr(M)
+
+Obtain the data layout for a module.
+
+[`LLVMGetDataLayout`](@ref) is DEPRECATED, as the name is not only incorrect, but match the name of another method on the module. Prefer the use of [`LLVMGetDataLayoutStr`](@ref), which is not ambiguous.
+
+# See also
+[`Module`](@ref)::getDataLayoutStr()
+"""
+function LLVMGetDataLayoutStr(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetDataLayoutStr(M::LLVMModuleRef)::Cstring
+end
+
+function LLVMGetDataLayout(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetDataLayout(M::LLVMModuleRef)::Cstring
+end
+
+"""
+    LLVMSetDataLayout(M, DataLayoutStr)
+
+Set the data layout for a module.
+
+# See also
+[`Module`](@ref)::setDataLayout()
+"""
+function LLVMSetDataLayout(M, DataLayoutStr)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetDataLayout(
+        M::LLVMModuleRef, DataLayoutStr::Cstring
+    )::Cvoid
+end
+
+"""
+    LLVMGetTarget(M)
+
+Obtain the target triple for a module.
+
+# See also
+[`Module`](@ref)::getTargetTriple()
+"""
+function LLVMGetTarget(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetTarget(M::LLVMModuleRef)::Cstring
+end
+
+"""
+    LLVMSetTarget(M, Triple)
+
+Set the target triple for a module.
+
+# See also
+[`Module`](@ref)::setTargetTriple()
+"""
+function LLVMSetTarget(M, Triple)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetTarget(
+        M::LLVMModuleRef, Triple::Cstring
+    )::Cvoid
+end
+
+"""
+    LLVMCopyModuleFlagsMetadata(M, Len)
+
+Returns the module flags as an array of flag-key-value triples. The caller is responsible for freeing this array by calling [`LLVMDisposeModuleFlagsMetadata`](@ref).
+
+# See also
+[`Module`](@ref)::getModuleFlagsMetadata()
+"""
+function LLVMCopyModuleFlagsMetadata(M, Len)
+    @ccall Reactant_jll.libReactantExtra.LLVMCopyModuleFlagsMetadata(
+        M::LLVMModuleRef, Len::Ptr{Csize_t}
+    )::Ptr{LLVMModuleFlagEntry}
+end
+
+"""
+    LLVMDisposeModuleFlagsMetadata(Entries)
+
+Destroys module flags metadata entries.
+"""
+function LLVMDisposeModuleFlagsMetadata(Entries)
+    @ccall Reactant_jll.libReactantExtra.LLVMDisposeModuleFlagsMetadata(
+        Entries::Ptr{LLVMModuleFlagEntry}
+    )::Cvoid
+end
+
+"""
+    LLVMModuleFlagEntriesGetFlagBehavior(Entries, Index)
+
+Returns the flag behavior for a module flag entry at a specific index.
+
+# See also
+[`Module`](@ref)::ModuleFlagEntry::Behavior
+"""
+function LLVMModuleFlagEntriesGetFlagBehavior(Entries, Index)
+    @ccall Reactant_jll.libReactantExtra.LLVMModuleFlagEntriesGetFlagBehavior(
+        Entries::Ptr{LLVMModuleFlagEntry}, Index::Cuint
+    )::LLVMModuleFlagBehavior
+end
+
+"""
+    LLVMModuleFlagEntriesGetKey(Entries, Index, Len)
+
+Returns the key for a module flag entry at a specific index.
+
+# See also
+[`Module`](@ref)::ModuleFlagEntry::Key
+"""
+function LLVMModuleFlagEntriesGetKey(Entries, Index, Len)
+    @ccall Reactant_jll.libReactantExtra.LLVMModuleFlagEntriesGetKey(
+        Entries::Ptr{LLVMModuleFlagEntry}, Index::Cuint, Len::Ptr{Csize_t}
+    )::Cstring
+end
+
+"""
+    LLVMModuleFlagEntriesGetMetadata(Entries, Index)
+
+Returns the metadata for a module flag entry at a specific index.
+
+# See also
+[`Module`](@ref)::ModuleFlagEntry::Val
+"""
+function LLVMModuleFlagEntriesGetMetadata(Entries, Index)
+    @ccall Reactant_jll.libReactantExtra.LLVMModuleFlagEntriesGetMetadata(
+        Entries::Ptr{LLVMModuleFlagEntry}, Index::Cuint
+    )::LLVMMetadataRef
+end
+
+"""
+    LLVMGetModuleFlag(M, Key, KeyLen)
+
+Add a module-level flag to the module-level flags metadata if it doesn't already exist.
+
+# See also
+[`Module`](@ref)::getModuleFlag()
+"""
+function LLVMGetModuleFlag(M, Key, KeyLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetModuleFlag(
+        M::LLVMModuleRef, Key::Cstring, KeyLen::Csize_t
+    )::LLVMMetadataRef
+end
+
+"""
+    LLVMAddModuleFlag(M, Behavior, Key, KeyLen, Val)
+
+Add a module-level flag to the module-level flags metadata if it doesn't already exist.
+
+# See also
+[`Module`](@ref)::addModuleFlag()
+"""
+function LLVMAddModuleFlag(M, Behavior, Key, KeyLen, Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMAddModuleFlag(
+        M::LLVMModuleRef,
+        Behavior::LLVMModuleFlagBehavior,
+        Key::Cstring,
+        KeyLen::Csize_t,
+        Val::LLVMMetadataRef,
+    )::Cvoid
+end
+
+"""
+    LLVMDumpModule(M)
+
+Dump a representation of a module to stderr.
+
+# See also
+[`Module`](@ref)::dump()
+"""
+function LLVMDumpModule(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMDumpModule(M::LLVMModuleRef)::Cvoid
+end
+
+"""
+    LLVMPrintModuleToFile(M, Filename, ErrorMessage)
+
+Print a representation of a module to a file. The ErrorMessage needs to be disposed with [`LLVMDisposeMessage`](@ref). Returns 0 on success, 1 otherwise.
+
+# See also
+[`Module`](@ref)::print()
+"""
+function LLVMPrintModuleToFile(M, Filename, ErrorMessage)
+    @ccall Reactant_jll.libReactantExtra.LLVMPrintModuleToFile(
+        M::LLVMModuleRef, Filename::Cstring, ErrorMessage::Ptr{Cstring}
+    )::LLVMBool
+end
+
+"""
+    LLVMPrintModuleToString(M)
+
+Return a string representation of the module. Use [`LLVMDisposeMessage`](@ref) to free the string.
+
+# See also
+[`Module`](@ref)::print()
+"""
+function LLVMPrintModuleToString(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMPrintModuleToString(M::LLVMModuleRef)::Cstring
+end
+
+"""
+    LLVMGetModuleInlineAsm(M, Len)
+
+Get inline assembly for a module.
+
+# See also
+[`Module`](@ref)::getModuleInlineAsm()
+"""
+function LLVMGetModuleInlineAsm(M, Len)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetModuleInlineAsm(
+        M::LLVMModuleRef, Len::Ptr{Csize_t}
+    )::Cstring
+end
+
+"""
+    LLVMSetModuleInlineAsm2(M, Asm, Len)
+
+Set inline assembly for a module.
+
+# See also
+[`Module`](@ref)::setModuleInlineAsm()
+"""
+function LLVMSetModuleInlineAsm2(M, Asm, Len)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetModuleInlineAsm2(
+        M::LLVMModuleRef, Asm::Cstring, Len::Csize_t
+    )::Cvoid
+end
+
+"""
+    LLVMAppendModuleInlineAsm(M, Asm, Len)
+
+Append inline assembly to a module.
+
+# See also
+[`Module`](@ref)::appendModuleInlineAsm()
+"""
+function LLVMAppendModuleInlineAsm(M, Asm, Len)
+    @ccall Reactant_jll.libReactantExtra.LLVMAppendModuleInlineAsm(
+        M::LLVMModuleRef, Asm::Cstring, Len::Csize_t
+    )::Cvoid
+end
+
+"""
+    LLVMGetInlineAsm(Ty, AsmString, AsmStringSize, Constraints, ConstraintsSize, HasSideEffects, IsAlignStack, Dialect, CanThrow)
+
+Create the specified uniqued inline asm string.
+
+# See also
+InlineAsm::get()
+"""
+function LLVMGetInlineAsm(
+    Ty,
+    AsmString,
+    AsmStringSize,
+    Constraints,
+    ConstraintsSize,
+    HasSideEffects,
+    IsAlignStack,
+    Dialect,
+    CanThrow,
+)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetInlineAsm(
+        Ty::LLVMTypeRef,
+        AsmString::Cstring,
+        AsmStringSize::Csize_t,
+        Constraints::Cstring,
+        ConstraintsSize::Csize_t,
+        HasSideEffects::LLVMBool,
+        IsAlignStack::LLVMBool,
+        Dialect::LLVMInlineAsmDialect,
+        CanThrow::LLVMBool,
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetInlineAsmAsmString(InlineAsmVal, Len)
+
+Get the template string used for an inline assembly snippet
+"""
+function LLVMGetInlineAsmAsmString(InlineAsmVal, Len)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetInlineAsmAsmString(
+        InlineAsmVal::LLVMValueRef, Len::Ptr{Csize_t}
+    )::Cstring
+end
+
+"""
+    LLVMGetInlineAsmConstraintString(InlineAsmVal, Len)
+
+Get the raw constraint string for an inline assembly snippet
+"""
+function LLVMGetInlineAsmConstraintString(InlineAsmVal, Len)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetInlineAsmConstraintString(
+        InlineAsmVal::LLVMValueRef, Len::Ptr{Csize_t}
+    )::Cstring
+end
+
+"""
+    LLVMGetInlineAsmDialect(InlineAsmVal)
+
+Get the dialect used by the inline asm snippet
+"""
+function LLVMGetInlineAsmDialect(InlineAsmVal)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetInlineAsmDialect(
+        InlineAsmVal::LLVMValueRef
+    )::LLVMInlineAsmDialect
+end
+
+"""
+    LLVMGetInlineAsmFunctionType(InlineAsmVal)
+
+Get the function type of the inline assembly snippet. The same type that was passed into [`LLVMGetInlineAsm`](@ref) originally
+
+# See also
+[`LLVMGetInlineAsm`](@ref)
+"""
+function LLVMGetInlineAsmFunctionType(InlineAsmVal)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetInlineAsmFunctionType(
+        InlineAsmVal::LLVMValueRef
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMGetInlineAsmHasSideEffects(InlineAsmVal)
+
+Get if the inline asm snippet has side effects
+"""
+function LLVMGetInlineAsmHasSideEffects(InlineAsmVal)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetInlineAsmHasSideEffects(
+        InlineAsmVal::LLVMValueRef
+    )::LLVMBool
+end
+
+"""
+    LLVMGetInlineAsmNeedsAlignedStack(InlineAsmVal)
+
+Get if the inline asm snippet needs an aligned stack
+"""
+function LLVMGetInlineAsmNeedsAlignedStack(InlineAsmVal)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetInlineAsmNeedsAlignedStack(
+        InlineAsmVal::LLVMValueRef
+    )::LLVMBool
+end
+
+"""
+    LLVMGetInlineAsmCanUnwind(InlineAsmVal)
+
+Get if the inline asm snippet may unwind the stack
+"""
+function LLVMGetInlineAsmCanUnwind(InlineAsmVal)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetInlineAsmCanUnwind(
+        InlineAsmVal::LLVMValueRef
+    )::LLVMBool
+end
+
+"""
+    LLVMGetModuleContext(M)
+
+Obtain the context to which this module is associated.
+
+# See also
+[`Module`](@ref)::getContext()
+"""
+function LLVMGetModuleContext(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetModuleContext(
+        M::LLVMModuleRef
+    )::LLVMContextRef
+end
+
+"""
+    LLVMGetTypeByName(M, Name)
+
+Deprecated: Use [`LLVMGetTypeByName2`](@ref) instead.
+"""
+function LLVMGetTypeByName(M, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetTypeByName(
+        M::LLVMModuleRef, Name::Cstring
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMGetFirstNamedMetadata(M)
+
+Obtain an iterator to the first NamedMDNode in a [`Module`](@ref).
+
+# See also
+llvm::[`Module`](@ref)::named\\_metadata\\_begin()
+"""
+function LLVMGetFirstNamedMetadata(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetFirstNamedMetadata(
+        M::LLVMModuleRef
+    )::LLVMNamedMDNodeRef
+end
+
+"""
+    LLVMGetLastNamedMetadata(M)
+
+Obtain an iterator to the last NamedMDNode in a [`Module`](@ref).
+
+# See also
+llvm::[`Module`](@ref)::named\\_metadata\\_end()
+"""
+function LLVMGetLastNamedMetadata(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetLastNamedMetadata(
+        M::LLVMModuleRef
+    )::LLVMNamedMDNodeRef
+end
+
+"""
+    LLVMGetNextNamedMetadata(NamedMDNode)
+
+Advance a NamedMDNode iterator to the next NamedMDNode.
+
+Returns NULL if the iterator was already at the end and there are no more named metadata nodes.
+"""
+function LLVMGetNextNamedMetadata(NamedMDNode)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNextNamedMetadata(
+        NamedMDNode::LLVMNamedMDNodeRef
+    )::LLVMNamedMDNodeRef
+end
+
+"""
+    LLVMGetPreviousNamedMetadata(NamedMDNode)
+
+Decrement a NamedMDNode iterator to the previous NamedMDNode.
+
+Returns NULL if the iterator was already at the beginning and there are no previous named metadata nodes.
+"""
+function LLVMGetPreviousNamedMetadata(NamedMDNode)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetPreviousNamedMetadata(
+        NamedMDNode::LLVMNamedMDNodeRef
+    )::LLVMNamedMDNodeRef
+end
+
+"""
+    LLVMGetNamedMetadata(M, Name, NameLen)
+
+Retrieve a NamedMDNode with the given name, returning NULL if no such node exists.
+
+# See also
+llvm::[`Module`](@ref)::getNamedMetadata()
+"""
+function LLVMGetNamedMetadata(M, Name, NameLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNamedMetadata(
+        M::LLVMModuleRef, Name::Cstring, NameLen::Csize_t
+    )::LLVMNamedMDNodeRef
+end
+
+"""
+    LLVMGetOrInsertNamedMetadata(M, Name, NameLen)
+
+Retrieve a NamedMDNode with the given name, creating a new node if no such node exists.
+
+# See also
+llvm::[`Module`](@ref)::getOrInsertNamedMetadata()
+"""
+function LLVMGetOrInsertNamedMetadata(M, Name, NameLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetOrInsertNamedMetadata(
+        M::LLVMModuleRef, Name::Cstring, NameLen::Csize_t
+    )::LLVMNamedMDNodeRef
+end
+
+"""
+    LLVMGetNamedMetadataName(NamedMD, NameLen)
+
+Retrieve the name of a NamedMDNode.
+
+# See also
+llvm::NamedMDNode::getName()
+"""
+function LLVMGetNamedMetadataName(NamedMD, NameLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNamedMetadataName(
+        NamedMD::LLVMNamedMDNodeRef, NameLen::Ptr{Csize_t}
+    )::Cstring
+end
+
+"""
+    LLVMGetNamedMetadataNumOperands(M, Name)
+
+Obtain the number of operands for named metadata in a module.
+
+# See also
+llvm::[`Module`](@ref)::getNamedMetadata()
+"""
+function LLVMGetNamedMetadataNumOperands(M, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNamedMetadataNumOperands(
+        M::LLVMModuleRef, Name::Cstring
+    )::Cuint
+end
+
+"""
+    LLVMGetNamedMetadataOperands(M, Name, Dest)
+
+Obtain the named metadata operands for a module.
+
+The passed [`LLVMValueRef`](@ref) pointer should refer to an array of [`LLVMValueRef`](@ref) at least [`LLVMGetNamedMetadataNumOperands`](@ref) long. This array will be populated with the [`LLVMValueRef`](@ref) instances. Each instance corresponds to a llvm::MDNode.
+
+# See also
+llvm::[`Module`](@ref)::getNamedMetadata(), llvm::MDNode::getOperand()
+"""
+function LLVMGetNamedMetadataOperands(M, Name, Dest)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNamedMetadataOperands(
+        M::LLVMModuleRef, Name::Cstring, Dest::Ptr{LLVMValueRef}
+    )::Cvoid
+end
+
+"""
+    LLVMAddNamedMetadataOperand(M, Name, Val)
+
+Add an operand to named metadata.
+
+# See also
+llvm::[`Module`](@ref)::getNamedMetadata(), llvm::MDNode::addOperand()
+"""
+function LLVMAddNamedMetadataOperand(M, Name, Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMAddNamedMetadataOperand(
+        M::LLVMModuleRef, Name::Cstring, Val::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMGetDebugLocDirectory(Val, Length)
+
+Return the directory of the debug location for this value, which must be an llvm::Instruction, llvm::GlobalVariable, or llvm::Function.
+
+# See also
+llvm::Instruction::getDebugLoc(), llvm::GlobalVariable::getDebugInfo(), llvm::Function::getSubprogram()
+"""
+function LLVMGetDebugLocDirectory(Val, Length)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetDebugLocDirectory(
+        Val::LLVMValueRef, Length::Ptr{Cuint}
+    )::Cstring
+end
+
+"""
+    LLVMGetDebugLocFilename(Val, Length)
+
+Return the filename of the debug location for this value, which must be an llvm::Instruction, llvm::GlobalVariable, or llvm::Function.
+
+# See also
+llvm::Instruction::getDebugLoc(), llvm::GlobalVariable::getDebugInfo(), llvm::Function::getSubprogram()
+"""
+function LLVMGetDebugLocFilename(Val, Length)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetDebugLocFilename(
+        Val::LLVMValueRef, Length::Ptr{Cuint}
+    )::Cstring
+end
+
+"""
+    LLVMGetDebugLocLine(Val)
+
+Return the line number of the debug location for this value, which must be an llvm::Instruction, llvm::GlobalVariable, or llvm::Function.
+
+# See also
+llvm::Instruction::getDebugLoc(), llvm::GlobalVariable::getDebugInfo(), llvm::Function::getSubprogram()
+"""
+function LLVMGetDebugLocLine(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetDebugLocLine(Val::LLVMValueRef)::Cuint
+end
+
+"""
+    LLVMGetDebugLocColumn(Val)
+
+Return the column number of the debug location for this value, which must be an llvm::Instruction.
+
+# See also
+llvm::Instruction::getDebugLoc()
+"""
+function LLVMGetDebugLocColumn(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetDebugLocColumn(Val::LLVMValueRef)::Cuint
+end
+
+"""
+    LLVMAddFunction(M, Name, FunctionTy)
+
+Add a function to a module under a specified name.
+
+# See also
+llvm::Function::Create()
+"""
+function LLVMAddFunction(M, Name, FunctionTy)
+    @ccall Reactant_jll.libReactantExtra.LLVMAddFunction(
+        M::LLVMModuleRef, Name::Cstring, FunctionTy::LLVMTypeRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetOrInsertFunction(M, Name, NameLen, FunctionTy)
+
+Obtain or insert a function into a module.
+
+If a function with the specified name already exists in the module, it is returned. Otherwise, a new function is created in the module with the specified name and type and is returned.
+
+The returned value corresponds to a llvm::Function instance.
+
+# See also
+llvm::[`Module`](@ref)::getOrInsertFunction()
+"""
+function LLVMGetOrInsertFunction(M, Name, NameLen, FunctionTy)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetOrInsertFunction(
+        M::LLVMModuleRef, Name::Cstring, NameLen::Csize_t, FunctionTy::LLVMTypeRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetNamedFunction(M, Name)
+
+Obtain a Function value from a [`Module`](@ref) by its name.
+
+The returned value corresponds to a llvm::Function value.
+
+# See also
+llvm::[`Module`](@ref)::getFunction()
+"""
+function LLVMGetNamedFunction(M, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNamedFunction(
+        M::LLVMModuleRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetNamedFunctionWithLength(M, Name, Length)
+
+Obtain a Function value from a [`Module`](@ref) by its name.
+
+The returned value corresponds to a llvm::Function value.
+
+# See also
+llvm::[`Module`](@ref)::getFunction()
+"""
+function LLVMGetNamedFunctionWithLength(M, Name, Length)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNamedFunctionWithLength(
+        M::LLVMModuleRef, Name::Cstring, Length::Csize_t
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetFirstFunction(M)
+
+Obtain an iterator to the first Function in a [`Module`](@ref).
+
+# See also
+llvm::[`Module`](@ref)::begin()
+"""
+function LLVMGetFirstFunction(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetFirstFunction(
+        M::LLVMModuleRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetLastFunction(M)
+
+Obtain an iterator to the last Function in a [`Module`](@ref).
+
+# See also
+llvm::[`Module`](@ref)::end()
+"""
+function LLVMGetLastFunction(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetLastFunction(M::LLVMModuleRef)::LLVMValueRef
+end
+
+"""
+    LLVMGetNextFunction(Fn)
+
+Advance a Function iterator to the next Function.
+
+Returns NULL if the iterator was already at the end and there are no more functions.
+"""
+function LLVMGetNextFunction(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNextFunction(Fn::LLVMValueRef)::LLVMValueRef
+end
+
+"""
+    LLVMGetPreviousFunction(Fn)
+
+Decrement a Function iterator to the previous Function.
+
+Returns NULL if the iterator was already at the beginning and there are no previous functions.
+"""
+function LLVMGetPreviousFunction(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetPreviousFunction(
+        Fn::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMSetModuleInlineAsm(M, Asm)
+
+Deprecated: Use [`LLVMSetModuleInlineAsm2`](@ref) instead.
+"""
+function LLVMSetModuleInlineAsm(M, Asm)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetModuleInlineAsm(
+        M::LLVMModuleRef, Asm::Cstring
+    )::Cvoid
+end
+
+"""
+    LLVMGetTypeKind(Ty)
+
+Obtain the enumerated type of a Type instance.
+
+# See also
+llvm::Type:getTypeID()
+"""
+function LLVMGetTypeKind(Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetTypeKind(Ty::LLVMTypeRef)::LLVMTypeKind
+end
+
+"""
+    LLVMTypeIsSized(Ty)
+
+Whether the type has a known size.
+
+Things that don't have a size are abstract types, labels, and void.a
+
+# See also
+llvm::Type::isSized()
+"""
+function LLVMTypeIsSized(Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMTypeIsSized(Ty::LLVMTypeRef)::LLVMBool
+end
+
+"""
+    LLVMGetTypeContext(Ty)
+
+Obtain the context to which this type instance is associated.
+
+# See also
+llvm::Type::getContext()
+"""
+function LLVMGetTypeContext(Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetTypeContext(Ty::LLVMTypeRef)::LLVMContextRef
+end
+
+"""
+    LLVMDumpType(Val)
+
+Dump a representation of a type to stderr.
+
+# See also
+llvm::Type::dump()
+"""
+function LLVMDumpType(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMDumpType(Val::LLVMTypeRef)::Cvoid
+end
+
+"""
+    LLVMPrintTypeToString(Val)
+
+Return a string representation of the type. Use [`LLVMDisposeMessage`](@ref) to free the string.
+
+# See also
+llvm::Type::print()
+"""
+function LLVMPrintTypeToString(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMPrintTypeToString(Val::LLVMTypeRef)::Cstring
+end
+
+"""
+    LLVMByteTypeInContext(C, NumBits)
+
+Obtain a byte type from a context with specified bit width.
+"""
+function LLVMByteTypeInContext(C, NumBits)
+    @ccall Reactant_jll.libReactantExtra.LLVMByteTypeInContext(
+        C::LLVMContextRef, NumBits::Cuint
+    )::LLVMTypeRef
+end
+
+function LLVMGetByteTypeWidth(ByteTy)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetByteTypeWidth(ByteTy::LLVMTypeRef)::Cuint
+end
+
+"""
+    LLVMInt1TypeInContext(C)
+
+Obtain an integer type from a context with specified bit width.
+"""
+function LLVMInt1TypeInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMInt1TypeInContext(
+        C::LLVMContextRef
+    )::LLVMTypeRef
+end
+
+function LLVMInt8TypeInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMInt8TypeInContext(
+        C::LLVMContextRef
+    )::LLVMTypeRef
+end
+
+function LLVMInt16TypeInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMInt16TypeInContext(
+        C::LLVMContextRef
+    )::LLVMTypeRef
+end
+
+function LLVMInt32TypeInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMInt32TypeInContext(
+        C::LLVMContextRef
+    )::LLVMTypeRef
+end
+
+function LLVMInt64TypeInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMInt64TypeInContext(
+        C::LLVMContextRef
+    )::LLVMTypeRef
+end
+
+function LLVMInt128TypeInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMInt128TypeInContext(
+        C::LLVMContextRef
+    )::LLVMTypeRef
+end
+
+function LLVMIntTypeInContext(C, NumBits)
+    @ccall Reactant_jll.libReactantExtra.LLVMIntTypeInContext(
+        C::LLVMContextRef, NumBits::Cuint
+    )::LLVMTypeRef
+end
+
+function LLVMInt1Type()
+    @ccall Reactant_jll.libReactantExtra.LLVMInt1Type()::LLVMTypeRef
+end
+
+function LLVMInt8Type()
+    @ccall Reactant_jll.libReactantExtra.LLVMInt8Type()::LLVMTypeRef
+end
+
+function LLVMInt16Type()
+    @ccall Reactant_jll.libReactantExtra.LLVMInt16Type()::LLVMTypeRef
+end
+
+function LLVMInt32Type()
+    @ccall Reactant_jll.libReactantExtra.LLVMInt32Type()::LLVMTypeRef
+end
+
+function LLVMInt64Type()
+    @ccall Reactant_jll.libReactantExtra.LLVMInt64Type()::LLVMTypeRef
+end
+
+function LLVMInt128Type()
+    @ccall Reactant_jll.libReactantExtra.LLVMInt128Type()::LLVMTypeRef
+end
+
+function LLVMIntType(NumBits)
+    @ccall Reactant_jll.libReactantExtra.LLVMIntType(NumBits::Cuint)::LLVMTypeRef
+end
+
+function LLVMGetIntTypeWidth(IntegerTy)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetIntTypeWidth(IntegerTy::LLVMTypeRef)::Cuint
+end
+
+"""
+    LLVMHalfTypeInContext(C)
+
+Obtain a 16-bit floating point type from a context.
+"""
+function LLVMHalfTypeInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMHalfTypeInContext(
+        C::LLVMContextRef
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMBFloatTypeInContext(C)
+
+Obtain a 16-bit brain floating point type from a context.
+"""
+function LLVMBFloatTypeInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMBFloatTypeInContext(
+        C::LLVMContextRef
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMFloatTypeInContext(C)
+
+Obtain a 32-bit floating point type from a context.
+"""
+function LLVMFloatTypeInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMFloatTypeInContext(
+        C::LLVMContextRef
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMDoubleTypeInContext(C)
+
+Obtain a 64-bit floating point type from a context.
+"""
+function LLVMDoubleTypeInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMDoubleTypeInContext(
+        C::LLVMContextRef
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMX86FP80TypeInContext(C)
+
+Obtain a 80-bit floating point type (X87) from a context.
+"""
+function LLVMX86FP80TypeInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMX86FP80TypeInContext(
+        C::LLVMContextRef
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMFP128TypeInContext(C)
+
+Obtain a 128-bit floating point type (112-bit mantissa) from a context.
+"""
+function LLVMFP128TypeInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMFP128TypeInContext(
+        C::LLVMContextRef
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMPPCFP128TypeInContext(C)
+
+Obtain a 128-bit floating point type (two 64-bits) from a context.
+"""
+function LLVMPPCFP128TypeInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMPPCFP128TypeInContext(
+        C::LLVMContextRef
+    )::LLVMTypeRef
+end
+
+function LLVMHalfType()
+    @ccall Reactant_jll.libReactantExtra.LLVMHalfType()::LLVMTypeRef
+end
+
+function LLVMBFloatType()
+    @ccall Reactant_jll.libReactantExtra.LLVMBFloatType()::LLVMTypeRef
+end
+
+function LLVMFloatType()
+    @ccall Reactant_jll.libReactantExtra.LLVMFloatType()::LLVMTypeRef
+end
+
+function LLVMDoubleType()
+    @ccall Reactant_jll.libReactantExtra.LLVMDoubleType()::LLVMTypeRef
+end
+
+function LLVMX86FP80Type()
+    @ccall Reactant_jll.libReactantExtra.LLVMX86FP80Type()::LLVMTypeRef
+end
+
+function LLVMFP128Type()
+    @ccall Reactant_jll.libReactantExtra.LLVMFP128Type()::LLVMTypeRef
+end
+
+function LLVMPPCFP128Type()
+    @ccall Reactant_jll.libReactantExtra.LLVMPPCFP128Type()::LLVMTypeRef
+end
+
+"""
+    LLVMFunctionType(ReturnType, ParamTypes, ParamCount, IsVarArg)
+
+Obtain a function type consisting of a specified signature.
+
+The function is defined as a tuple of a return Type, a list of parameter types, and whether the function is variadic.
+"""
+function LLVMFunctionType(ReturnType, ParamTypes, ParamCount, IsVarArg)
+    @ccall Reactant_jll.libReactantExtra.LLVMFunctionType(
+        ReturnType::LLVMTypeRef,
+        ParamTypes::Ptr{LLVMTypeRef},
+        ParamCount::Cuint,
+        IsVarArg::LLVMBool,
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMIsFunctionVarArg(FunctionTy)
+
+Returns whether a function type is variadic.
+"""
+function LLVMIsFunctionVarArg(FunctionTy)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsFunctionVarArg(
+        FunctionTy::LLVMTypeRef
+    )::LLVMBool
+end
+
+"""
+    LLVMGetReturnType(FunctionTy)
+
+Obtain the Type this function Type returns.
+"""
+function LLVMGetReturnType(FunctionTy)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetReturnType(
+        FunctionTy::LLVMTypeRef
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMCountParamTypes(FunctionTy)
+
+Obtain the number of parameters this function accepts.
+"""
+function LLVMCountParamTypes(FunctionTy)
+    @ccall Reactant_jll.libReactantExtra.LLVMCountParamTypes(FunctionTy::LLVMTypeRef)::Cuint
+end
+
+"""
+    LLVMGetParamTypes(FunctionTy, Dest)
+
+Obtain the types of a function's parameters.
+
+The Dest parameter should point to a pre-allocated array of [`LLVMTypeRef`](@ref) at least [`LLVMCountParamTypes`](@ref)() large. On return, the first [`LLVMCountParamTypes`](@ref)() entries in the array will be populated with [`LLVMTypeRef`](@ref) instances.
+
+# Arguments
+* `FunctionTy`: The function type to operate on.
+* `Dest`: [`Memory`](@ref) address of an array to be filled with result.
+"""
+function LLVMGetParamTypes(FunctionTy, Dest)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetParamTypes(
+        FunctionTy::LLVMTypeRef, Dest::Ptr{LLVMTypeRef}
+    )::Cvoid
+end
+
+"""
+    LLVMStructTypeInContext(C, ElementTypes, ElementCount, Packed)
+
+Create a new structure type in a context.
+
+A structure is specified by a list of inner elements/types and whether these can be packed together.
+
+# See also
+llvm::StructType::create()
+"""
+function LLVMStructTypeInContext(C, ElementTypes, ElementCount, Packed)
+    @ccall Reactant_jll.libReactantExtra.LLVMStructTypeInContext(
+        C::LLVMContextRef,
+        ElementTypes::Ptr{LLVMTypeRef},
+        ElementCount::Cuint,
+        Packed::LLVMBool,
+    )::LLVMTypeRef
+end
+
+function LLVMStructType(ElementTypes, ElementCount, Packed)
+    @ccall Reactant_jll.libReactantExtra.LLVMStructType(
+        ElementTypes::Ptr{LLVMTypeRef}, ElementCount::Cuint, Packed::LLVMBool
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMStructCreateNamed(C, Name)
+
+Create an empty structure in a context having a specified name.
+
+# See also
+llvm::StructType::create()
+"""
+function LLVMStructCreateNamed(C, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMStructCreateNamed(
+        C::LLVMContextRef, Name::Cstring
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMGetStructName(Ty)
+
+Obtain the name of a structure.
+
+# See also
+llvm::StructType::getName()
+"""
+function LLVMGetStructName(Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetStructName(Ty::LLVMTypeRef)::Cstring
+end
+
+"""
+    LLVMStructSetBody(StructTy, ElementTypes, ElementCount, Packed)
+
+Set the contents of a structure type.
+
+# See also
+llvm::StructType::setBody()
+"""
+function LLVMStructSetBody(StructTy, ElementTypes, ElementCount, Packed)
+    @ccall Reactant_jll.libReactantExtra.LLVMStructSetBody(
+        StructTy::LLVMTypeRef,
+        ElementTypes::Ptr{LLVMTypeRef},
+        ElementCount::Cuint,
+        Packed::LLVMBool,
+    )::Cvoid
+end
+
+"""
+    LLVMCountStructElementTypes(StructTy)
+
+Get the number of elements defined inside the structure.
+
+# See also
+llvm::StructType::getNumElements()
+"""
+function LLVMCountStructElementTypes(StructTy)
+    @ccall Reactant_jll.libReactantExtra.LLVMCountStructElementTypes(
+        StructTy::LLVMTypeRef
+    )::Cuint
+end
+
+"""
+    LLVMGetStructElementTypes(StructTy, Dest)
+
+Get the elements within a structure.
+
+The function is passed the address of a pre-allocated array of [`LLVMTypeRef`](@ref) at least [`LLVMCountStructElementTypes`](@ref)() long. After invocation, this array will be populated with the structure's elements. The objects in the destination array will have a lifetime of the structure type itself, which is the lifetime of the context it is contained in.
+"""
+function LLVMGetStructElementTypes(StructTy, Dest)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetStructElementTypes(
+        StructTy::LLVMTypeRef, Dest::Ptr{LLVMTypeRef}
+    )::Cvoid
+end
+
+"""
+    LLVMStructGetTypeAtIndex(StructTy, i)
+
+Get the type of the element at a given index in the structure.
+
+# See also
+llvm::StructType::getTypeAtIndex()
+"""
+function LLVMStructGetTypeAtIndex(StructTy, i)
+    @ccall Reactant_jll.libReactantExtra.LLVMStructGetTypeAtIndex(
+        StructTy::LLVMTypeRef, i::Cuint
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMIsPackedStruct(StructTy)
+
+Determine whether a structure is packed.
+
+# See also
+llvm::StructType::isPacked()
+"""
+function LLVMIsPackedStruct(StructTy)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsPackedStruct(StructTy::LLVMTypeRef)::LLVMBool
+end
+
+"""
+    LLVMIsOpaqueStruct(StructTy)
+
+Determine whether a structure is opaque.
+
+# See also
+llvm::StructType::isOpaque()
+"""
+function LLVMIsOpaqueStruct(StructTy)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsOpaqueStruct(StructTy::LLVMTypeRef)::LLVMBool
+end
+
+"""
+    LLVMIsLiteralStruct(StructTy)
+
+Determine whether a structure is literal.
+
+# See also
+llvm::StructType::isLiteral()
+"""
+function LLVMIsLiteralStruct(StructTy)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsLiteralStruct(
+        StructTy::LLVMTypeRef
+    )::LLVMBool
+end
+
+"""
+    LLVMGetElementType(Ty)
+
+Obtain the element type of an array or vector type.
+
+# See also
+llvm::SequentialType::getElementType()
+"""
+function LLVMGetElementType(Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetElementType(Ty::LLVMTypeRef)::LLVMTypeRef
+end
+
+"""
+    LLVMGetSubtypes(Tp, Arr)
+
+Returns type's subtypes
+
+# See also
+llvm::Type::subtypes()
+"""
+function LLVMGetSubtypes(Tp, Arr)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetSubtypes(
+        Tp::LLVMTypeRef, Arr::Ptr{LLVMTypeRef}
+    )::Cvoid
+end
+
+"""
+    LLVMGetNumContainedTypes(Tp)
+
+Return the number of types in the derived type.
+
+# See also
+llvm::Type::getNumContainedTypes()
+"""
+function LLVMGetNumContainedTypes(Tp)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNumContainedTypes(Tp::LLVMTypeRef)::Cuint
+end
+
+"""
+    LLVMArrayType(ElementType, ElementCount)
+
+Create a fixed size array type that refers to a specific type.
+
+The created type will exist in the context that its element type exists in.
+
+!!! compat "Deprecated"
+
+    [`LLVMArrayType`](@ref) is deprecated in favor of the API accurate [`LLVMArrayType2`](@ref)
+
+# See also
+llvm::ArrayType::get()
+"""
+function LLVMArrayType(ElementType, ElementCount)
+    @ccall Reactant_jll.libReactantExtra.LLVMArrayType(
+        ElementType::LLVMTypeRef, ElementCount::Cuint
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMArrayType2(ElementType, ElementCount)
+
+Create a fixed size array type that refers to a specific type.
+
+The created type will exist in the context that its element type exists in.
+
+# See also
+llvm::ArrayType::get()
+"""
+function LLVMArrayType2(ElementType, ElementCount)
+    @ccall Reactant_jll.libReactantExtra.LLVMArrayType2(
+        ElementType::LLVMTypeRef, ElementCount::UInt64
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMGetArrayLength(ArrayTy)
+
+Obtain the length of an array type.
+
+This only works on types that represent arrays.
+
+!!! compat "Deprecated"
+
+    [`LLVMGetArrayLength`](@ref) is deprecated in favor of the API accurate [`LLVMGetArrayLength2`](@ref)
+
+# See also
+llvm::ArrayType::getNumElements()
+"""
+function LLVMGetArrayLength(ArrayTy)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetArrayLength(ArrayTy::LLVMTypeRef)::Cuint
+end
+
+"""
+    LLVMGetArrayLength2(ArrayTy)
+
+Obtain the length of an array type.
+
+This only works on types that represent arrays.
+
+# See also
+llvm::ArrayType::getNumElements()
+"""
+function LLVMGetArrayLength2(ArrayTy)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetArrayLength2(ArrayTy::LLVMTypeRef)::UInt64
+end
+
+"""
+    LLVMPointerType(ElementType, AddressSpace)
+
+Create a pointer type that points to a defined type.
+
+The created type will exist in the context that its pointee type exists in.
+
+# See also
+llvm::PointerType::get()
+"""
+function LLVMPointerType(ElementType, AddressSpace)
+    @ccall Reactant_jll.libReactantExtra.LLVMPointerType(
+        ElementType::LLVMTypeRef, AddressSpace::Cuint
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMPointerTypeIsOpaque(Ty)
+
+Determine whether a pointer is opaque.
+
+True if this is an instance of an opaque PointerType.
+
+# See also
+llvm::Type::isOpaquePointerTy()
+"""
+function LLVMPointerTypeIsOpaque(Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMPointerTypeIsOpaque(Ty::LLVMTypeRef)::LLVMBool
+end
+
+"""
+    LLVMPointerTypeInContext(C, AddressSpace)
+
+Create an opaque pointer type in a context.
+
+# See also
+llvm::PointerType::get()
+"""
+function LLVMPointerTypeInContext(C, AddressSpace)
+    @ccall Reactant_jll.libReactantExtra.LLVMPointerTypeInContext(
+        C::LLVMContextRef, AddressSpace::Cuint
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMGetPointerAddressSpace(PointerTy)
+
+Obtain the address space of a pointer type.
+
+This only works on types that represent pointers.
+
+# See also
+llvm::PointerType::getAddressSpace()
+"""
+function LLVMGetPointerAddressSpace(PointerTy)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetPointerAddressSpace(
+        PointerTy::LLVMTypeRef
+    )::Cuint
+end
+
+"""
+    LLVMVectorType(ElementType, ElementCount)
+
+Create a vector type that contains a defined type and has a specific number of elements.
+
+The created type will exist in the context thats its element type exists in.
+
+# See also
+llvm::VectorType::get()
+"""
+function LLVMVectorType(ElementType, ElementCount)
+    @ccall Reactant_jll.libReactantExtra.LLVMVectorType(
+        ElementType::LLVMTypeRef, ElementCount::Cuint
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMScalableVectorType(ElementType, ElementCount)
+
+Create a vector type that contains a defined type and has a scalable number of elements.
+
+The created type will exist in the context thats its element type exists in.
+
+# See also
+llvm::ScalableVectorType::get()
+"""
+function LLVMScalableVectorType(ElementType, ElementCount)
+    @ccall Reactant_jll.libReactantExtra.LLVMScalableVectorType(
+        ElementType::LLVMTypeRef, ElementCount::Cuint
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMGetVectorSize(VectorTy)
+
+Obtain the (possibly scalable) number of elements in a vector type.
+
+This only works on types that represent vectors (fixed or scalable).
+
+# See also
+llvm::VectorType::getNumElements()
+"""
+function LLVMGetVectorSize(VectorTy)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetVectorSize(VectorTy::LLVMTypeRef)::Cuint
+end
+
+"""
+    LLVMGetConstantPtrAuthPointer(PtrAuth)
+
+Get the pointer value for the associated ConstantPtrAuth constant.
+
+# See also
+llvm::ConstantPtrAuth::getPointer
+"""
+function LLVMGetConstantPtrAuthPointer(PtrAuth)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetConstantPtrAuthPointer(
+        PtrAuth::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetConstantPtrAuthKey(PtrAuth)
+
+Get the key value for the associated ConstantPtrAuth constant.
+
+# See also
+llvm::ConstantPtrAuth::getKey
+"""
+function LLVMGetConstantPtrAuthKey(PtrAuth)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetConstantPtrAuthKey(
+        PtrAuth::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetConstantPtrAuthDiscriminator(PtrAuth)
+
+Get the discriminator value for the associated ConstantPtrAuth constant.
+
+# See also
+llvm::ConstantPtrAuth::getDiscriminator
+"""
+function LLVMGetConstantPtrAuthDiscriminator(PtrAuth)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetConstantPtrAuthDiscriminator(
+        PtrAuth::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetConstantPtrAuthAddrDiscriminator(PtrAuth)
+
+Get the address discriminator value for the associated ConstantPtrAuth constant.
+
+# See also
+llvm::ConstantPtrAuth::getAddrDiscriminator
+"""
+function LLVMGetConstantPtrAuthAddrDiscriminator(PtrAuth)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetConstantPtrAuthAddrDiscriminator(
+        PtrAuth::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMVoidTypeInContext(C)
+
+Create a void type in a context.
+"""
+function LLVMVoidTypeInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMVoidTypeInContext(
+        C::LLVMContextRef
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMLabelTypeInContext(C)
+
+Create a label type in a context.
+"""
+function LLVMLabelTypeInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMLabelTypeInContext(
+        C::LLVMContextRef
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMX86AMXTypeInContext(C)
+
+Create a X86 AMX type in a context.
+"""
+function LLVMX86AMXTypeInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMX86AMXTypeInContext(
+        C::LLVMContextRef
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMTokenTypeInContext(C)
+
+Create a token type in a context.
+"""
+function LLVMTokenTypeInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMTokenTypeInContext(
+        C::LLVMContextRef
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMMetadataTypeInContext(C)
+
+Create a metadata type in a context.
+"""
+function LLVMMetadataTypeInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMMetadataTypeInContext(
+        C::LLVMContextRef
+    )::LLVMTypeRef
+end
+
+function LLVMVoidType()
+    @ccall Reactant_jll.libReactantExtra.LLVMVoidType()::LLVMTypeRef
+end
+
+function LLVMLabelType()
+    @ccall Reactant_jll.libReactantExtra.LLVMLabelType()::LLVMTypeRef
+end
+
+function LLVMX86AMXType()
+    @ccall Reactant_jll.libReactantExtra.LLVMX86AMXType()::LLVMTypeRef
+end
+
+"""
+    LLVMTargetExtTypeInContext(C, Name, TypeParams, TypeParamCount, IntParams, IntParamCount)
+
+Create a target extension type in LLVM context.
+"""
+function LLVMTargetExtTypeInContext(
+    C, Name, TypeParams, TypeParamCount, IntParams, IntParamCount
+)
+    @ccall Reactant_jll.libReactantExtra.LLVMTargetExtTypeInContext(
+        C::LLVMContextRef,
+        Name::Cstring,
+        TypeParams::Ptr{LLVMTypeRef},
+        TypeParamCount::Cuint,
+        IntParams::Ptr{Cuint},
+        IntParamCount::Cuint,
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMGetTargetExtTypeName(TargetExtTy)
+
+Obtain the name for this target extension type.
+
+# See also
+llvm::TargetExtType::getName()
+"""
+function LLVMGetTargetExtTypeName(TargetExtTy)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetTargetExtTypeName(
+        TargetExtTy::LLVMTypeRef
+    )::Cstring
+end
+
+"""
+    LLVMGetTargetExtTypeNumTypeParams(TargetExtTy)
+
+Obtain the number of type parameters for this target extension type.
+
+# See also
+llvm::TargetExtType::getNumTypeParameters()
+"""
+function LLVMGetTargetExtTypeNumTypeParams(TargetExtTy)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetTargetExtTypeNumTypeParams(
+        TargetExtTy::LLVMTypeRef
+    )::Cuint
+end
+
+"""
+    LLVMGetTargetExtTypeTypeParam(TargetExtTy, Idx)
+
+Get the type parameter at the given index for the target extension type.
+
+# See also
+llvm::TargetExtType::getTypeParameter()
+"""
+function LLVMGetTargetExtTypeTypeParam(TargetExtTy, Idx)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetTargetExtTypeTypeParam(
+        TargetExtTy::LLVMTypeRef, Idx::Cuint
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMGetTargetExtTypeNumIntParams(TargetExtTy)
+
+Obtain the number of int parameters for this target extension type.
+
+# See also
+llvm::TargetExtType::getNumIntParameters()
+"""
+function LLVMGetTargetExtTypeNumIntParams(TargetExtTy)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetTargetExtTypeNumIntParams(
+        TargetExtTy::LLVMTypeRef
+    )::Cuint
+end
+
+"""
+    LLVMGetTargetExtTypeIntParam(TargetExtTy, Idx)
+
+Get the int parameter at the given index for the target extension type.
+
+# See also
+llvm::TargetExtType::getIntParameter()
+"""
+function LLVMGetTargetExtTypeIntParam(TargetExtTy, Idx)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetTargetExtTypeIntParam(
+        TargetExtTy::LLVMTypeRef, Idx::Cuint
+    )::Cuint
+end
+
+"""
+    LLVMTypeOf(Val)
+
+Obtain the type of a value.
+
+# See also
+llvm::Value::getType()
+"""
+function LLVMTypeOf(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMTypeOf(Val::LLVMValueRef)::LLVMTypeRef
+end
+
+"""
+    LLVMGetValueKind(Val)
+
+Obtain the enumerated type of a Value instance.
+
+# See also
+llvm::Value::getValueID()
+"""
+function LLVMGetValueKind(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetValueKind(Val::LLVMValueRef)::LLVMValueKind
+end
+
+"""
+    LLVMGetValueName2(Val, Length)
+
+Obtain the string name of a value.
+
+# See also
+llvm::Value::getName()
+"""
+function LLVMGetValueName2(Val, Length)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetValueName2(
+        Val::LLVMValueRef, Length::Ptr{Csize_t}
+    )::Cstring
+end
+
+"""
+    LLVMSetValueName2(Val, Name, NameLen)
+
+Set the string name of a value.
+
+# See also
+llvm::Value::setName()
+"""
+function LLVMSetValueName2(Val, Name, NameLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetValueName2(
+        Val::LLVMValueRef, Name::Cstring, NameLen::Csize_t
+    )::Cvoid
+end
+
+"""
+    LLVMDumpValue(Val)
+
+Dump a representation of a value to stderr.
+
+# See also
+llvm::Value::dump()
+"""
+function LLVMDumpValue(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMDumpValue(Val::LLVMValueRef)::Cvoid
+end
+
+"""
+    LLVMPrintValueToString(Val)
+
+Return a string representation of the value. Use [`LLVMDisposeMessage`](@ref) to free the string.
+
+# See also
+llvm::Value::print()
+"""
+function LLVMPrintValueToString(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMPrintValueToString(Val::LLVMValueRef)::Cstring
+end
+
+"""
+    LLVMGetValueContext(Val)
+
+Obtain the context to which this value is associated.
+
+# See also
+llvm::Value::getContext()
+"""
+function LLVMGetValueContext(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetValueContext(
+        Val::LLVMValueRef
+    )::LLVMContextRef
+end
+
+"""
+    LLVMPrintDbgRecordToString(Record)
+
+Return a string representation of the DbgRecord. Use [`LLVMDisposeMessage`](@ref) to free the string.
+
+# See also
+llvm::DbgRecord::print()
+"""
+function LLVMPrintDbgRecordToString(Record)
+    @ccall Reactant_jll.libReactantExtra.LLVMPrintDbgRecordToString(
+        Record::LLVMDbgRecordRef
+    )::Cstring
+end
+
+"""
+    LLVMReplaceAllUsesWith(OldVal, NewVal)
+
+Replace all uses of a value with another one.
+
+# See also
+llvm::Value::replaceAllUsesWith()
+"""
+function LLVMReplaceAllUsesWith(OldVal, NewVal)
+    @ccall Reactant_jll.libReactantExtra.LLVMReplaceAllUsesWith(
+        OldVal::LLVMValueRef, NewVal::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMIsConstant(Val)
+
+Determine whether the specified value instance is constant.
+"""
+function LLVMIsConstant(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsConstant(Val::LLVMValueRef)::LLVMBool
+end
+
+"""
+    LLVMIsUndef(Val)
+
+Determine whether a value instance is undefined.
+"""
+function LLVMIsUndef(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsUndef(Val::LLVMValueRef)::LLVMBool
+end
+
+"""
+    LLVMIsPoison(Val)
+
+Determine whether a value instance is poisonous.
+"""
+function LLVMIsPoison(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsPoison(Val::LLVMValueRef)::LLVMBool
+end
+
+function LLVMIsAArgument(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAArgument(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsABasicBlock(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsABasicBlock(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAInlineAsm(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAInlineAsm(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAUser(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAUser(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAConstant(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAConstant(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsABlockAddress(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsABlockAddress(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAConstantAggregateZero(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAConstantAggregateZero(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAConstantArray(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAConstantArray(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAConstantDataSequential(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAConstantDataSequential(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAConstantDataArray(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAConstantDataArray(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAConstantDataVector(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAConstantDataVector(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAConstantExpr(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAConstantExpr(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAConstantFP(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAConstantFP(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAConstantInt(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAConstantInt(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAConstantByte(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAConstantByte(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAConstantPointerNull(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAConstantPointerNull(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAConstantStruct(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAConstantStruct(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAConstantTokenNone(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAConstantTokenNone(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAConstantVector(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAConstantVector(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAConstantPtrAuth(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAConstantPtrAuth(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAGlobalValue(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAGlobalValue(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAGlobalAlias(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAGlobalAlias(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAGlobalObject(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAGlobalObject(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAFunction(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAFunction(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAGlobalVariable(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAGlobalVariable(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAGlobalIFunc(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAGlobalIFunc(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAUndefValue(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAUndefValue(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAPoisonValue(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAPoisonValue(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAInstruction(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAInstruction(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAUnaryOperator(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAUnaryOperator(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsABinaryOperator(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsABinaryOperator(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsACallInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsACallInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAIntrinsicInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAIntrinsicInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsADbgInfoIntrinsic(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsADbgInfoIntrinsic(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsADbgVariableIntrinsic(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsADbgVariableIntrinsic(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsADbgDeclareInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsADbgDeclareInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsADbgLabelInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsADbgLabelInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAMemIntrinsic(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAMemIntrinsic(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAMemCpyInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAMemCpyInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAMemMoveInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAMemMoveInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAMemSetInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAMemSetInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsACmpInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsACmpInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAFCmpInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAFCmpInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAICmpInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAICmpInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAExtractElementInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAExtractElementInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAGetElementPtrInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAGetElementPtrInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAInsertElementInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAInsertElementInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAInsertValueInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAInsertValueInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsALandingPadInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsALandingPadInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAPHINode(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAPHINode(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsASelectInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsASelectInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAShuffleVectorInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAShuffleVectorInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAStoreInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAStoreInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAUncondBrInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAUncondBrInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsACondBrInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsACondBrInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAIndirectBrInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAIndirectBrInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAInvokeInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAInvokeInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAReturnInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAReturnInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsASwitchInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsASwitchInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAUnreachableInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAUnreachableInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAResumeInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAResumeInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsACleanupReturnInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsACleanupReturnInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsACatchReturnInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsACatchReturnInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsACatchSwitchInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsACatchSwitchInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsACallBrInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsACallBrInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAFuncletPadInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAFuncletPadInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsACatchPadInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsACatchPadInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsACleanupPadInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsACleanupPadInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAUnaryInstruction(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAUnaryInstruction(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAAllocaInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAAllocaInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsACastInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsACastInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAAddrSpaceCastInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAAddrSpaceCastInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsABitCastInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsABitCastInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAFPExtInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAFPExtInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAFPToSIInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAFPToSIInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAFPToUIInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAFPToUIInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAFPTruncInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAFPTruncInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAIntToPtrInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAIntToPtrInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAPtrToIntInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAPtrToIntInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsASExtInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsASExtInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsASIToFPInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsASIToFPInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsATruncInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsATruncInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAUIToFPInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAUIToFPInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAZExtInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAZExtInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAExtractValueInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAExtractValueInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsALoadInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsALoadInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAVAArgInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAVAArgInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAFreezeInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAFreezeInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAAtomicCmpXchgInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAAtomicCmpXchgInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAAtomicRMWInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAAtomicRMWInst(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAFenceInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAFenceInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsABranchInst(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsABranchInst(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAMDNode(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAMDNode(Val::LLVMValueRef)::LLVMValueRef
+end
+
+function LLVMIsAValueAsMetadata(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAValueAsMetadata(
+        Val::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMIsAMDString(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAMDString(Val::LLVMValueRef)::LLVMValueRef
+end
+
+"""
+    LLVMGetValueName(Val)
+
+Deprecated: Use [`LLVMGetValueName2`](@ref) instead.
+"""
+function LLVMGetValueName(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetValueName(Val::LLVMValueRef)::Cstring
+end
+
+"""
+    LLVMSetValueName(Val, Name)
+
+Deprecated: Use [`LLVMSetValueName2`](@ref) instead.
+"""
+function LLVMSetValueName(Val, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetValueName(
+        Val::LLVMValueRef, Name::Cstring
+    )::Cvoid
+end
+
+"""
+    LLVMGetFirstUse(Val)
+
+Obtain the first use of a value.
+
+Uses are obtained in an iterator fashion. First, call this function to obtain a reference to the first use. Then, call [`LLVMGetNextUse`](@ref)() on that instance and all subsequently obtained instances until [`LLVMGetNextUse`](@ref)() returns NULL.
+
+# See also
+llvm::Value::use\\_begin()
+"""
+function LLVMGetFirstUse(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetFirstUse(Val::LLVMValueRef)::LLVMUseRef
+end
+
+"""
+    LLVMGetNextUse(U)
+
+Obtain the next use of a value.
+
+This effectively advances the iterator. It returns NULL if you are on the final use and no more are available.
+"""
+function LLVMGetNextUse(U)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNextUse(U::LLVMUseRef)::LLVMUseRef
+end
+
+"""
+    LLVMGetUser(U)
+
+Obtain the user value for a user.
+
+The returned value corresponds to a llvm::User type.
+
+# See also
+llvm::Use::getUser()
+"""
+function LLVMGetUser(U)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetUser(U::LLVMUseRef)::LLVMValueRef
+end
+
+"""
+    LLVMGetUsedValue(U)
+
+Obtain the value this use corresponds to.
+
+# See also
+llvm::Use::get().
+"""
+function LLVMGetUsedValue(U)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetUsedValue(U::LLVMUseRef)::LLVMValueRef
+end
+
+"""
+    LLVMGetOperand(Val, Index)
+
+Obtain an operand at a specific index in a llvm::User value.
+
+# See also
+llvm::User::getOperand()
+"""
+function LLVMGetOperand(Val, Index)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetOperand(
+        Val::LLVMValueRef, Index::Cuint
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetOperandUse(Val, Index)
+
+Obtain the use of an operand at a specific index in a llvm::User value.
+
+# See also
+llvm::User::getOperandUse()
+"""
+function LLVMGetOperandUse(Val, Index)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetOperandUse(
+        Val::LLVMValueRef, Index::Cuint
+    )::LLVMUseRef
+end
+
+"""
+    LLVMSetOperand(User, Index, Val)
+
+Set an operand at a specific index in a llvm::User value.
+
+# See also
+llvm::User::setOperand()
+"""
+function LLVMSetOperand(User, Index, Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetOperand(
+        User::LLVMValueRef, Index::Cuint, Val::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMGetNumOperands(Val)
+
+Obtain the number of operands in a llvm::User value.
+
+# See also
+llvm::User::getNumOperands()
+"""
+function LLVMGetNumOperands(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNumOperands(Val::LLVMValueRef)::Cint
+end
+
+"""
+    LLVMConstNull(Ty)
+
+Obtain a constant value referring to the null instance of a type.
+
+# See also
+llvm::Constant::getNullValue()
+"""
+function LLVMConstNull(Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstNull(Ty::LLVMTypeRef)::LLVMValueRef
+end
+
+"""
+    LLVMConstAllOnes(Ty)
+
+Obtain a constant value referring to the instance of a type consisting of all ones.
+
+This is only valid for integer types.
+
+# See also
+llvm::Constant::getAllOnesValue()
+"""
+function LLVMConstAllOnes(Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstAllOnes(Ty::LLVMTypeRef)::LLVMValueRef
+end
+
+"""
+    LLVMGetUndef(Ty)
+
+Obtain a constant value referring to an undefined value of a type.
+
+# See also
+llvm::UndefValue::get()
+"""
+function LLVMGetUndef(Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetUndef(Ty::LLVMTypeRef)::LLVMValueRef
+end
+
+"""
+    LLVMGetPoison(Ty)
+
+Obtain a constant value referring to a poison value of a type.
+
+# See also
+llvm::PoisonValue::get()
+"""
+function LLVMGetPoison(Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetPoison(Ty::LLVMTypeRef)::LLVMValueRef
+end
+
+"""
+    LLVMIsNull(Val)
+
+Determine whether a value instance is null.
+
+# See also
+llvm::Constant::isNullValue()
+"""
+function LLVMIsNull(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsNull(Val::LLVMValueRef)::LLVMBool
+end
+
+"""
+    LLVMConstPointerNull(Ty)
+
+Obtain a constant that is a constant pointer pointing to NULL for a specified type.
+"""
+function LLVMConstPointerNull(Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstPointerNull(Ty::LLVMTypeRef)::LLVMValueRef
+end
+
+"""
+    LLVMConstInt(IntTy, N, SignExtend)
+
+Obtain a constant value for an integer type.
+
+The returned value corresponds to a llvm::ConstantInt.
+
+# Arguments
+* `IntTy`: Integer type to obtain value of.
+* `N`: The value the returned instance should refer to.
+* `SignExtend`: Whether to sign extend the produced value.
+# See also
+llvm::ConstantInt::get()
+"""
+function LLVMConstInt(IntTy, N, SignExtend)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstInt(
+        IntTy::LLVMTypeRef, N::Culonglong, SignExtend::LLVMBool
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstIntOfArbitraryPrecision(IntTy, NumWords, Words)
+
+Obtain a constant value for an integer of arbitrary precision.
+
+# See also
+llvm::ConstantInt::get()
+"""
+function LLVMConstIntOfArbitraryPrecision(IntTy, NumWords, Words)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstIntOfArbitraryPrecision(
+        IntTy::LLVMTypeRef, NumWords::Cuint, Words::Ptr{UInt64}
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstIntOfString(IntTy, Text, Radix)
+
+Obtain a constant value for an integer parsed from a string.
+
+A similar API, [`LLVMConstIntOfStringAndSize`](@ref) is also available. If the string's length is available, it is preferred to call that function instead.
+
+# See also
+llvm::ConstantInt::get()
+"""
+function LLVMConstIntOfString(IntTy, Text, Radix)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstIntOfString(
+        IntTy::LLVMTypeRef, Text::Cstring, Radix::UInt8
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstIntOfStringAndSize(IntTy, Text, SLen, Radix)
+
+Obtain a constant value for an integer parsed from a string with specified length.
+
+# See also
+llvm::ConstantInt::get()
+"""
+function LLVMConstIntOfStringAndSize(IntTy, Text, SLen, Radix)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstIntOfStringAndSize(
+        IntTy::LLVMTypeRef, Text::Cstring, SLen::Cuint, Radix::UInt8
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstByte(ByteTy, N)
+
+Obtain a constant value for a byte type.
+
+The returned value corresponds to a llvm::ConstantByte.
+
+# Arguments
+* `ByteTy`: Byte type to obtain value of.
+* `N`: The value the returned instance should refer to.
+# See also
+llvm::ConstantByte::get()
+"""
+function LLVMConstByte(ByteTy, N)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstByte(
+        ByteTy::LLVMTypeRef, N::Culonglong
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstByteOfArbitraryPrecision(ByteTy, NumWords, Words)
+
+Obtain a constant value for a byte of arbitrary precision.
+
+# See also
+llvm::ConstantByte::get()
+"""
+function LLVMConstByteOfArbitraryPrecision(ByteTy, NumWords, Words)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstByteOfArbitraryPrecision(
+        ByteTy::LLVMTypeRef, NumWords::Cuint, Words::Ptr{UInt64}
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstByteOfStringAndSize(ByteTy, Text, SLen, Radix)
+
+Obtain a constant value for a byte parsed from a string with specified length.
+
+# See also
+llvm::ConstantByte::get()
+"""
+function LLVMConstByteOfStringAndSize(ByteTy, Text, SLen, Radix)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstByteOfStringAndSize(
+        ByteTy::LLVMTypeRef, Text::Cstring, SLen::Csize_t, Radix::UInt8
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstReal(RealTy, N)
+
+Obtain a constant value referring to a double floating point value.
+"""
+function LLVMConstReal(RealTy, N)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstReal(
+        RealTy::LLVMTypeRef, N::Cdouble
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstRealOfString(RealTy, Text)
+
+Obtain a constant for a floating point value parsed from a string.
+
+A similar API, [`LLVMConstRealOfStringAndSize`](@ref) is also available. It should be used if the input string's length is known.
+"""
+function LLVMConstRealOfString(RealTy, Text)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstRealOfString(
+        RealTy::LLVMTypeRef, Text::Cstring
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstRealOfStringAndSize(RealTy, Text, SLen)
+
+Obtain a constant for a floating point value parsed from a string.
+"""
+function LLVMConstRealOfStringAndSize(RealTy, Text, SLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstRealOfStringAndSize(
+        RealTy::LLVMTypeRef, Text::Cstring, SLen::Cuint
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstFPFromBits(Ty, N)
+
+Obtain a constant for a floating point value from array of 64 bit values. The length of the array N must be ceildiv(bits, 64), where bits is the scalar size in bits of the floating-point type.
+"""
+function LLVMConstFPFromBits(Ty, N)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstFPFromBits(
+        Ty::LLVMTypeRef, N::Ptr{UInt64}
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstIntGetZExtValue(ConstantVal)
+
+Obtain the zero extended value for an integer constant value.
+
+# See also
+llvm::ConstantInt::getZExtValue()
+"""
+function LLVMConstIntGetZExtValue(ConstantVal)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstIntGetZExtValue(
+        ConstantVal::LLVMValueRef
+    )::Culonglong
+end
+
+"""
+    LLVMConstIntGetSExtValue(ConstantVal)
+
+Obtain the sign extended value for an integer constant value.
+
+# See also
+llvm::ConstantInt::getSExtValue()
+"""
+function LLVMConstIntGetSExtValue(ConstantVal)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstIntGetSExtValue(
+        ConstantVal::LLVMValueRef
+    )::Clonglong
+end
+
+"""
+    LLVMConstByteGetZExtValue(ConstantVal)
+
+Obtain the zero extended value for a byte constant value.
+
+# See also
+llvm::ConstantByte::getZExtValue()
+"""
+function LLVMConstByteGetZExtValue(ConstantVal)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstByteGetZExtValue(
+        ConstantVal::LLVMValueRef
+    )::Culonglong
+end
+
+"""
+    LLVMConstByteGetSExtValue(ConstantVal)
+
+Obtain the sign extended value for a byte constant value.
+
+# See also
+llvm::ConstantByte::getSExtValue()
+"""
+function LLVMConstByteGetSExtValue(ConstantVal)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstByteGetSExtValue(
+        ConstantVal::LLVMValueRef
+    )::Clonglong
+end
+
+"""
+    LLVMConstRealGetDouble(ConstantVal, losesInfo)
+
+Obtain the double value for an floating point constant value. losesInfo indicates if some precision was lost in the conversion.
+
+# See also
+llvm::ConstantFP::getDoubleValue
+"""
+function LLVMConstRealGetDouble(ConstantVal, losesInfo)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstRealGetDouble(
+        ConstantVal::LLVMValueRef, losesInfo::Ptr{LLVMBool}
+    )::Cdouble
+end
+
+"""
+    LLVMConstStringInContext(C, Str, Length, DontNullTerminate)
+
+Create a ConstantDataSequential and initialize it with a string.
+
+!!! compat "Deprecated"
+
+    [`LLVMConstStringInContext`](@ref) is deprecated in favor of the API accurate [`LLVMConstStringInContext2`](@ref)
+
+# See also
+llvm::ConstantDataArray::getString()
+"""
+function LLVMConstStringInContext(C, Str, Length, DontNullTerminate)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstStringInContext(
+        C::LLVMContextRef, Str::Cstring, Length::Cuint, DontNullTerminate::LLVMBool
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstStringInContext2(C, Str, Length, DontNullTerminate)
+
+Create a ConstantDataSequential and initialize it with a string.
+
+# See also
+llvm::ConstantDataArray::getString()
+"""
+function LLVMConstStringInContext2(C, Str, Length, DontNullTerminate)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstStringInContext2(
+        C::LLVMContextRef, Str::Cstring, Length::Csize_t, DontNullTerminate::LLVMBool
+    )::LLVMValueRef
+end
+
+function LLVMConstString(Str, Length, DontNullTerminate)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstString(
+        Str::Cstring, Length::Cuint, DontNullTerminate::LLVMBool
+    )::LLVMValueRef
+end
+
+"""
+    LLVMIsConstantString(c)
+
+Returns true if the specified constant is an array of i8.
+
+# See also
+ConstantDataSequential::getAsString()
+"""
+function LLVMIsConstantString(c)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsConstantString(c::LLVMValueRef)::LLVMBool
+end
+
+"""
+    LLVMGetAsString(c, Length)
+
+Get the given constant data sequential as a string.
+
+# See also
+ConstantDataSequential::getAsString()
+"""
+function LLVMGetAsString(c, Length)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetAsString(
+        c::LLVMValueRef, Length::Ptr{Csize_t}
+    )::Cstring
+end
+
+"""
+    LLVMGetRawDataValues(c, SizeInBytes)
+
+Get the raw, underlying bytes of the given constant data sequential.
+
+This is the same as [`LLVMGetAsString`](@ref) except it works for all constant data sequentials, not just i8 arrays.
+
+# See also
+ConstantDataSequential::getRawDataValues()
+"""
+function LLVMGetRawDataValues(c, SizeInBytes)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetRawDataValues(
+        c::LLVMValueRef, SizeInBytes::Ptr{Csize_t}
+    )::Cstring
+end
+
+"""
+    LLVMConstStructInContext(C, ConstantVals, Count, Packed)
+
+Create an anonymous ConstantStruct with the specified values.
+
+# See also
+llvm::ConstantStruct::getAnon()
+"""
+function LLVMConstStructInContext(C, ConstantVals, Count, Packed)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstStructInContext(
+        C::LLVMContextRef, ConstantVals::Ptr{LLVMValueRef}, Count::Cuint, Packed::LLVMBool
+    )::LLVMValueRef
+end
+
+function LLVMConstStruct(ConstantVals, Count, Packed)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstStruct(
+        ConstantVals::Ptr{LLVMValueRef}, Count::Cuint, Packed::LLVMBool
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstArray(ElementTy, ConstantVals, Length)
+
+Create a ConstantArray from values.
+
+!!! compat "Deprecated"
+
+    [`LLVMConstArray`](@ref) is deprecated in favor of the API accurate [`LLVMConstArray2`](@ref)
+
+# See also
+llvm::ConstantArray::get()
+"""
+function LLVMConstArray(ElementTy, ConstantVals, Length)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstArray(
+        ElementTy::LLVMTypeRef, ConstantVals::Ptr{LLVMValueRef}, Length::Cuint
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstArray2(ElementTy, ConstantVals, Length)
+
+Create a ConstantArray from values.
+
+# See also
+llvm::ConstantArray::get()
+"""
+function LLVMConstArray2(ElementTy, ConstantVals, Length)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstArray2(
+        ElementTy::LLVMTypeRef, ConstantVals::Ptr{LLVMValueRef}, Length::UInt64
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstDataArray(ElementTy, Data, SizeInBytes)
+
+Create a ConstantDataArray from raw values.
+
+ElementTy must be one of i8, i16, i32, i64, half, bfloat, float, or double. Data points to a contiguous buffer of raw values in the host endianness. The element count is inferred from the element type and the data size in bytes.
+
+# See also
+llvm::ConstantDataArray::getRaw()
+"""
+function LLVMConstDataArray(ElementTy, Data, SizeInBytes)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstDataArray(
+        ElementTy::LLVMTypeRef, Data::Cstring, SizeInBytes::Csize_t
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstNamedStruct(StructTy, ConstantVals, Count)
+
+Create a non-anonymous ConstantStruct from values.
+
+# See also
+llvm::ConstantStruct::get()
+"""
+function LLVMConstNamedStruct(StructTy, ConstantVals, Count)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstNamedStruct(
+        StructTy::LLVMTypeRef, ConstantVals::Ptr{LLVMValueRef}, Count::Cuint
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetAggregateElement(C, Idx)
+
+Get element of a constant aggregate (struct, array or vector) at the specified index. Returns null if the index is out of range, or it's not possible to determine the element (e.g., because the constant is a constant expression.)
+
+# See also
+llvm::Constant::getAggregateElement()
+"""
+function LLVMGetAggregateElement(C, Idx)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetAggregateElement(
+        C::LLVMValueRef, Idx::Cuint
+    )::LLVMValueRef
+end
+
+function LLVMGetElementAsConstant(C, idx)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetElementAsConstant(
+        C::LLVMValueRef, idx::Cuint
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstVector(ScalarConstantVals, Size)
+
+Create a ConstantVector from values.
+
+# See also
+llvm::ConstantVector::get()
+"""
+function LLVMConstVector(ScalarConstantVals, Size)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstVector(
+        ScalarConstantVals::Ptr{LLVMValueRef}, Size::Cuint
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstantPtrAuth(Ptr, Key, Disc, AddrDisc)
+
+Create a ConstantPtrAuth constant with the given values.
+
+# See also
+llvm::ConstantPtrAuth::get()
+"""
+function LLVMConstantPtrAuth(Ptr, Key, Disc, AddrDisc)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstantPtrAuth(
+        Ptr::LLVMValueRef, Key::LLVMValueRef, Disc::LLVMValueRef, AddrDisc::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetConstOpcode(ConstantVal)
+
+` LLVMCCoreValueConstantExpressions Constant Expressions`
+
+Functions in this group correspond to APIs on llvm::ConstantExpr.
+
+@{
+
+# See also
+llvm::ConstantExpr.
+"""
+function LLVMGetConstOpcode(ConstantVal)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetConstOpcode(
+        ConstantVal::LLVMValueRef
+    )::LLVMOpcode
+end
+
+function LLVMAlignOf(Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMAlignOf(Ty::LLVMTypeRef)::LLVMValueRef
+end
+
+function LLVMSizeOf(Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMSizeOf(Ty::LLVMTypeRef)::LLVMValueRef
+end
+
+function LLVMConstNeg(ConstantVal)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstNeg(
+        ConstantVal::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMConstNSWNeg(ConstantVal)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstNSWNeg(
+        ConstantVal::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMConstNUWNeg(ConstantVal)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstNUWNeg(
+        ConstantVal::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMConstNot(ConstantVal)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstNot(
+        ConstantVal::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMConstAdd(LHSConstant, RHSConstant)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstAdd(
+        LHSConstant::LLVMValueRef, RHSConstant::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMConstNSWAdd(LHSConstant, RHSConstant)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstNSWAdd(
+        LHSConstant::LLVMValueRef, RHSConstant::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMConstNUWAdd(LHSConstant, RHSConstant)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstNUWAdd(
+        LHSConstant::LLVMValueRef, RHSConstant::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMConstSub(LHSConstant, RHSConstant)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstSub(
+        LHSConstant::LLVMValueRef, RHSConstant::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMConstNSWSub(LHSConstant, RHSConstant)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstNSWSub(
+        LHSConstant::LLVMValueRef, RHSConstant::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMConstNUWSub(LHSConstant, RHSConstant)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstNUWSub(
+        LHSConstant::LLVMValueRef, RHSConstant::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMConstXor(LHSConstant, RHSConstant)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstXor(
+        LHSConstant::LLVMValueRef, RHSConstant::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMConstGEP2(Ty, ConstantVal, ConstantIndices, NumIndices)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstGEP2(
+        Ty::LLVMTypeRef,
+        ConstantVal::LLVMValueRef,
+        ConstantIndices::Ptr{LLVMValueRef},
+        NumIndices::Cuint,
+    )::LLVMValueRef
+end
+
+function LLVMConstInBoundsGEP2(Ty, ConstantVal, ConstantIndices, NumIndices)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstInBoundsGEP2(
+        Ty::LLVMTypeRef,
+        ConstantVal::LLVMValueRef,
+        ConstantIndices::Ptr{LLVMValueRef},
+        NumIndices::Cuint,
+    )::LLVMValueRef
+end
+
+function LLVMConstGEPWithNoWrapFlags(
+    Ty, ConstantVal, ConstantIndices, NumIndices, NoWrapFlags
+)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstGEPWithNoWrapFlags(
+        Ty::LLVMTypeRef,
+        ConstantVal::LLVMValueRef,
+        ConstantIndices::Ptr{LLVMValueRef},
+        NumIndices::Cuint,
+        NoWrapFlags::LLVMGEPNoWrapFlags,
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstPtrAdd(ConstantVal, ConstantOffset, NoWrapFlags)
+
+Creates a constant ptradd expression (getelementptr i8).
+
+# See also
+llvm::ConstantExpr::getPtrAdd()
+"""
+function LLVMConstPtrAdd(ConstantVal, ConstantOffset, NoWrapFlags)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstPtrAdd(
+        ConstantVal::LLVMValueRef,
+        ConstantOffset::LLVMValueRef,
+        NoWrapFlags::LLVMGEPNoWrapFlags,
+    )::LLVMValueRef
+end
+
+"""
+    LLVMConstPtrAddFromIndices(DataLayout, Ty, ConstantVal, ConstantIndices, NumIndices, NoWrapFlags)
+
+Creates a constant ptradd expression (getelementptr i8) by converting the provided GEP indices for the provided source element type into a constant offset using the provided data layout.
+
+May return null if the indices are not representable as a constant ptradd.
+
+# See also
+llvm::ConstantExpr::getGetElementPtr()
+"""
+function LLVMConstPtrAddFromIndices(
+    DataLayout, Ty, ConstantVal, ConstantIndices, NumIndices, NoWrapFlags
+)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstPtrAddFromIndices(
+        DataLayout::LLVMTargetDataRef,
+        Ty::LLVMTypeRef,
+        ConstantVal::LLVMValueRef,
+        ConstantIndices::Ptr{LLVMValueRef},
+        NumIndices::Cuint,
+        NoWrapFlags::LLVMGEPNoWrapFlags,
+    )::LLVMValueRef
+end
+
+function LLVMConstTrunc(ConstantVal, ToType)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstTrunc(
+        ConstantVal::LLVMValueRef, ToType::LLVMTypeRef
+    )::LLVMValueRef
+end
+
+function LLVMConstPtrToInt(ConstantVal, ToType)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstPtrToInt(
+        ConstantVal::LLVMValueRef, ToType::LLVMTypeRef
+    )::LLVMValueRef
+end
+
+function LLVMConstIntToPtr(ConstantVal, ToType)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstIntToPtr(
+        ConstantVal::LLVMValueRef, ToType::LLVMTypeRef
+    )::LLVMValueRef
+end
+
+function LLVMConstBitCast(ConstantVal, ToType)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstBitCast(
+        ConstantVal::LLVMValueRef, ToType::LLVMTypeRef
+    )::LLVMValueRef
+end
+
+function LLVMConstAddrSpaceCast(ConstantVal, ToType)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstAddrSpaceCast(
+        ConstantVal::LLVMValueRef, ToType::LLVMTypeRef
+    )::LLVMValueRef
+end
+
+function LLVMConstTruncOrBitCast(ConstantVal, ToType)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstTruncOrBitCast(
+        ConstantVal::LLVMValueRef, ToType::LLVMTypeRef
+    )::LLVMValueRef
+end
+
+function LLVMConstPointerCast(ConstantVal, ToType)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstPointerCast(
+        ConstantVal::LLVMValueRef, ToType::LLVMTypeRef
+    )::LLVMValueRef
+end
+
+function LLVMConstExtractElement(VectorConstant, IndexConstant)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstExtractElement(
+        VectorConstant::LLVMValueRef, IndexConstant::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMConstInsertElement(VectorConstant, ElementValueConstant, IndexConstant)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstInsertElement(
+        VectorConstant::LLVMValueRef,
+        ElementValueConstant::LLVMValueRef,
+        IndexConstant::LLVMValueRef,
+    )::LLVMValueRef
+end
+
+function LLVMConstShuffleVector(VectorAConstant, VectorBConstant, MaskConstant)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstShuffleVector(
+        VectorAConstant::LLVMValueRef,
+        VectorBConstant::LLVMValueRef,
+        MaskConstant::LLVMValueRef,
+    )::LLVMValueRef
+end
+
+function LLVMBlockAddress(F, BB)
+    @ccall Reactant_jll.libReactantExtra.LLVMBlockAddress(
+        F::LLVMValueRef, BB::LLVMBasicBlockRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetBlockAddressFunction(BlockAddr)
+
+Gets the function associated with a given BlockAddress constant value.
+"""
+function LLVMGetBlockAddressFunction(BlockAddr)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetBlockAddressFunction(
+        BlockAddr::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetBlockAddressBasicBlock(BlockAddr)
+
+Gets the basic block associated with a given BlockAddress constant value.
+"""
+function LLVMGetBlockAddressBasicBlock(BlockAddr)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetBlockAddressBasicBlock(
+        BlockAddr::LLVMValueRef
+    )::LLVMBasicBlockRef
+end
+
+"""
+    LLVMConstInlineAsm(Ty, AsmString, Constraints, HasSideEffects, IsAlignStack)
+
+Deprecated: Use [`LLVMGetInlineAsm`](@ref) instead.
+"""
+function LLVMConstInlineAsm(Ty, AsmString, Constraints, HasSideEffects, IsAlignStack)
+    @ccall Reactant_jll.libReactantExtra.LLVMConstInlineAsm(
+        Ty::LLVMTypeRef,
+        AsmString::Cstring,
+        Constraints::Cstring,
+        HasSideEffects::LLVMBool,
+        IsAlignStack::LLVMBool,
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetGlobalParent(Global)
+
+` LLVMCCoreValueConstantGlobals Global Values`
+
+This group contains functions that operate on global values. Functions in this group relate to functions in the llvm::GlobalValue class tree.
+
+@{
+
+# See also
+llvm::GlobalValue
+"""
+function LLVMGetGlobalParent(Global)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetGlobalParent(
+        Global::LLVMValueRef
+    )::LLVMModuleRef
+end
+
+function LLVMIsDeclaration(Global)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsDeclaration(Global::LLVMValueRef)::LLVMBool
+end
+
+function LLVMGetLinkage(Global)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetLinkage(Global::LLVMValueRef)::LLVMLinkage
+end
+
+function LLVMSetLinkage(Global, Linkage)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetLinkage(
+        Global::LLVMValueRef, Linkage::LLVMLinkage
+    )::Cvoid
+end
+
+function LLVMGetSection(Global)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetSection(Global::LLVMValueRef)::Cstring
+end
+
+function LLVMSetSection(Global, Section)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetSection(
+        Global::LLVMValueRef, Section::Cstring
+    )::Cvoid
+end
+
+function LLVMGetVisibility(Global)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetVisibility(
+        Global::LLVMValueRef
+    )::LLVMVisibility
+end
+
+function LLVMSetVisibility(Global, Viz)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetVisibility(
+        Global::LLVMValueRef, Viz::LLVMVisibility
+    )::Cvoid
+end
+
+function LLVMGetDLLStorageClass(Global)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetDLLStorageClass(
+        Global::LLVMValueRef
+    )::LLVMDLLStorageClass
+end
+
+function LLVMSetDLLStorageClass(Global, Class)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetDLLStorageClass(
+        Global::LLVMValueRef, Class::LLVMDLLStorageClass
+    )::Cvoid
+end
+
+function LLVMGetUnnamedAddress(Global)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetUnnamedAddress(
+        Global::LLVMValueRef
+    )::LLVMUnnamedAddr
+end
+
+function LLVMSetUnnamedAddress(Global, UnnamedAddr)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetUnnamedAddress(
+        Global::LLVMValueRef, UnnamedAddr::LLVMUnnamedAddr
+    )::Cvoid
+end
+
+"""
+    LLVMIsDSOLocal(Global)
+
+Returns whether the global value is marked as dso\\_local, i.e. whether it will resolve to a symbol within the same linkage unit.
+
+# See also
+llvm::GlobalValue::isDSOLocal()
+"""
+function LLVMIsDSOLocal(Global)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsDSOLocal(Global::LLVMValueRef)::LLVMBool
+end
+
+"""
+    LLVMSetDSOLocal(Global, IsDSOLocal)
+
+Sets whether the global value is marked as dso\\_local.
+
+Note that globals with local linkage or non-default visibility are always implicitly dso\\_local.
+
+# See also
+llvm::GlobalValue::setDSOLocal()
+"""
+function LLVMSetDSOLocal(Global, IsDSOLocal)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetDSOLocal(
+        Global::LLVMValueRef, IsDSOLocal::LLVMBool
+    )::Cvoid
+end
+
+"""
+    LLVMGlobalGetValueType(Global)
+
+Returns the "value type" of a global value. This differs from the formal type of a global value which is always a pointer type.
+
+# See also
+llvm::GlobalValue::getValueType(), llvm::Function::getFunctionType()
+"""
+function LLVMGlobalGetValueType(Global)
+    @ccall Reactant_jll.libReactantExtra.LLVMGlobalGetValueType(
+        Global::LLVMValueRef
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMHasUnnamedAddr(Global)
+
+Deprecated: Use [`LLVMGetUnnamedAddress`](@ref) instead.
+"""
+function LLVMHasUnnamedAddr(Global)
+    @ccall Reactant_jll.libReactantExtra.LLVMHasUnnamedAddr(Global::LLVMValueRef)::LLVMBool
+end
+
+"""
+    LLVMSetUnnamedAddr(Global, HasUnnamedAddr)
+
+Deprecated: Use [`LLVMSetUnnamedAddress`](@ref) instead.
+"""
+function LLVMSetUnnamedAddr(Global, HasUnnamedAddr)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetUnnamedAddr(
+        Global::LLVMValueRef, HasUnnamedAddr::LLVMBool
+    )::Cvoid
+end
+
+"""
+    LLVMGetAlignment(V)
+
+Obtain the preferred alignment of the value.
+
+# See also
+llvm::AllocaInst::getAlignment(), llvm::LoadInst::getAlignment(), llvm::StoreInst::getAlignment(), llvm::AtomicRMWInst::setAlignment(), llvm::AtomicCmpXchgInst::setAlignment(), llvm::GlobalValue::getAlignment()
+"""
+function LLVMGetAlignment(V)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetAlignment(V::LLVMValueRef)::Cuint
+end
+
+"""
+    LLVMSetAlignment(V, Bytes)
+
+Set the preferred alignment of the value.
+
+# See also
+llvm::AllocaInst::setAlignment(), llvm::LoadInst::setAlignment(), llvm::StoreInst::setAlignment(), llvm::AtomicRMWInst::setAlignment(), llvm::AtomicCmpXchgInst::setAlignment(), llvm::GlobalValue::setAlignment()
+"""
+function LLVMSetAlignment(V, Bytes)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetAlignment(
+        V::LLVMValueRef, Bytes::Cuint
+    )::Cvoid
+end
+
+"""
+    LLVMGlobalSetMetadata(Global, Kind, MD)
+
+Sets a metadata attachment, erasing the existing metadata attachment if it already exists for the given kind.
+
+# See also
+llvm::GlobalObject::setMetadata()
+"""
+function LLVMGlobalSetMetadata(Global, Kind, MD)
+    @ccall Reactant_jll.libReactantExtra.LLVMGlobalSetMetadata(
+        Global::LLVMValueRef, Kind::Cuint, MD::LLVMMetadataRef
+    )::Cvoid
+end
+
+"""
+    LLVMGlobalAddMetadata(Global, Kind, MD)
+
+Adds a metadata attachment.
+
+# See also
+llvm::GlobalObject::addMetadata()
+"""
+function LLVMGlobalAddMetadata(Global, Kind, MD)
+    @ccall Reactant_jll.libReactantExtra.LLVMGlobalAddMetadata(
+        Global::LLVMValueRef, Kind::Cuint, MD::LLVMMetadataRef
+    )::Cvoid
+end
+
+"""
+    LLVMGlobalEraseMetadata(Global, Kind)
+
+Erases a metadata attachment of the given kind if it exists.
+
+# See also
+llvm::GlobalObject::eraseMetadata()
+"""
+function LLVMGlobalEraseMetadata(Global, Kind)
+    @ccall Reactant_jll.libReactantExtra.LLVMGlobalEraseMetadata(
+        Global::LLVMValueRef, Kind::Cuint
+    )::Cvoid
+end
+
+"""
+    LLVMGlobalClearMetadata(Global)
+
+Removes all metadata attachments from this value.
+
+# See also
+llvm::GlobalObject::clearMetadata()
+"""
+function LLVMGlobalClearMetadata(Global)
+    @ccall Reactant_jll.libReactantExtra.LLVMGlobalClearMetadata(
+        Global::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMGlobalAddDebugInfo(Global, GVE)
+
+Add debuginfo metadata to this global.
+
+# See also
+llvm::GlobalVariable::addDebugInfo()
+"""
+function LLVMGlobalAddDebugInfo(Global, GVE)
+    @ccall Reactant_jll.libReactantExtra.LLVMGlobalAddDebugInfo(
+        Global::LLVMValueRef, GVE::LLVMMetadataRef
+    )::Cvoid
+end
+
+"""
+    LLVMGlobalCopyAllMetadata(Value, NumEntries)
+
+Retrieves an array of metadata entries representing the metadata attached to this value. The caller is responsible for freeing this array by calling [`LLVMDisposeValueMetadataEntries`](@ref).
+
+# See also
+llvm::GlobalObject::getAllMetadata()
+"""
+function LLVMGlobalCopyAllMetadata(Value, NumEntries)
+    @ccall Reactant_jll.libReactantExtra.LLVMGlobalCopyAllMetadata(
+        Value::LLVMValueRef, NumEntries::Ptr{Csize_t}
+    )::Ptr{LLVMValueMetadataEntry}
+end
+
+"""
+    LLVMDisposeValueMetadataEntries(Entries)
+
+Destroys value metadata entries.
+"""
+function LLVMDisposeValueMetadataEntries(Entries)
+    @ccall Reactant_jll.libReactantExtra.LLVMDisposeValueMetadataEntries(
+        Entries::Ptr{LLVMValueMetadataEntry}
+    )::Cvoid
+end
+
+"""
+    LLVMValueMetadataEntriesGetKind(Entries, Index)
+
+Returns the kind of a value metadata entry at a specific index.
+"""
+function LLVMValueMetadataEntriesGetKind(Entries, Index)
+    @ccall Reactant_jll.libReactantExtra.LLVMValueMetadataEntriesGetKind(
+        Entries::Ptr{LLVMValueMetadataEntry}, Index::Cuint
+    )::Cuint
+end
+
+"""
+    LLVMValueMetadataEntriesGetMetadata(Entries, Index)
+
+Returns the underlying metadata node of a value metadata entry at a specific index.
+"""
+function LLVMValueMetadataEntriesGetMetadata(Entries, Index)
+    @ccall Reactant_jll.libReactantExtra.LLVMValueMetadataEntriesGetMetadata(
+        Entries::Ptr{LLVMValueMetadataEntry}, Index::Cuint
+    )::LLVMMetadataRef
+end
+
+"""
+    LLVMAddGlobal(M, Ty, Name)
+
+` LLVMCoreValueConstantGlobalVariable Global Variables`
+
+This group contains functions that operate on global variable values.
+
+@{
+
+# See also
+llvm::GlobalVariable
+"""
+function LLVMAddGlobal(M, Ty, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMAddGlobal(
+        M::LLVMModuleRef, Ty::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMAddGlobalInAddressSpace(M, Ty, Name, AddressSpace)
+    @ccall Reactant_jll.libReactantExtra.LLVMAddGlobalInAddressSpace(
+        M::LLVMModuleRef, Ty::LLVMTypeRef, Name::Cstring, AddressSpace::Cuint
+    )::LLVMValueRef
+end
+
+function LLVMGetNamedGlobal(M, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNamedGlobal(
+        M::LLVMModuleRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMGetNamedGlobalWithLength(M, Name, Length)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNamedGlobalWithLength(
+        M::LLVMModuleRef, Name::Cstring, Length::Csize_t
+    )::LLVMValueRef
+end
+
+function LLVMGetFirstGlobal(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetFirstGlobal(M::LLVMModuleRef)::LLVMValueRef
+end
+
+function LLVMGetLastGlobal(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetLastGlobal(M::LLVMModuleRef)::LLVMValueRef
+end
+
+function LLVMGetNextGlobal(GlobalVar)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNextGlobal(
+        GlobalVar::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMGetPreviousGlobal(GlobalVar)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetPreviousGlobal(
+        GlobalVar::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMDeleteGlobal(GlobalVar)
+    @ccall Reactant_jll.libReactantExtra.LLVMDeleteGlobal(GlobalVar::LLVMValueRef)::Cvoid
+end
+
+function LLVMGetInitializer(GlobalVar)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetInitializer(
+        GlobalVar::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMSetInitializer(GlobalVar, ConstantVal)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetInitializer(
+        GlobalVar::LLVMValueRef, ConstantVal::LLVMValueRef
+    )::Cvoid
+end
+
+function LLVMIsThreadLocal(GlobalVar)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsThreadLocal(
+        GlobalVar::LLVMValueRef
+    )::LLVMBool
+end
+
+function LLVMSetThreadLocal(GlobalVar, IsThreadLocal)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetThreadLocal(
+        GlobalVar::LLVMValueRef, IsThreadLocal::LLVMBool
+    )::Cvoid
+end
+
+function LLVMIsGlobalConstant(GlobalVar)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsGlobalConstant(
+        GlobalVar::LLVMValueRef
+    )::LLVMBool
+end
+
+function LLVMSetGlobalConstant(GlobalVar, IsConstant)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetGlobalConstant(
+        GlobalVar::LLVMValueRef, IsConstant::LLVMBool
+    )::Cvoid
+end
+
+function LLVMGetThreadLocalMode(GlobalVar)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetThreadLocalMode(
+        GlobalVar::LLVMValueRef
+    )::LLVMThreadLocalMode
+end
+
+function LLVMSetThreadLocalMode(GlobalVar, Mode)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetThreadLocalMode(
+        GlobalVar::LLVMValueRef, Mode::LLVMThreadLocalMode
+    )::Cvoid
+end
+
+function LLVMIsExternallyInitialized(GlobalVar)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsExternallyInitialized(
+        GlobalVar::LLVMValueRef
+    )::LLVMBool
+end
+
+function LLVMSetExternallyInitialized(GlobalVar, IsExtInit)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetExternallyInitialized(
+        GlobalVar::LLVMValueRef, IsExtInit::LLVMBool
+    )::Cvoid
+end
+
+"""
+    LLVMAddAlias2(M, ValueTy, AddrSpace, Aliasee, Name)
+
+Add a GlobalAlias with the given value type, address space and aliasee.
+
+# See also
+llvm::GlobalAlias::create()
+"""
+function LLVMAddAlias2(M, ValueTy, AddrSpace, Aliasee, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMAddAlias2(
+        M::LLVMModuleRef,
+        ValueTy::LLVMTypeRef,
+        AddrSpace::Cuint,
+        Aliasee::LLVMValueRef,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetNamedGlobalAlias(M, Name, NameLen)
+
+Obtain a GlobalAlias value from a [`Module`](@ref) by its name.
+
+The returned value corresponds to a llvm::GlobalAlias value.
+
+# See also
+llvm::[`Module`](@ref)::getNamedAlias()
+"""
+function LLVMGetNamedGlobalAlias(M, Name, NameLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNamedGlobalAlias(
+        M::LLVMModuleRef, Name::Cstring, NameLen::Csize_t
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetFirstGlobalAlias(M)
+
+Obtain an iterator to the first GlobalAlias in a [`Module`](@ref).
+
+# See also
+llvm::[`Module`](@ref)::alias\\_begin()
+"""
+function LLVMGetFirstGlobalAlias(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetFirstGlobalAlias(
+        M::LLVMModuleRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetLastGlobalAlias(M)
+
+Obtain an iterator to the last GlobalAlias in a [`Module`](@ref).
+
+# See also
+llvm::[`Module`](@ref)::alias\\_end()
+"""
+function LLVMGetLastGlobalAlias(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetLastGlobalAlias(
+        M::LLVMModuleRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetNextGlobalAlias(GA)
+
+Advance a GlobalAlias iterator to the next GlobalAlias.
+
+Returns NULL if the iterator was already at the end and there are no more global aliases.
+"""
+function LLVMGetNextGlobalAlias(GA)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNextGlobalAlias(
+        GA::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetPreviousGlobalAlias(GA)
+
+Decrement a GlobalAlias iterator to the previous GlobalAlias.
+
+Returns NULL if the iterator was already at the beginning and there are no previous global aliases.
+"""
+function LLVMGetPreviousGlobalAlias(GA)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetPreviousGlobalAlias(
+        GA::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMAliasGetAliasee(Alias)
+
+Retrieve the target value of an alias.
+"""
+function LLVMAliasGetAliasee(Alias)
+    @ccall Reactant_jll.libReactantExtra.LLVMAliasGetAliasee(
+        Alias::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMAliasSetAliasee(Alias, Aliasee)
+
+Set the target value of an alias.
+"""
+function LLVMAliasSetAliasee(Alias, Aliasee)
+    @ccall Reactant_jll.libReactantExtra.LLVMAliasSetAliasee(
+        Alias::LLVMValueRef, Aliasee::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMDeleteFunction(Fn)
+
+Remove a function from its containing module and deletes it.
+
+# See also
+llvm::Function::eraseFromParent()
+"""
+function LLVMDeleteFunction(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMDeleteFunction(Fn::LLVMValueRef)::Cvoid
+end
+
+"""
+    LLVMHasPersonalityFn(Fn)
+
+Check whether the given function has a personality function.
+
+# See also
+llvm::Function::hasPersonalityFn()
+"""
+function LLVMHasPersonalityFn(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMHasPersonalityFn(Fn::LLVMValueRef)::LLVMBool
+end
+
+"""
+    LLVMGetPersonalityFn(Fn)
+
+Obtain the personality function attached to the function.
+
+# See also
+llvm::Function::getPersonalityFn()
+"""
+function LLVMGetPersonalityFn(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetPersonalityFn(
+        Fn::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMSetPersonalityFn(Fn, PersonalityFn)
+
+Set the personality function attached to the function.
+
+# See also
+llvm::Function::setPersonalityFn()
+"""
+function LLVMSetPersonalityFn(Fn, PersonalityFn)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetPersonalityFn(
+        Fn::LLVMValueRef, PersonalityFn::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMLookupIntrinsicID(Name, NameLen)
+
+Obtain the intrinsic ID number which matches the given function name.
+
+# See also
+llvm::Intrinsic::lookupIntrinsicID()
+"""
+function LLVMLookupIntrinsicID(Name, NameLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMLookupIntrinsicID(
+        Name::Cstring, NameLen::Csize_t
+    )::Cuint
+end
+
+"""
+    LLVMGetIntrinsicID(Fn)
+
+Obtain the ID number from a function instance.
+
+# See also
+llvm::Function::getIntrinsicID()
+"""
+function LLVMGetIntrinsicID(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetIntrinsicID(Fn::LLVMValueRef)::Cuint
+end
+
+"""
+    LLVMGetIntrinsicDeclaration(Mod, ID, OverloadTypes, OverloadCount)
+
+Get or insert the declaration of an intrinsic. For overloaded intrinsics, overload types must be provided to uniquely identify an overload.
+
+# See also
+llvm::Intrinsic::getOrInsertDeclaration()
+"""
+function LLVMGetIntrinsicDeclaration(Mod, ID, OverloadTypes, OverloadCount)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetIntrinsicDeclaration(
+        Mod::LLVMModuleRef,
+        ID::Cuint,
+        OverloadTypes::Ptr{LLVMTypeRef},
+        OverloadCount::Csize_t,
+    )::LLVMValueRef
+end
+
+"""
+    LLVMIntrinsicGetType(Ctx, ID, OverloadTypes, OverloadCount)
+
+Retrieves the type of an intrinsic. For overloaded intrinsics, overload types must be provided to uniquely identify an overload.
+
+# See also
+llvm::Intrinsic::getType()
+"""
+function LLVMIntrinsicGetType(Ctx, ID, OverloadTypes, OverloadCount)
+    @ccall Reactant_jll.libReactantExtra.LLVMIntrinsicGetType(
+        Ctx::LLVMContextRef,
+        ID::Cuint,
+        OverloadTypes::Ptr{LLVMTypeRef},
+        OverloadCount::Csize_t,
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMIntrinsicGetName(ID, NameLength)
+
+Retrieves the name of an intrinsic.
+
+# See also
+llvm::Intrinsic::getName()
+"""
+function LLVMIntrinsicGetName(ID, NameLength)
+    @ccall Reactant_jll.libReactantExtra.LLVMIntrinsicGetName(
+        ID::Cuint, NameLength::Ptr{Csize_t}
+    )::Cstring
+end
+
+"""
+    LLVMIntrinsicCopyOverloadedName(ID, OverloadTypes, OverloadCount, NameLength)
+
+Deprecated: Use [`LLVMIntrinsicCopyOverloadedName2`](@ref) instead.
+"""
+function LLVMIntrinsicCopyOverloadedName(ID, OverloadTypes, OverloadCount, NameLength)
+    @ccall Reactant_jll.libReactantExtra.LLVMIntrinsicCopyOverloadedName(
+        ID::Cuint,
+        OverloadTypes::Ptr{LLVMTypeRef},
+        OverloadCount::Csize_t,
+        NameLength::Ptr{Csize_t},
+    )::Cstring
+end
+
+"""
+    LLVMIntrinsicCopyOverloadedName2(Mod, ID, OverloadTypes, OverloadCount, NameLength)
+
+Copies the name of an overloaded intrinsic identified by a given list of overload types.
+
+Unlike [`LLVMIntrinsicGetName`](@ref), the caller is responsible for freeing the returned string.
+
+This version also supports unnamed types.
+
+# See also
+llvm::Intrinsic::getName()
+"""
+function LLVMIntrinsicCopyOverloadedName2(Mod, ID, OverloadTypes, OverloadCount, NameLength)
+    @ccall Reactant_jll.libReactantExtra.LLVMIntrinsicCopyOverloadedName2(
+        Mod::LLVMModuleRef,
+        ID::Cuint,
+        OverloadTypes::Ptr{LLVMTypeRef},
+        OverloadCount::Csize_t,
+        NameLength::Ptr{Csize_t},
+    )::Cstring
+end
+
+"""
+    LLVMIntrinsicIsOverloaded(ID)
+
+Obtain if the intrinsic identified by the given ID is overloaded.
+
+# See also
+llvm::Intrinsic::isOverloaded()
+"""
+function LLVMIntrinsicIsOverloaded(ID)
+    @ccall Reactant_jll.libReactantExtra.LLVMIntrinsicIsOverloaded(ID::Cuint)::LLVMBool
+end
+
+"""
+    LLVMGetFunctionCallConv(Fn)
+
+Obtain the calling function of a function.
+
+The returned value corresponds to the [`LLVMCallConv`](@ref) enumeration.
+
+# See also
+llvm::Function::getCallingConv()
+"""
+function LLVMGetFunctionCallConv(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetFunctionCallConv(Fn::LLVMValueRef)::Cuint
+end
+
+"""
+    LLVMSetFunctionCallConv(Fn, CC)
+
+Set the calling convention of a function.
+
+# Arguments
+* `Fn`: Function to operate on
+* `CC`: [`LLVMCallConv`](@ref) to set calling convention to
+# See also
+llvm::Function::setCallingConv()
+"""
+function LLVMSetFunctionCallConv(Fn, CC)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetFunctionCallConv(
+        Fn::LLVMValueRef, CC::Cuint
+    )::Cvoid
+end
+
+"""
+    LLVMGetGC(Fn)
+
+Obtain the name of the garbage collector to use during code generation.
+
+# See also
+llvm::Function::getGC()
+"""
+function LLVMGetGC(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetGC(Fn::LLVMValueRef)::Cstring
+end
+
+"""
+    LLVMSetGC(Fn, Name)
+
+Define the garbage collector to use during code generation.
+
+# See also
+llvm::Function::setGC()
+"""
+function LLVMSetGC(Fn, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetGC(Fn::LLVMValueRef, Name::Cstring)::Cvoid
+end
+
+"""
+    LLVMGetPrefixData(Fn)
+
+Gets the prefix data associated with a function. Only valid on functions, and only if [`LLVMHasPrefixData`](@ref) returns true. See https://llvm.org/docs/LangRef.html#prefix-data
+"""
+function LLVMGetPrefixData(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetPrefixData(Fn::LLVMValueRef)::LLVMValueRef
+end
+
+"""
+    LLVMHasPrefixData(Fn)
+
+Check if a given function has prefix data. Only valid on functions. See https://llvm.org/docs/LangRef.html#prefix-data
+"""
+function LLVMHasPrefixData(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMHasPrefixData(Fn::LLVMValueRef)::LLVMBool
+end
+
+"""
+    LLVMSetPrefixData(Fn, prefixData)
+
+Sets the prefix data for the function. Only valid on functions. See https://llvm.org/docs/LangRef.html#prefix-data
+"""
+function LLVMSetPrefixData(Fn, prefixData)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetPrefixData(
+        Fn::LLVMValueRef, prefixData::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMGetPrologueData(Fn)
+
+Gets the prologue data associated with a function. Only valid on functions, and only if [`LLVMHasPrologueData`](@ref) returns true. See https://llvm.org/docs/LangRef.html#prologue-data
+"""
+function LLVMGetPrologueData(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetPrologueData(Fn::LLVMValueRef)::LLVMValueRef
+end
+
+"""
+    LLVMHasPrologueData(Fn)
+
+Check if a given function has prologue data. Only valid on functions. See https://llvm.org/docs/LangRef.html#prologue-data
+"""
+function LLVMHasPrologueData(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMHasPrologueData(Fn::LLVMValueRef)::LLVMBool
+end
+
+"""
+    LLVMSetPrologueData(Fn, prologueData)
+
+Sets the prologue data for the function. Only valid on functions. See https://llvm.org/docs/LangRef.html#prologue-data
+"""
+function LLVMSetPrologueData(Fn, prologueData)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetPrologueData(
+        Fn::LLVMValueRef, prologueData::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMAddAttributeAtIndex(F, Idx, A)
+
+Add an attribute to a function.
+
+# See also
+llvm::Function::addAttribute()
+"""
+function LLVMAddAttributeAtIndex(F, Idx, A)
+    @ccall Reactant_jll.libReactantExtra.LLVMAddAttributeAtIndex(
+        F::LLVMValueRef, Idx::LLVMAttributeIndex, A::LLVMAttributeRef
+    )::Cvoid
+end
+
+function LLVMGetAttributeCountAtIndex(F, Idx)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetAttributeCountAtIndex(
+        F::LLVMValueRef, Idx::LLVMAttributeIndex
+    )::Cuint
+end
+
+function LLVMGetAttributesAtIndex(F, Idx, Attrs)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetAttributesAtIndex(
+        F::LLVMValueRef, Idx::LLVMAttributeIndex, Attrs::Ptr{LLVMAttributeRef}
+    )::Cvoid
+end
+
+function LLVMGetEnumAttributeAtIndex(F, Idx, KindID)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetEnumAttributeAtIndex(
+        F::LLVMValueRef, Idx::LLVMAttributeIndex, KindID::Cuint
+    )::LLVMAttributeRef
+end
+
+function LLVMGetStringAttributeAtIndex(F, Idx, K, KLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetStringAttributeAtIndex(
+        F::LLVMValueRef, Idx::LLVMAttributeIndex, K::Cstring, KLen::Cuint
+    )::LLVMAttributeRef
+end
+
+function LLVMRemoveEnumAttributeAtIndex(F, Idx, KindID)
+    @ccall Reactant_jll.libReactantExtra.LLVMRemoveEnumAttributeAtIndex(
+        F::LLVMValueRef, Idx::LLVMAttributeIndex, KindID::Cuint
+    )::Cvoid
+end
+
+function LLVMRemoveStringAttributeAtIndex(F, Idx, K, KLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMRemoveStringAttributeAtIndex(
+        F::LLVMValueRef, Idx::LLVMAttributeIndex, K::Cstring, KLen::Cuint
+    )::Cvoid
+end
+
+"""
+    LLVMAddTargetDependentFunctionAttr(Fn, A, V)
+
+Add a target-dependent attribute to a function
+
+# See also
+llvm::AttrBuilder::addAttribute()
+"""
+function LLVMAddTargetDependentFunctionAttr(Fn, A, V)
+    @ccall Reactant_jll.libReactantExtra.LLVMAddTargetDependentFunctionAttr(
+        Fn::LLVMValueRef, A::Cstring, V::Cstring
+    )::Cvoid
+end
+
+"""
+    LLVMCountParams(Fn)
+
+Obtain the number of parameters in a function.
+
+# See also
+llvm::Function::arg\\_size()
+"""
+function LLVMCountParams(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMCountParams(Fn::LLVMValueRef)::Cuint
+end
+
+"""
+    LLVMGetParams(Fn, Params)
+
+Obtain the parameters in a function.
+
+The takes a pointer to a pre-allocated array of [`LLVMValueRef`](@ref) that is at least [`LLVMCountParams`](@ref)() long. This array will be filled with [`LLVMValueRef`](@ref) instances which correspond to the parameters the function receives. Each [`LLVMValueRef`](@ref) corresponds to a llvm::Argument instance.
+
+# See also
+llvm::Function::arg\\_begin()
+"""
+function LLVMGetParams(Fn, Params)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetParams(
+        Fn::LLVMValueRef, Params::Ptr{LLVMValueRef}
+    )::Cvoid
+end
+
+"""
+    LLVMGetParam(Fn, Index)
+
+Obtain the parameter at the specified index.
+
+Parameters are indexed from 0.
+
+# See also
+llvm::Function::arg\\_begin()
+"""
+function LLVMGetParam(Fn, Index)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetParam(
+        Fn::LLVMValueRef, Index::Cuint
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetParamParent(Inst)
+
+Obtain the function to which this argument belongs.
+
+Unlike other functions in this group, this one takes an [`LLVMValueRef`](@ref) that corresponds to a llvm::Attribute.
+
+The returned [`LLVMValueRef`](@ref) is the llvm::Function to which this argument belongs.
+"""
+function LLVMGetParamParent(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetParamParent(
+        Inst::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetFirstParam(Fn)
+
+Obtain the first parameter to a function.
+
+# See also
+llvm::Function::arg\\_begin()
+"""
+function LLVMGetFirstParam(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetFirstParam(Fn::LLVMValueRef)::LLVMValueRef
+end
+
+"""
+    LLVMGetLastParam(Fn)
+
+Obtain the last parameter to a function.
+
+# See also
+llvm::Function::arg\\_end()
+"""
+function LLVMGetLastParam(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetLastParam(Fn::LLVMValueRef)::LLVMValueRef
+end
+
+"""
+    LLVMGetNextParam(Arg)
+
+Obtain the next parameter to a function.
+
+This takes an [`LLVMValueRef`](@ref) obtained from [`LLVMGetFirstParam`](@ref)() (which is actually a wrapped iterator) and obtains the next parameter from the underlying iterator.
+"""
+function LLVMGetNextParam(Arg)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNextParam(Arg::LLVMValueRef)::LLVMValueRef
+end
+
+"""
+    LLVMGetPreviousParam(Arg)
+
+Obtain the previous parameter to a function.
+
+This is the opposite of [`LLVMGetNextParam`](@ref)().
+"""
+function LLVMGetPreviousParam(Arg)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetPreviousParam(
+        Arg::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMSetParamAlignment(Arg, Align)
+
+Set the alignment for a function parameter.
+
+# See also
+llvm::Argument::addAttr(), llvm::AttrBuilder::addAlignmentAttr()
+"""
+function LLVMSetParamAlignment(Arg, Align)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetParamAlignment(
+        Arg::LLVMValueRef, Align::Cuint
+    )::Cvoid
+end
+
+"""
+    LLVMAddGlobalIFunc(M, Name, NameLen, Ty, AddrSpace, Resolver)
+
+Add a global indirect function to a module under a specified name.
+
+# See also
+llvm::GlobalIFunc::create()
+"""
+function LLVMAddGlobalIFunc(M, Name, NameLen, Ty, AddrSpace, Resolver)
+    @ccall Reactant_jll.libReactantExtra.LLVMAddGlobalIFunc(
+        M::LLVMModuleRef,
+        Name::Cstring,
+        NameLen::Csize_t,
+        Ty::LLVMTypeRef,
+        AddrSpace::Cuint,
+        Resolver::LLVMValueRef,
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetNamedGlobalIFunc(M, Name, NameLen)
+
+Obtain a GlobalIFunc value from a [`Module`](@ref) by its name.
+
+The returned value corresponds to a llvm::GlobalIFunc value.
+
+# See also
+llvm::[`Module`](@ref)::getNamedIFunc()
+"""
+function LLVMGetNamedGlobalIFunc(M, Name, NameLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNamedGlobalIFunc(
+        M::LLVMModuleRef, Name::Cstring, NameLen::Csize_t
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetFirstGlobalIFunc(M)
+
+Obtain an iterator to the first GlobalIFunc in a [`Module`](@ref).
+
+# See also
+llvm::[`Module`](@ref)::ifunc\\_begin()
+"""
+function LLVMGetFirstGlobalIFunc(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetFirstGlobalIFunc(
+        M::LLVMModuleRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetLastGlobalIFunc(M)
+
+Obtain an iterator to the last GlobalIFunc in a [`Module`](@ref).
+
+# See also
+llvm::[`Module`](@ref)::ifunc\\_end()
+"""
+function LLVMGetLastGlobalIFunc(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetLastGlobalIFunc(
+        M::LLVMModuleRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetNextGlobalIFunc(IFunc)
+
+Advance a GlobalIFunc iterator to the next GlobalIFunc.
+
+Returns NULL if the iterator was already at the end and there are no more global aliases.
+"""
+function LLVMGetNextGlobalIFunc(IFunc)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNextGlobalIFunc(
+        IFunc::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetPreviousGlobalIFunc(IFunc)
+
+Decrement a GlobalIFunc iterator to the previous GlobalIFunc.
+
+Returns NULL if the iterator was already at the beginning and there are no previous global aliases.
+"""
+function LLVMGetPreviousGlobalIFunc(IFunc)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetPreviousGlobalIFunc(
+        IFunc::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetGlobalIFuncResolver(IFunc)
+
+Retrieves the resolver function associated with this indirect function, or NULL if it doesn't not exist.
+
+# See also
+llvm::GlobalIFunc::getResolver()
+"""
+function LLVMGetGlobalIFuncResolver(IFunc)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetGlobalIFuncResolver(
+        IFunc::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMSetGlobalIFuncResolver(IFunc, Resolver)
+
+Sets the resolver function associated with this indirect function.
+
+# See also
+llvm::GlobalIFunc::setResolver()
+"""
+function LLVMSetGlobalIFuncResolver(IFunc, Resolver)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetGlobalIFuncResolver(
+        IFunc::LLVMValueRef, Resolver::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMEraseGlobalIFunc(IFunc)
+
+Remove a global indirect function from its parent module and delete it.
+
+# See also
+llvm::GlobalIFunc::eraseFromParent()
+"""
+function LLVMEraseGlobalIFunc(IFunc)
+    @ccall Reactant_jll.libReactantExtra.LLVMEraseGlobalIFunc(IFunc::LLVMValueRef)::Cvoid
+end
+
+"""
+    LLVMRemoveGlobalIFunc(IFunc)
+
+Remove a global indirect function from its parent module.
+
+This unlinks the global indirect function from its containing module but keeps it alive.
+
+# See also
+llvm::GlobalIFunc::removeFromParent()
+"""
+function LLVMRemoveGlobalIFunc(IFunc)
+    @ccall Reactant_jll.libReactantExtra.LLVMRemoveGlobalIFunc(IFunc::LLVMValueRef)::Cvoid
+end
+
+"""
+    LLVMMDStringInContext2(C, Str, SLen)
+
+Create an MDString value from a given string value.
+
+The MDString value does not take ownership of the given string, it remains the responsibility of the caller to free it.
+
+# See also
+llvm::MDString::get()
+"""
+function LLVMMDStringInContext2(C, Str, SLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMMDStringInContext2(
+        C::LLVMContextRef, Str::Cstring, SLen::Csize_t
+    )::LLVMMetadataRef
+end
+
+"""
+    LLVMMDNodeInContext2(C, MDs, Count)
+
+Create an MDNode value with the given array of operands.
+
+# See also
+llvm::MDNode::get()
+"""
+function LLVMMDNodeInContext2(C, MDs, Count)
+    @ccall Reactant_jll.libReactantExtra.LLVMMDNodeInContext2(
+        C::LLVMContextRef, MDs::Ptr{LLVMMetadataRef}, Count::Csize_t
+    )::LLVMMetadataRef
+end
+
+"""
+    LLVMMetadataAsValue(C, MD)
+
+Obtain a Metadata as a Value.
+"""
+function LLVMMetadataAsValue(C, MD)
+    @ccall Reactant_jll.libReactantExtra.LLVMMetadataAsValue(
+        C::LLVMContextRef, MD::LLVMMetadataRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMValueAsMetadata(Val)
+
+Obtain a Value as a Metadata.
+"""
+function LLVMValueAsMetadata(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMValueAsMetadata(
+        Val::LLVMValueRef
+    )::LLVMMetadataRef
+end
+
+"""
+    LLVMPrintMetadataToString(MD)
+
+Return a string representation of the metadata. Use [`LLVMDisposeMessage`](@ref) to free the string.
+
+# See also
+llvm::Metadata::print()
+"""
+function LLVMPrintMetadataToString(MD)
+    @ccall Reactant_jll.libReactantExtra.LLVMPrintMetadataToString(
+        MD::LLVMMetadataRef
+    )::Cstring
+end
+
+"""
+    LLVMGetMDString(V, Length)
+
+Obtain the underlying string from a MDString value.
+
+# Arguments
+* `V`: Instance to obtain string from.
+* `Length`: [`Memory`](@ref) address which will hold length of returned string.
+# Returns
+String data in MDString.
+"""
+function LLVMGetMDString(V, Length)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetMDString(
+        V::LLVMValueRef, Length::Ptr{Cuint}
+    )::Cstring
+end
+
+"""
+    LLVMGetMDNodeNumOperands(V)
+
+Obtain the number of operands from an MDNode value.
+
+# Arguments
+* `V`: MDNode to get number of operands from.
+# Returns
+Number of operands of the MDNode.
+"""
+function LLVMGetMDNodeNumOperands(V)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetMDNodeNumOperands(V::LLVMValueRef)::Cuint
+end
+
+"""
+    LLVMGetMDNodeOperands(V, Dest)
+
+Obtain the given MDNode's operands.
+
+The passed [`LLVMValueRef`](@ref) pointer should point to enough memory to hold all of the operands of the given MDNode (see [`LLVMGetMDNodeNumOperands`](@ref)) as LLVMValueRefs. This memory will be populated with the LLVMValueRefs of the MDNode's operands.
+
+# Arguments
+* `V`: MDNode to get the operands from.
+* `Dest`: Destination array for operands.
+"""
+function LLVMGetMDNodeOperands(V, Dest)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetMDNodeOperands(
+        V::LLVMValueRef, Dest::Ptr{LLVMValueRef}
+    )::Cvoid
+end
+
+"""
+    LLVMReplaceMDNodeOperandWith(V, Index, Replacement)
+
+Replace an operand at a specific index in a llvm::MDNode value.
+
+# See also
+llvm::MDNode::replaceOperandWith()
+"""
+function LLVMReplaceMDNodeOperandWith(V, Index, Replacement)
+    @ccall Reactant_jll.libReactantExtra.LLVMReplaceMDNodeOperandWith(
+        V::LLVMValueRef, Index::Cuint, Replacement::LLVMMetadataRef
+    )::Cvoid
+end
+
+"""
+    LLVMMDStringInContext(C, Str, SLen)
+
+Deprecated: Use [`LLVMMDStringInContext2`](@ref) instead.
+"""
+function LLVMMDStringInContext(C, Str, SLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMMDStringInContext(
+        C::LLVMContextRef, Str::Cstring, SLen::Cuint
+    )::LLVMValueRef
+end
+
+function LLVMMDString(Str, SLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMMDString(
+        Str::Cstring, SLen::Cuint
+    )::LLVMValueRef
+end
+
+"""
+    LLVMMDNodeInContext(C, Vals, Count)
+
+Deprecated: Use [`LLVMMDNodeInContext2`](@ref) instead.
+"""
+function LLVMMDNodeInContext(C, Vals, Count)
+    @ccall Reactant_jll.libReactantExtra.LLVMMDNodeInContext(
+        C::LLVMContextRef, Vals::Ptr{LLVMValueRef}, Count::Cuint
+    )::LLVMValueRef
+end
+
+function LLVMMDNode(Vals, Count)
+    @ccall Reactant_jll.libReactantExtra.LLVMMDNode(
+        Vals::Ptr{LLVMValueRef}, Count::Cuint
+    )::LLVMValueRef
+end
+
+"""
+    LLVMCreateOperandBundle(Tag, TagLen, Args, NumArgs)
+
+Create a new operand bundle.
+
+Every invocation should be paired with [`LLVMDisposeOperandBundle`](@ref)() or memory will be leaked.
+
+# Arguments
+* `Tag`: Tag name of the operand bundle
+* `TagLen`: Length of Tag
+* `Args`: [`Memory`](@ref) address of an array of bundle operands
+* `NumArgs`: Length of Args
+"""
+function LLVMCreateOperandBundle(Tag, TagLen, Args, NumArgs)
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateOperandBundle(
+        Tag::Cstring, TagLen::Csize_t, Args::Ptr{LLVMValueRef}, NumArgs::Cuint
+    )::LLVMOperandBundleRef
+end
+
+"""
+    LLVMDisposeOperandBundle(Bundle)
+
+Destroy an operand bundle.
+
+This must be called for every created operand bundle or memory will be leaked.
+"""
+function LLVMDisposeOperandBundle(Bundle)
+    @ccall Reactant_jll.libReactantExtra.LLVMDisposeOperandBundle(
+        Bundle::LLVMOperandBundleRef
+    )::Cvoid
+end
+
+"""
+    LLVMGetOperandBundleTag(Bundle, Len)
+
+Obtain the tag of an operand bundle as a string.
+
+# Arguments
+* `Bundle`: Operand bundle to obtain tag of.
+* `Len`: Out parameter which holds the length of the returned string.
+# Returns
+The tag name of Bundle.
+# See also
+OperandBundleDef::getTag()
+"""
+function LLVMGetOperandBundleTag(Bundle, Len)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetOperandBundleTag(
+        Bundle::LLVMOperandBundleRef, Len::Ptr{Csize_t}
+    )::Cstring
+end
+
+"""
+    LLVMGetNumOperandBundleArgs(Bundle)
+
+Obtain the number of operands for an operand bundle.
+
+# Arguments
+* `Bundle`: Operand bundle to obtain operand count of.
+# Returns
+The number of operands.
+# See also
+OperandBundleDef::input\\_size()
+"""
+function LLVMGetNumOperandBundleArgs(Bundle)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNumOperandBundleArgs(
+        Bundle::LLVMOperandBundleRef
+    )::Cuint
+end
+
+"""
+    LLVMGetOperandBundleArgAtIndex(Bundle, Index)
+
+Obtain the operand for an operand bundle at the given index.
+
+# Arguments
+* `Bundle`: Operand bundle to obtain operand of.
+* `Index`: An operand index, must be less than [`LLVMGetNumOperandBundleArgs`](@ref)().
+# Returns
+The operand.
+"""
+function LLVMGetOperandBundleArgAtIndex(Bundle, Index)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetOperandBundleArgAtIndex(
+        Bundle::LLVMOperandBundleRef, Index::Cuint
+    )::LLVMValueRef
+end
+
+"""
+    LLVMBasicBlockAsValue(BB)
+
+Convert a basic block instance to a value type.
+"""
+function LLVMBasicBlockAsValue(BB)
+    @ccall Reactant_jll.libReactantExtra.LLVMBasicBlockAsValue(
+        BB::LLVMBasicBlockRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMValueIsBasicBlock(Val)
+
+Determine whether an [`LLVMValueRef`](@ref) is itself a basic block.
+"""
+function LLVMValueIsBasicBlock(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMValueIsBasicBlock(Val::LLVMValueRef)::LLVMBool
+end
+
+"""
+    LLVMValueAsBasicBlock(Val)
+
+Convert an [`LLVMValueRef`](@ref) to an [`LLVMBasicBlockRef`](@ref) instance.
+"""
+function LLVMValueAsBasicBlock(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMValueAsBasicBlock(
+        Val::LLVMValueRef
+    )::LLVMBasicBlockRef
+end
+
+"""
+    LLVMGetBasicBlockName(BB)
+
+Obtain the string name of a basic block.
+"""
+function LLVMGetBasicBlockName(BB)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetBasicBlockName(
+        BB::LLVMBasicBlockRef
+    )::Cstring
+end
+
+"""
+    LLVMGetBasicBlockParent(BB)
+
+Obtain the function to which a basic block belongs.
+
+# See also
+llvm::BasicBlock::getParent()
+"""
+function LLVMGetBasicBlockParent(BB)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetBasicBlockParent(
+        BB::LLVMBasicBlockRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetBasicBlockTerminator(BB)
+
+Obtain the terminator instruction for a basic block.
+
+If the basic block does not have a terminator (it is not well-formed if it doesn't), then NULL is returned.
+
+The returned [`LLVMValueRef`](@ref) corresponds to an llvm::Instruction.
+
+# See also
+llvm::BasicBlock::getTerminator()
+"""
+function LLVMGetBasicBlockTerminator(BB)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetBasicBlockTerminator(
+        BB::LLVMBasicBlockRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMCountBasicBlocks(Fn)
+
+Obtain the number of basic blocks in a function.
+
+# Arguments
+* `Fn`: Function value to operate on.
+"""
+function LLVMCountBasicBlocks(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMCountBasicBlocks(Fn::LLVMValueRef)::Cuint
+end
+
+"""
+    LLVMGetBasicBlocks(Fn, BasicBlocks)
+
+Obtain all of the basic blocks in a function.
+
+This operates on a function value. The BasicBlocks parameter is a pointer to a pre-allocated array of [`LLVMBasicBlockRef`](@ref) of at least [`LLVMCountBasicBlocks`](@ref)() in length. This array is populated with [`LLVMBasicBlockRef`](@ref) instances.
+"""
+function LLVMGetBasicBlocks(Fn, BasicBlocks)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetBasicBlocks(
+        Fn::LLVMValueRef, BasicBlocks::Ptr{LLVMBasicBlockRef}
+    )::Cvoid
+end
+
+"""
+    LLVMGetFirstBasicBlock(Fn)
+
+Obtain the first basic block in a function.
+
+The returned basic block can be used as an iterator. You will likely eventually call into [`LLVMGetNextBasicBlock`](@ref)() with it.
+
+# See also
+llvm::Function::begin()
+"""
+function LLVMGetFirstBasicBlock(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetFirstBasicBlock(
+        Fn::LLVMValueRef
+    )::LLVMBasicBlockRef
+end
+
+"""
+    LLVMGetLastBasicBlock(Fn)
+
+Obtain the last basic block in a function.
+
+# See also
+llvm::Function::end()
+"""
+function LLVMGetLastBasicBlock(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetLastBasicBlock(
+        Fn::LLVMValueRef
+    )::LLVMBasicBlockRef
+end
+
+"""
+    LLVMGetNextBasicBlock(BB)
+
+Advance a basic block iterator.
+"""
+function LLVMGetNextBasicBlock(BB)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNextBasicBlock(
+        BB::LLVMBasicBlockRef
+    )::LLVMBasicBlockRef
+end
+
+"""
+    LLVMGetPreviousBasicBlock(BB)
+
+Go backwards in a basic block iterator.
+"""
+function LLVMGetPreviousBasicBlock(BB)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetPreviousBasicBlock(
+        BB::LLVMBasicBlockRef
+    )::LLVMBasicBlockRef
+end
+
+"""
+    LLVMGetEntryBasicBlock(Fn)
+
+Obtain the basic block that corresponds to the entry point of a function.
+
+# See also
+llvm::Function::getEntryBlock()
+"""
+function LLVMGetEntryBasicBlock(Fn)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetEntryBasicBlock(
+        Fn::LLVMValueRef
+    )::LLVMBasicBlockRef
+end
+
+"""
+    LLVMInsertExistingBasicBlockAfterInsertBlock(Builder, BB)
+
+Insert the given basic block after the insertion point of the given builder.
+
+The insertion point must be valid.
+
+# See also
+llvm::Function::BasicBlockListType::insertAfter()
+"""
+function LLVMInsertExistingBasicBlockAfterInsertBlock(Builder, BB)
+    @ccall Reactant_jll.libReactantExtra.LLVMInsertExistingBasicBlockAfterInsertBlock(
+        Builder::LLVMBuilderRef, BB::LLVMBasicBlockRef
+    )::Cvoid
+end
+
+"""
+    LLVMAppendExistingBasicBlock(Fn, BB)
+
+Append the given basic block to the basic block list of the given function.
+
+# See also
+llvm::Function::BasicBlockListType::push\\_back()
+"""
+function LLVMAppendExistingBasicBlock(Fn, BB)
+    @ccall Reactant_jll.libReactantExtra.LLVMAppendExistingBasicBlock(
+        Fn::LLVMValueRef, BB::LLVMBasicBlockRef
+    )::Cvoid
+end
+
+"""
+    LLVMCreateBasicBlockInContext(C, Name)
+
+Create a new basic block without inserting it into a function.
+
+# See also
+llvm::BasicBlock::Create()
+"""
+function LLVMCreateBasicBlockInContext(C, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateBasicBlockInContext(
+        C::LLVMContextRef, Name::Cstring
+    )::LLVMBasicBlockRef
+end
+
+"""
+    LLVMAppendBasicBlockInContext(C, Fn, Name)
+
+Append a basic block to the end of a function.
+
+# See also
+llvm::BasicBlock::Create()
+"""
+function LLVMAppendBasicBlockInContext(C, Fn, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMAppendBasicBlockInContext(
+        C::LLVMContextRef, Fn::LLVMValueRef, Name::Cstring
+    )::LLVMBasicBlockRef
+end
+
+function LLVMAppendBasicBlock(Fn, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMAppendBasicBlock(
+        Fn::LLVMValueRef, Name::Cstring
+    )::LLVMBasicBlockRef
+end
+
+"""
+    LLVMInsertBasicBlockInContext(C, BB, Name)
+
+Insert a basic block in a function before another basic block.
+
+The function to add to is determined by the function of the passed basic block.
+
+# See also
+llvm::BasicBlock::Create()
+"""
+function LLVMInsertBasicBlockInContext(C, BB, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMInsertBasicBlockInContext(
+        C::LLVMContextRef, BB::LLVMBasicBlockRef, Name::Cstring
+    )::LLVMBasicBlockRef
+end
+
+function LLVMInsertBasicBlock(InsertBeforeBB, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMInsertBasicBlock(
+        InsertBeforeBB::LLVMBasicBlockRef, Name::Cstring
+    )::LLVMBasicBlockRef
+end
+
+"""
+    LLVMDeleteBasicBlock(BB)
+
+Remove a basic block from a function and delete it.
+
+This deletes the basic block from its containing function and deletes the basic block itself.
+
+# See also
+llvm::BasicBlock::eraseFromParent()
+"""
+function LLVMDeleteBasicBlock(BB)
+    @ccall Reactant_jll.libReactantExtra.LLVMDeleteBasicBlock(BB::LLVMBasicBlockRef)::Cvoid
+end
+
+"""
+    LLVMRemoveBasicBlockFromParent(BB)
+
+Remove a basic block from a function.
+
+This deletes the basic block from its containing function but keep the basic block alive.
+
+# See also
+llvm::BasicBlock::removeFromParent()
+"""
+function LLVMRemoveBasicBlockFromParent(BB)
+    @ccall Reactant_jll.libReactantExtra.LLVMRemoveBasicBlockFromParent(
+        BB::LLVMBasicBlockRef
+    )::Cvoid
+end
+
+"""
+    LLVMMoveBasicBlockBefore(BB, MovePos)
+
+Move a basic block to before another one.
+
+# See also
+llvm::BasicBlock::moveBefore()
+"""
+function LLVMMoveBasicBlockBefore(BB, MovePos)
+    @ccall Reactant_jll.libReactantExtra.LLVMMoveBasicBlockBefore(
+        BB::LLVMBasicBlockRef, MovePos::LLVMBasicBlockRef
+    )::Cvoid
+end
+
+"""
+    LLVMMoveBasicBlockAfter(BB, MovePos)
+
+Move a basic block to after another one.
+
+# See also
+llvm::BasicBlock::moveAfter()
+"""
+function LLVMMoveBasicBlockAfter(BB, MovePos)
+    @ccall Reactant_jll.libReactantExtra.LLVMMoveBasicBlockAfter(
+        BB::LLVMBasicBlockRef, MovePos::LLVMBasicBlockRef
+    )::Cvoid
+end
+
+"""
+    LLVMGetFirstInstruction(BB)
+
+Obtain the first instruction in a basic block.
+
+The returned [`LLVMValueRef`](@ref) corresponds to a llvm::Instruction instance.
+"""
+function LLVMGetFirstInstruction(BB)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetFirstInstruction(
+        BB::LLVMBasicBlockRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetLastInstruction(BB)
+
+Obtain the last instruction in a basic block.
+
+The returned [`LLVMValueRef`](@ref) corresponds to an LLVM:Instruction.
+"""
+function LLVMGetLastInstruction(BB)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetLastInstruction(
+        BB::LLVMBasicBlockRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMHasMetadata(Val)
+
+Determine whether an instruction has any metadata attached.
+"""
+function LLVMHasMetadata(Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMHasMetadata(Val::LLVMValueRef)::Cint
+end
+
+"""
+    LLVMGetMetadata(Val, KindID)
+
+Return metadata associated with an instruction value.
+"""
+function LLVMGetMetadata(Val, KindID)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetMetadata(
+        Val::LLVMValueRef, KindID::Cuint
+    )::LLVMValueRef
+end
+
+"""
+    LLVMSetMetadata(Val, KindID, Node)
+
+Set metadata associated with an instruction value.
+"""
+function LLVMSetMetadata(Val, KindID, Node)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetMetadata(
+        Val::LLVMValueRef, KindID::Cuint, Node::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMInstructionGetAllMetadataOtherThanDebugLoc(Instr, NumEntries)
+
+Returns the metadata associated with an instruction value, but filters out all the debug locations.
+
+# See also
+llvm::Instruction::getAllMetadataOtherThanDebugLoc()
+"""
+function LLVMInstructionGetAllMetadataOtherThanDebugLoc(Instr, NumEntries)
+    @ccall Reactant_jll.libReactantExtra.LLVMInstructionGetAllMetadataOtherThanDebugLoc(
+        Instr::LLVMValueRef, NumEntries::Ptr{Csize_t}
+    )::Ptr{LLVMValueMetadataEntry}
+end
+
+"""
+    LLVMGetInstructionParent(Inst)
+
+Obtain the basic block to which an instruction belongs.
+
+# See also
+llvm::Instruction::getParent()
+"""
+function LLVMGetInstructionParent(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetInstructionParent(
+        Inst::LLVMValueRef
+    )::LLVMBasicBlockRef
+end
+
+"""
+    LLVMGetNextInstruction(Inst)
+
+Obtain the instruction that occurs after the one specified.
+
+The next instruction will be from the same basic block.
+
+If this is the last instruction in a basic block, NULL will be returned.
+"""
+function LLVMGetNextInstruction(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNextInstruction(
+        Inst::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetPreviousInstruction(Inst)
+
+Obtain the instruction that occurred before this one.
+
+If the instruction is the first instruction in a basic block, NULL will be returned.
+"""
+function LLVMGetPreviousInstruction(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetPreviousInstruction(
+        Inst::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMInstructionRemoveFromParent(Inst)
+
+Remove an instruction.
+
+The instruction specified is removed from its containing building block but is kept alive.
+
+# See also
+llvm::Instruction::removeFromParent()
+"""
+function LLVMInstructionRemoveFromParent(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMInstructionRemoveFromParent(
+        Inst::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMInstructionEraseFromParent(Inst)
+
+Remove and delete an instruction.
+
+The instruction specified is removed from its containing building block and then deleted.
+
+# See also
+llvm::Instruction::eraseFromParent()
+"""
+function LLVMInstructionEraseFromParent(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMInstructionEraseFromParent(
+        Inst::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMDeleteInstruction(Inst)
+
+Delete an instruction.
+
+The instruction specified is deleted. It must have previously been removed from its containing building block.
+
+# See also
+llvm::Value::deleteValue()
+"""
+function LLVMDeleteInstruction(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMDeleteInstruction(Inst::LLVMValueRef)::Cvoid
+end
+
+"""
+    LLVMGetInstructionOpcode(Inst)
+
+Obtain the code opcode for an individual instruction.
+
+# See also
+llvm::Instruction::getOpCode()
+"""
+function LLVMGetInstructionOpcode(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetInstructionOpcode(
+        Inst::LLVMValueRef
+    )::LLVMOpcode
+end
+
+"""
+    LLVMGetICmpPredicate(Inst)
+
+Obtain the predicate of an instruction.
+
+This is only valid for instructions that correspond to llvm::ICmpInst.
+
+# See also
+llvm::ICmpInst::getPredicate()
+"""
+function LLVMGetICmpPredicate(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetICmpPredicate(
+        Inst::LLVMValueRef
+    )::LLVMIntPredicate
+end
+
+"""
+    LLVMGetICmpSameSign(Inst)
+
+Get whether or not an icmp instruction has the samesign flag.
+
+This is only valid for instructions that correspond to llvm::ICmpInst.
+
+# See also
+llvm::ICmpInst::hasSameSign()
+"""
+function LLVMGetICmpSameSign(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetICmpSameSign(Inst::LLVMValueRef)::LLVMBool
+end
+
+"""
+    LLVMSetICmpSameSign(Inst, SameSign)
+
+Set the samesign flag on an icmp instruction.
+
+This is only valid for instructions that correspond to llvm::ICmpInst.
+
+# See also
+llvm::ICmpInst::setSameSign()
+"""
+function LLVMSetICmpSameSign(Inst, SameSign)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetICmpSameSign(
+        Inst::LLVMValueRef, SameSign::LLVMBool
+    )::Cvoid
+end
+
+"""
+    LLVMGetFCmpPredicate(Inst)
+
+Obtain the float predicate of an instruction.
+
+This is only valid for instructions that correspond to llvm::FCmpInst.
+
+# See also
+llvm::FCmpInst::getPredicate()
+"""
+function LLVMGetFCmpPredicate(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetFCmpPredicate(
+        Inst::LLVMValueRef
+    )::LLVMRealPredicate
+end
+
+"""
+    LLVMInstructionClone(Inst)
+
+Create a copy of 'this' instruction that is identical in all ways except the following: * The instruction has no parent * The instruction has no name
+
+# See also
+llvm::Instruction::clone()
+"""
+function LLVMInstructionClone(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMInstructionClone(
+        Inst::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMIsATerminatorInst(Inst)
+
+Determine whether an instruction is a terminator. This routine is named to be compatible with historical functions that did this by querying the underlying C++ type.
+
+# See also
+llvm::Instruction::isTerminator()
+"""
+function LLVMIsATerminatorInst(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsATerminatorInst(
+        Inst::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetFirstDbgRecord(Inst)
+
+Obtain the first debug record attached to an instruction.
+
+Use [`LLVMGetNextDbgRecord`](@ref)() and [`LLVMGetPreviousDbgRecord`](@ref)() to traverse the sequence of DbgRecords.
+
+Return the first DbgRecord attached to Inst or NULL if there are none.
+
+# See also
+llvm::Instruction::getDbgRecordRange()
+"""
+function LLVMGetFirstDbgRecord(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetFirstDbgRecord(
+        Inst::LLVMValueRef
+    )::LLVMDbgRecordRef
+end
+
+"""
+    LLVMGetLastDbgRecord(Inst)
+
+Obtain the last debug record attached to an instruction.
+
+Return the last DbgRecord attached to Inst or NULL if there are none.
+
+# See also
+llvm::Instruction::getDbgRecordRange()
+"""
+function LLVMGetLastDbgRecord(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetLastDbgRecord(
+        Inst::LLVMValueRef
+    )::LLVMDbgRecordRef
+end
+
+"""
+    LLVMGetNextDbgRecord(DbgRecord)
+
+Obtain the next DbgRecord in the sequence or NULL if there are no more.
+
+# See also
+llvm::Instruction::getDbgRecordRange()
+"""
+function LLVMGetNextDbgRecord(DbgRecord)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNextDbgRecord(
+        DbgRecord::LLVMDbgRecordRef
+    )::LLVMDbgRecordRef
+end
+
+"""
+    LLVMGetPreviousDbgRecord(DbgRecord)
+
+Obtain the previous DbgRecord in the sequence or NULL if there are no more.
+
+# See also
+llvm::Instruction::getDbgRecordRange()
+"""
+function LLVMGetPreviousDbgRecord(DbgRecord)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetPreviousDbgRecord(
+        DbgRecord::LLVMDbgRecordRef
+    )::LLVMDbgRecordRef
+end
+
+"""
+    LLVMDbgRecordGetDebugLoc(Rec)
+
+Get the debug location attached to the debug record.
+
+# See also
+llvm::DbgRecord::getDebugLoc()
+"""
+function LLVMDbgRecordGetDebugLoc(Rec)
+    @ccall Reactant_jll.libReactantExtra.LLVMDbgRecordGetDebugLoc(
+        Rec::LLVMDbgRecordRef
+    )::LLVMMetadataRef
+end
+
+function LLVMDbgRecordGetKind(Rec)
+    @ccall Reactant_jll.libReactantExtra.LLVMDbgRecordGetKind(
+        Rec::LLVMDbgRecordRef
+    )::LLVMDbgRecordKind
+end
+
+"""
+    LLVMDbgVariableRecordGetValue(Rec, OpIdx)
+
+Get the value of the DbgVariableRecord.
+
+# See also
+llvm::DbgVariableRecord::getValue()
+"""
+function LLVMDbgVariableRecordGetValue(Rec, OpIdx)
+    @ccall Reactant_jll.libReactantExtra.LLVMDbgVariableRecordGetValue(
+        Rec::LLVMDbgRecordRef, OpIdx::Cuint
+    )::LLVMValueRef
+end
+
+"""
+    LLVMDbgVariableRecordGetVariable(Rec)
+
+Get the debug info variable of the DbgVariableRecord.
+
+# See also
+llvm::DbgVariableRecord::getVariable()
+"""
+function LLVMDbgVariableRecordGetVariable(Rec)
+    @ccall Reactant_jll.libReactantExtra.LLVMDbgVariableRecordGetVariable(
+        Rec::LLVMDbgRecordRef
+    )::LLVMMetadataRef
+end
+
+"""
+    LLVMDbgVariableRecordGetExpression(Rec)
+
+Get the debug info expression of the DbgVariableRecord.
+
+# See also
+llvm::DbgVariableRecord::getExpression()
+"""
+function LLVMDbgVariableRecordGetExpression(Rec)
+    @ccall Reactant_jll.libReactantExtra.LLVMDbgVariableRecordGetExpression(
+        Rec::LLVMDbgRecordRef
+    )::LLVMMetadataRef
+end
+
+"""
+    LLVMGetNumArgOperands(Instr)
+
+Obtain the argument count for a call instruction.
+
+This expects an [`LLVMValueRef`](@ref) that corresponds to a llvm::CallInst, llvm::InvokeInst, or llvm:FuncletPadInst.
+
+# See also
+llvm::CallInst::getNumArgOperands(), llvm::InvokeInst::getNumArgOperands(), llvm::FuncletPadInst::getNumArgOperands()
+"""
+function LLVMGetNumArgOperands(Instr)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNumArgOperands(Instr::LLVMValueRef)::Cuint
+end
+
+"""
+    LLVMSetInstructionCallConv(Instr, CC)
+
+Set the calling convention for a call instruction.
+
+This expects an [`LLVMValueRef`](@ref) that corresponds to a llvm::CallInst or llvm::InvokeInst.
+
+# See also
+llvm::CallInst::setCallingConv(), llvm::InvokeInst::setCallingConv()
+"""
+function LLVMSetInstructionCallConv(Instr, CC)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetInstructionCallConv(
+        Instr::LLVMValueRef, CC::Cuint
+    )::Cvoid
+end
+
+"""
+    LLVMGetInstructionCallConv(Instr)
+
+Obtain the calling convention for a call instruction.
+
+This is the opposite of [`LLVMSetInstructionCallConv`](@ref)(). Reads its usage.
+
+# See also
+[`LLVMSetInstructionCallConv`](@ref)()
+"""
+function LLVMGetInstructionCallConv(Instr)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetInstructionCallConv(
+        Instr::LLVMValueRef
+    )::Cuint
+end
+
+function LLVMSetInstrParamAlignment(Instr, Idx, Align)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetInstrParamAlignment(
+        Instr::LLVMValueRef, Idx::LLVMAttributeIndex, Align::Cuint
+    )::Cvoid
+end
+
+function LLVMAddCallSiteAttribute(C, Idx, A)
+    @ccall Reactant_jll.libReactantExtra.LLVMAddCallSiteAttribute(
+        C::LLVMValueRef, Idx::LLVMAttributeIndex, A::LLVMAttributeRef
+    )::Cvoid
+end
+
+function LLVMGetCallSiteAttributeCount(C, Idx)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetCallSiteAttributeCount(
+        C::LLVMValueRef, Idx::LLVMAttributeIndex
+    )::Cuint
+end
+
+function LLVMGetCallSiteAttributes(C, Idx, Attrs)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetCallSiteAttributes(
+        C::LLVMValueRef, Idx::LLVMAttributeIndex, Attrs::Ptr{LLVMAttributeRef}
+    )::Cvoid
+end
+
+function LLVMGetCallSiteEnumAttribute(C, Idx, KindID)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetCallSiteEnumAttribute(
+        C::LLVMValueRef, Idx::LLVMAttributeIndex, KindID::Cuint
+    )::LLVMAttributeRef
+end
+
+function LLVMGetCallSiteStringAttribute(C, Idx, K, KLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetCallSiteStringAttribute(
+        C::LLVMValueRef, Idx::LLVMAttributeIndex, K::Cstring, KLen::Cuint
+    )::LLVMAttributeRef
+end
+
+function LLVMRemoveCallSiteEnumAttribute(C, Idx, KindID)
+    @ccall Reactant_jll.libReactantExtra.LLVMRemoveCallSiteEnumAttribute(
+        C::LLVMValueRef, Idx::LLVMAttributeIndex, KindID::Cuint
+    )::Cvoid
+end
+
+function LLVMRemoveCallSiteStringAttribute(C, Idx, K, KLen)
+    @ccall Reactant_jll.libReactantExtra.LLVMRemoveCallSiteStringAttribute(
+        C::LLVMValueRef, Idx::LLVMAttributeIndex, K::Cstring, KLen::Cuint
+    )::Cvoid
+end
+
+"""
+    LLVMGetCalledFunctionType(C)
+
+Obtain the function type called by this instruction.
+
+# See also
+llvm::CallBase::getFunctionType()
+"""
+function LLVMGetCalledFunctionType(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetCalledFunctionType(
+        C::LLVMValueRef
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMGetCalledValue(Instr)
+
+Obtain the pointer to the function invoked by this instruction.
+
+This expects an [`LLVMValueRef`](@ref) that corresponds to a llvm::CallInst or llvm::InvokeInst.
+
+# See also
+llvm::CallInst::getCalledOperand(), llvm::InvokeInst::getCalledOperand()
+"""
+function LLVMGetCalledValue(Instr)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetCalledValue(
+        Instr::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetNumOperandBundles(C)
+
+Obtain the number of operand bundles attached to this instruction.
+
+This only works on llvm::CallInst and llvm::InvokeInst instructions.
+
+# See also
+llvm::CallBase::getNumOperandBundles()
+"""
+function LLVMGetNumOperandBundles(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNumOperandBundles(C::LLVMValueRef)::Cuint
+end
+
+"""
+    LLVMGetOperandBundleAtIndex(C, Index)
+
+Obtain the operand bundle attached to this instruction at the given index. Use [`LLVMDisposeOperandBundle`](@ref) to free the operand bundle.
+
+This only works on llvm::CallInst and llvm::InvokeInst instructions.
+"""
+function LLVMGetOperandBundleAtIndex(C, Index)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetOperandBundleAtIndex(
+        C::LLVMValueRef, Index::Cuint
+    )::LLVMOperandBundleRef
+end
+
+"""
+    LLVMIsTailCall(CallInst)
+
+Obtain whether a call instruction is a tail call.
+
+This only works on llvm::CallInst instructions.
+
+# See also
+llvm::CallInst::isTailCall()
+"""
+function LLVMIsTailCall(CallInst)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsTailCall(CallInst::LLVMValueRef)::LLVMBool
+end
+
+"""
+    LLVMSetTailCall(CallInst, IsTailCall)
+
+Set whether a call instruction is a tail call.
+
+This only works on llvm::CallInst instructions.
+
+# See also
+llvm::CallInst::setTailCall()
+"""
+function LLVMSetTailCall(CallInst, IsTailCall)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetTailCall(
+        CallInst::LLVMValueRef, IsTailCall::LLVMBool
+    )::Cvoid
+end
+
+"""
+    LLVMGetTailCallKind(CallInst)
+
+Obtain a tail call kind of the call instruction.
+
+# See also
+llvm::CallInst::setTailCallKind()
+"""
+function LLVMGetTailCallKind(CallInst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetTailCallKind(
+        CallInst::LLVMValueRef
+    )::LLVMTailCallKind
+end
+
+"""
+    LLVMSetTailCallKind(CallInst, kind)
+
+Set the call kind of the call instruction.
+
+# See also
+llvm::CallInst::getTailCallKind()
+"""
+function LLVMSetTailCallKind(CallInst, kind)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetTailCallKind(
+        CallInst::LLVMValueRef, kind::LLVMTailCallKind
+    )::Cvoid
+end
+
+"""
+    LLVMGetNormalDest(InvokeInst)
+
+Return the normal destination basic block.
+
+This only works on llvm::InvokeInst instructions.
+
+# See also
+llvm::InvokeInst::getNormalDest()
+"""
+function LLVMGetNormalDest(InvokeInst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNormalDest(
+        InvokeInst::LLVMValueRef
+    )::LLVMBasicBlockRef
+end
+
+"""
+    LLVMGetUnwindDest(InvokeInst)
+
+Return the unwind destination basic block.
+
+Works on llvm::InvokeInst, llvm::CleanupReturnInst, and llvm::CatchSwitchInst instructions.
+
+# See also
+llvm::InvokeInst::getUnwindDest(), llvm::CleanupReturnInst::getUnwindDest(), llvm::CatchSwitchInst::getUnwindDest()
+"""
+function LLVMGetUnwindDest(InvokeInst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetUnwindDest(
+        InvokeInst::LLVMValueRef
+    )::LLVMBasicBlockRef
+end
+
+"""
+    LLVMSetNormalDest(InvokeInst, B)
+
+Set the normal destination basic block.
+
+This only works on llvm::InvokeInst instructions.
+
+# See also
+llvm::InvokeInst::setNormalDest()
+"""
+function LLVMSetNormalDest(InvokeInst, B)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetNormalDest(
+        InvokeInst::LLVMValueRef, B::LLVMBasicBlockRef
+    )::Cvoid
+end
+
+"""
+    LLVMSetUnwindDest(InvokeInst, B)
+
+Set the unwind destination basic block.
+
+Works on llvm::InvokeInst, llvm::CleanupReturnInst, and llvm::CatchSwitchInst instructions.
+
+# See also
+llvm::InvokeInst::setUnwindDest(), llvm::CleanupReturnInst::setUnwindDest(), llvm::CatchSwitchInst::setUnwindDest()
+"""
+function LLVMSetUnwindDest(InvokeInst, B)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetUnwindDest(
+        InvokeInst::LLVMValueRef, B::LLVMBasicBlockRef
+    )::Cvoid
+end
+
+"""
+    LLVMGetCallBrDefaultDest(CallBr)
+
+Get the default destination of a CallBr instruction.
+
+# See also
+llvm::CallBrInst::getDefaultDest()
+"""
+function LLVMGetCallBrDefaultDest(CallBr)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetCallBrDefaultDest(
+        CallBr::LLVMValueRef
+    )::LLVMBasicBlockRef
+end
+
+"""
+    LLVMGetCallBrNumIndirectDests(CallBr)
+
+Get the number of indirect destinations of a CallBr instruction.
+
+# See also
+llvm::CallBrInst::getNumIndirectDests()
+"""
+function LLVMGetCallBrNumIndirectDests(CallBr)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetCallBrNumIndirectDests(
+        CallBr::LLVMValueRef
+    )::Cuint
+end
+
+"""
+    LLVMGetCallBrIndirectDest(CallBr, Idx)
+
+Get the indirect destination of a CallBr instruction at the given index.
+
+# See also
+llvm::CallBrInst::getIndirectDest()
+"""
+function LLVMGetCallBrIndirectDest(CallBr, Idx)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetCallBrIndirectDest(
+        CallBr::LLVMValueRef, Idx::Cuint
+    )::LLVMBasicBlockRef
+end
+
+"""
+    LLVMGetNumSuccessors(Term)
+
+Return the number of successors that this terminator has.
+
+# See also
+llvm::Instruction::getNumSuccessors
+"""
+function LLVMGetNumSuccessors(Term)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNumSuccessors(Term::LLVMValueRef)::Cuint
+end
+
+"""
+    LLVMGetSuccessor(Term, i)
+
+Return the specified successor.
+
+# See also
+llvm::Instruction::getSuccessor
+"""
+function LLVMGetSuccessor(Term, i)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetSuccessor(
+        Term::LLVMValueRef, i::Cuint
+    )::LLVMBasicBlockRef
+end
+
+"""
+    LLVMSetSuccessor(Term, i, block)
+
+Update the specified successor to point at the provided block.
+
+# See also
+llvm::Instruction::setSuccessor
+"""
+function LLVMSetSuccessor(Term, i, block)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetSuccessor(
+        Term::LLVMValueRef, i::Cuint, block::LLVMBasicBlockRef
+    )::Cvoid
+end
+
+"""
+    LLVMIsConditional(Branch)
+
+Return if an instruction is a conditional branch.
+
+Deprecated: Use [`LLVMIsACondBrInst`](@ref) instead.
+"""
+function LLVMIsConditional(Branch)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsConditional(Branch::LLVMValueRef)::LLVMBool
+end
+
+"""
+    LLVMGetCondition(Branch)
+
+Return the condition of a branch instruction.
+
+This only works on llvm::CondBrInst instructions.
+
+# See also
+llvm::CondBrInst::getCondition
+"""
+function LLVMGetCondition(Branch)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetCondition(
+        Branch::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMSetCondition(Branch, Cond)
+
+Set the condition of a branch instruction.
+
+This only works on llvm::CondBrInst instructions.
+
+# See also
+llvm::CondBrInst::setCondition
+"""
+function LLVMSetCondition(Branch, Cond)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetCondition(
+        Branch::LLVMValueRef, Cond::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMGetSwitchDefaultDest(SwitchInstr)
+
+Obtain the default destination basic block of a switch instruction.
+
+This only works on llvm::SwitchInst instructions.
+
+# See also
+llvm::SwitchInst::getDefaultDest()
+"""
+function LLVMGetSwitchDefaultDest(SwitchInstr)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetSwitchDefaultDest(
+        SwitchInstr::LLVMValueRef
+    )::LLVMBasicBlockRef
+end
+
+"""
+    LLVMGetSwitchCaseValue(SwitchInstr, i)
+
+Obtain the case value for a successor of a switch instruction. i corresponds to the successor index. The first successor is the default destination, so i must be greater than zero.
+
+This only works on llvm::SwitchInst instructions.
+
+# See also
+llvm::SwitchInst::CaseHandle::getCaseValue()
+"""
+function LLVMGetSwitchCaseValue(SwitchInstr, i)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetSwitchCaseValue(
+        SwitchInstr::LLVMValueRef, i::Cuint
+    )::LLVMValueRef
+end
+
+"""
+    LLVMSetSwitchCaseValue(SwitchInstr, i, CaseValue)
+
+Set the case value for a successor of a switch instruction. i corresponds to the successor index. The first successor is the default destination, so i must be greater than zero.
+
+This only works on llvm::SwitchInst instructions.
+
+# See also
+llvm::SwitchInst::CaseHandle::setValue()
+"""
+function LLVMSetSwitchCaseValue(SwitchInstr, i, CaseValue)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetSwitchCaseValue(
+        SwitchInstr::LLVMValueRef, i::Cuint, CaseValue::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMGetAllocatedType(Alloca)
+
+Obtain the type that is being allocated by the alloca instruction.
+"""
+function LLVMGetAllocatedType(Alloca)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetAllocatedType(
+        Alloca::LLVMValueRef
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMIsInBounds(GEP)
+
+Check whether the given GEP operator is inbounds.
+"""
+function LLVMIsInBounds(GEP)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsInBounds(GEP::LLVMValueRef)::LLVMBool
+end
+
+"""
+    LLVMSetIsInBounds(GEP, InBounds)
+
+Set the given GEP instruction to be inbounds or not.
+"""
+function LLVMSetIsInBounds(GEP, InBounds)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetIsInBounds(
+        GEP::LLVMValueRef, InBounds::LLVMBool
+    )::Cvoid
+end
+
+"""
+    LLVMGetGEPSourceElementType(GEP)
+
+Get the source element type of the given GEP operator.
+"""
+function LLVMGetGEPSourceElementType(GEP)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetGEPSourceElementType(
+        GEP::LLVMValueRef
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMGEPGetNoWrapFlags(GEP)
+
+Get the no-wrap related flags for the given GEP instruction.
+
+# See also
+llvm::GetElementPtrInst::getNoWrapFlags
+"""
+function LLVMGEPGetNoWrapFlags(GEP)
+    @ccall Reactant_jll.libReactantExtra.LLVMGEPGetNoWrapFlags(
+        GEP::LLVMValueRef
+    )::LLVMGEPNoWrapFlags
+end
+
+"""
+    LLVMGEPSetNoWrapFlags(GEP, NoWrapFlags)
+
+Set the no-wrap related flags for the given GEP instruction.
+
+# See also
+llvm::GetElementPtrInst::setNoWrapFlags
+"""
+function LLVMGEPSetNoWrapFlags(GEP, NoWrapFlags)
+    @ccall Reactant_jll.libReactantExtra.LLVMGEPSetNoWrapFlags(
+        GEP::LLVMValueRef, NoWrapFlags::LLVMGEPNoWrapFlags
+    )::Cvoid
+end
+
+"""
+    LLVMAddIncoming(PhiNode, IncomingValues, IncomingBlocks, Count)
+
+Add an incoming value to the end of a PHI list.
+"""
+function LLVMAddIncoming(PhiNode, IncomingValues, IncomingBlocks, Count)
+    @ccall Reactant_jll.libReactantExtra.LLVMAddIncoming(
+        PhiNode::LLVMValueRef,
+        IncomingValues::Ptr{LLVMValueRef},
+        IncomingBlocks::Ptr{LLVMBasicBlockRef},
+        Count::Cuint,
+    )::Cvoid
+end
+
+"""
+    LLVMCountIncoming(PhiNode)
+
+Obtain the number of incoming basic blocks to a PHI node.
+"""
+function LLVMCountIncoming(PhiNode)
+    @ccall Reactant_jll.libReactantExtra.LLVMCountIncoming(PhiNode::LLVMValueRef)::Cuint
+end
+
+"""
+    LLVMGetIncomingValue(PhiNode, Index)
+
+Obtain an incoming value to a PHI node as an [`LLVMValueRef`](@ref).
+"""
+function LLVMGetIncomingValue(PhiNode, Index)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetIncomingValue(
+        PhiNode::LLVMValueRef, Index::Cuint
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetIncomingBlock(PhiNode, Index)
+
+Obtain an incoming value to a PHI node as an [`LLVMBasicBlockRef`](@ref).
+"""
+function LLVMGetIncomingBlock(PhiNode, Index)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetIncomingBlock(
+        PhiNode::LLVMValueRef, Index::Cuint
+    )::LLVMBasicBlockRef
+end
+
+"""
+    LLVMGetNumIndices(Inst)
+
+Obtain the number of indices. NB: This also works on GEP operators.
+"""
+function LLVMGetNumIndices(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNumIndices(Inst::LLVMValueRef)::Cuint
+end
+
+"""
+    LLVMGetIndices(Inst)
+
+Obtain the indices as an array.
+"""
+function LLVMGetIndices(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetIndices(Inst::LLVMValueRef)::Ptr{Cuint}
+end
+
+function LLVMCreateBuilderInContext(C)
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateBuilderInContext(
+        C::LLVMContextRef
+    )::LLVMBuilderRef
+end
+
+function LLVMCreateBuilder()
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateBuilder()::LLVMBuilderRef
+end
+
+function LLVMCreateBuilderForModule(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateBuilderForModule(
+        M::LLVMModuleRef
+    )::LLVMBuilderRef
+end
+
+"""
+    LLVMPositionBuilder(Builder, Block, Instr)
+
+Set the builder position before Instr but after any attached debug records, or if Instr is null set the position to the end of Block.
+"""
+function LLVMPositionBuilder(Builder, Block, Instr)
+    @ccall Reactant_jll.libReactantExtra.LLVMPositionBuilder(
+        Builder::LLVMBuilderRef, Block::LLVMBasicBlockRef, Instr::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMPositionBuilderBeforeDbgRecords(Builder, Block, Inst)
+
+Set the builder position before Instr and any attached debug records, or if Instr is null set the position to the end of Block.
+"""
+function LLVMPositionBuilderBeforeDbgRecords(Builder, Block, Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMPositionBuilderBeforeDbgRecords(
+        Builder::LLVMBuilderRef, Block::LLVMBasicBlockRef, Inst::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMPositionBuilderBefore(Builder, Instr)
+
+Set the builder position before Instr but after any attached debug records.
+"""
+function LLVMPositionBuilderBefore(Builder, Instr)
+    @ccall Reactant_jll.libReactantExtra.LLVMPositionBuilderBefore(
+        Builder::LLVMBuilderRef, Instr::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMPositionBuilderBeforeInstrAndDbgRecords(Builder, Instr)
+
+Set the builder position before Instr and any attached debug records.
+"""
+function LLVMPositionBuilderBeforeInstrAndDbgRecords(Builder, Instr)
+    @ccall Reactant_jll.libReactantExtra.LLVMPositionBuilderBeforeInstrAndDbgRecords(
+        Builder::LLVMBuilderRef, Instr::LLVMValueRef
+    )::Cvoid
+end
+
+function LLVMPositionBuilderAtEnd(Builder, Block)
+    @ccall Reactant_jll.libReactantExtra.LLVMPositionBuilderAtEnd(
+        Builder::LLVMBuilderRef, Block::LLVMBasicBlockRef
+    )::Cvoid
+end
+
+function LLVMGetInsertBlock(Builder)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetInsertBlock(
+        Builder::LLVMBuilderRef
+    )::LLVMBasicBlockRef
+end
+
+function LLVMClearInsertionPosition(Builder)
+    @ccall Reactant_jll.libReactantExtra.LLVMClearInsertionPosition(
+        Builder::LLVMBuilderRef
+    )::Cvoid
+end
+
+function LLVMInsertIntoBuilder(Builder, Instr)
+    @ccall Reactant_jll.libReactantExtra.LLVMInsertIntoBuilder(
+        Builder::LLVMBuilderRef, Instr::LLVMValueRef
+    )::Cvoid
+end
+
+function LLVMInsertIntoBuilderWithName(Builder, Instr, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMInsertIntoBuilderWithName(
+        Builder::LLVMBuilderRef, Instr::LLVMValueRef, Name::Cstring
+    )::Cvoid
+end
+
+function LLVMDisposeBuilder(Builder)
+    @ccall Reactant_jll.libReactantExtra.LLVMDisposeBuilder(Builder::LLVMBuilderRef)::Cvoid
+end
+
+"""
+    LLVMGetCurrentDebugLocation2(Builder)
+
+Get location information used by debugging information.
+
+# See also
+llvm::IRBuilder::getCurrentDebugLocation()
+"""
+function LLVMGetCurrentDebugLocation2(Builder)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetCurrentDebugLocation2(
+        Builder::LLVMBuilderRef
+    )::LLVMMetadataRef
+end
+
+"""
+    LLVMSetCurrentDebugLocation2(Builder, Loc)
+
+Set location information used by debugging information.
+
+To clear the location metadata of the given instruction, pass NULL to `Loc`.
+
+# See also
+llvm::IRBuilder::SetCurrentDebugLocation()
+"""
+function LLVMSetCurrentDebugLocation2(Builder, Loc)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetCurrentDebugLocation2(
+        Builder::LLVMBuilderRef, Loc::LLVMMetadataRef
+    )::Cvoid
+end
+
+"""
+    LLVMSetInstDebugLocation(Builder, Inst)
+
+Attempts to set the debug location for the given instruction using the current debug location for the given builder. If the builder has no current debug location, this function is a no-op.
+
+# See also
+llvm::IRBuilder::SetInstDebugLocation()
+"""
+function LLVMSetInstDebugLocation(Builder, Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetInstDebugLocation(
+        Builder::LLVMBuilderRef, Inst::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMAddMetadataToInst(Builder, Inst)
+
+Same as [`LLVMSetInstDebugLocation`](@ref).
+
+!!! compat "Deprecated"
+
+    Use the identical [`LLVMSetInstDebugLocation`](@ref).
+
+# See also
+llvm::IRBuilder::SetInstDebugLocation()
+"""
+function LLVMAddMetadataToInst(Builder, Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMAddMetadataToInst(
+        Builder::LLVMBuilderRef, Inst::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMBuilderGetDefaultFPMathTag(Builder)
+
+Get the dafult floating-point math metadata for a given builder.
+
+# See also
+llvm::IRBuilder::getDefaultFPMathTag()
+"""
+function LLVMBuilderGetDefaultFPMathTag(Builder)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuilderGetDefaultFPMathTag(
+        Builder::LLVMBuilderRef
+    )::LLVMMetadataRef
+end
+
+"""
+    LLVMBuilderSetDefaultFPMathTag(Builder, FPMathTag)
+
+Set the default floating-point math metadata for the given builder.
+
+To clear the metadata, pass NULL to `FPMathTag`.
+
+# See also
+llvm::IRBuilder::setDefaultFPMathTag()
+"""
+function LLVMBuilderSetDefaultFPMathTag(Builder, FPMathTag)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuilderSetDefaultFPMathTag(
+        Builder::LLVMBuilderRef, FPMathTag::LLVMMetadataRef
+    )::Cvoid
+end
+
+"""
+    LLVMGetBuilderContext(Builder)
+
+Obtain the context to which this builder is associated.
+
+# See also
+llvm::IRBuilder::getContext()
+"""
+function LLVMGetBuilderContext(Builder)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetBuilderContext(
+        Builder::LLVMBuilderRef
+    )::LLVMContextRef
+end
+
+"""
+    LLVMSetCurrentDebugLocation(Builder, L)
+
+Deprecated: Passing the NULL location will crash. Use [`LLVMGetCurrentDebugLocation2`](@ref) instead.
+"""
+function LLVMSetCurrentDebugLocation(Builder, L)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetCurrentDebugLocation(
+        Builder::LLVMBuilderRef, L::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMGetCurrentDebugLocation(Builder)
+
+Deprecated: Returning the NULL location will crash. Use [`LLVMGetCurrentDebugLocation2`](@ref) instead.
+"""
+function LLVMGetCurrentDebugLocation(Builder)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetCurrentDebugLocation(
+        Builder::LLVMBuilderRef
+    )::LLVMValueRef
+end
+
+function LLVMBuildRetVoid(arg1)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildRetVoid(
+        arg1::LLVMBuilderRef
+    )::LLVMValueRef
+end
+
+function LLVMBuildRet(arg1, V)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildRet(
+        arg1::LLVMBuilderRef, V::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMBuildAggregateRet(arg1, RetVals, N)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildAggregateRet(
+        arg1::LLVMBuilderRef, RetVals::Ptr{LLVMValueRef}, N::Cuint
+    )::LLVMValueRef
+end
+
+function LLVMBuildBr(arg1, Dest)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildBr(
+        arg1::LLVMBuilderRef, Dest::LLVMBasicBlockRef
+    )::LLVMValueRef
+end
+
+function LLVMBuildCondBr(arg1, If, Then, Else)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildCondBr(
+        arg1::LLVMBuilderRef,
+        If::LLVMValueRef,
+        Then::LLVMBasicBlockRef,
+        Else::LLVMBasicBlockRef,
+    )::LLVMValueRef
+end
+
+function LLVMBuildSwitch(arg1, V, Else, NumCases)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildSwitch(
+        arg1::LLVMBuilderRef, V::LLVMValueRef, Else::LLVMBasicBlockRef, NumCases::Cuint
+    )::LLVMValueRef
+end
+
+function LLVMBuildIndirectBr(B, Addr, NumDests)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildIndirectBr(
+        B::LLVMBuilderRef, Addr::LLVMValueRef, NumDests::Cuint
+    )::LLVMValueRef
+end
+
+function LLVMBuildCallBr(
+    B,
+    Ty,
+    Fn,
+    DefaultDest,
+    IndirectDests,
+    NumIndirectDests,
+    Args,
+    NumArgs,
+    Bundles,
+    NumBundles,
+    Name,
+)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildCallBr(
+        B::LLVMBuilderRef,
+        Ty::LLVMTypeRef,
+        Fn::LLVMValueRef,
+        DefaultDest::LLVMBasicBlockRef,
+        IndirectDests::Ptr{LLVMBasicBlockRef},
+        NumIndirectDests::Cuint,
+        Args::Ptr{LLVMValueRef},
+        NumArgs::Cuint,
+        Bundles::Ptr{LLVMOperandBundleRef},
+        NumBundles::Cuint,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildInvoke2(arg1, Ty, Fn, Args, NumArgs, Then, Catch, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildInvoke2(
+        arg1::LLVMBuilderRef,
+        Ty::LLVMTypeRef,
+        Fn::LLVMValueRef,
+        Args::Ptr{LLVMValueRef},
+        NumArgs::Cuint,
+        Then::LLVMBasicBlockRef,
+        Catch::LLVMBasicBlockRef,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildInvokeWithOperandBundles(
+    arg1, Ty, Fn, Args, NumArgs, Then, Catch, Bundles, NumBundles, Name
+)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildInvokeWithOperandBundles(
+        arg1::LLVMBuilderRef,
+        Ty::LLVMTypeRef,
+        Fn::LLVMValueRef,
+        Args::Ptr{LLVMValueRef},
+        NumArgs::Cuint,
+        Then::LLVMBasicBlockRef,
+        Catch::LLVMBasicBlockRef,
+        Bundles::Ptr{LLVMOperandBundleRef},
+        NumBundles::Cuint,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildUnreachable(arg1)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildUnreachable(
+        arg1::LLVMBuilderRef
+    )::LLVMValueRef
+end
+
+function LLVMBuildResume(B, Exn)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildResume(
+        B::LLVMBuilderRef, Exn::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMBuildLandingPad(B, Ty, PersFn, NumClauses, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildLandingPad(
+        B::LLVMBuilderRef,
+        Ty::LLVMTypeRef,
+        PersFn::LLVMValueRef,
+        NumClauses::Cuint,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildCleanupRet(B, CatchPad, BB)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildCleanupRet(
+        B::LLVMBuilderRef, CatchPad::LLVMValueRef, BB::LLVMBasicBlockRef
+    )::LLVMValueRef
+end
+
+function LLVMBuildCatchRet(B, CatchPad, BB)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildCatchRet(
+        B::LLVMBuilderRef, CatchPad::LLVMValueRef, BB::LLVMBasicBlockRef
+    )::LLVMValueRef
+end
+
+function LLVMBuildCatchPad(B, ParentPad, Args, NumArgs, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildCatchPad(
+        B::LLVMBuilderRef,
+        ParentPad::LLVMValueRef,
+        Args::Ptr{LLVMValueRef},
+        NumArgs::Cuint,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildCleanupPad(B, ParentPad, Args, NumArgs, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildCleanupPad(
+        B::LLVMBuilderRef,
+        ParentPad::LLVMValueRef,
+        Args::Ptr{LLVMValueRef},
+        NumArgs::Cuint,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildCatchSwitch(B, ParentPad, UnwindBB, NumHandlers, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildCatchSwitch(
+        B::LLVMBuilderRef,
+        ParentPad::LLVMValueRef,
+        UnwindBB::LLVMBasicBlockRef,
+        NumHandlers::Cuint,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMAddCase(Switch, OnVal, Dest)
+    @ccall Reactant_jll.libReactantExtra.LLVMAddCase(
+        Switch::LLVMValueRef, OnVal::LLVMValueRef, Dest::LLVMBasicBlockRef
+    )::Cvoid
+end
+
+function LLVMAddDestination(IndirectBr, Dest)
+    @ccall Reactant_jll.libReactantExtra.LLVMAddDestination(
+        IndirectBr::LLVMValueRef, Dest::LLVMBasicBlockRef
+    )::Cvoid
+end
+
+function LLVMGetNumClauses(LandingPad)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNumClauses(LandingPad::LLVMValueRef)::Cuint
+end
+
+function LLVMGetClause(LandingPad, Idx)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetClause(
+        LandingPad::LLVMValueRef, Idx::Cuint
+    )::LLVMValueRef
+end
+
+function LLVMAddClause(LandingPad, ClauseVal)
+    @ccall Reactant_jll.libReactantExtra.LLVMAddClause(
+        LandingPad::LLVMValueRef, ClauseVal::LLVMValueRef
+    )::Cvoid
+end
+
+function LLVMIsCleanup(LandingPad)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsCleanup(LandingPad::LLVMValueRef)::LLVMBool
+end
+
+function LLVMSetCleanup(LandingPad, Val)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetCleanup(
+        LandingPad::LLVMValueRef, Val::LLVMBool
+    )::Cvoid
+end
+
+function LLVMAddHandler(CatchSwitch, Dest)
+    @ccall Reactant_jll.libReactantExtra.LLVMAddHandler(
+        CatchSwitch::LLVMValueRef, Dest::LLVMBasicBlockRef
+    )::Cvoid
+end
+
+function LLVMGetNumHandlers(CatchSwitch)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNumHandlers(
+        CatchSwitch::LLVMValueRef
+    )::Cuint
+end
+
+"""
+    LLVMGetHandlers(CatchSwitch, Handlers)
+
+Obtain the basic blocks acting as handlers for a catchswitch instruction.
+
+The Handlers parameter should point to a pre-allocated array of LLVMBasicBlockRefs at least [`LLVMGetNumHandlers`](@ref)() large. On return, the first [`LLVMGetNumHandlers`](@ref)() entries in the array will be populated with [`LLVMBasicBlockRef`](@ref) instances.
+
+# Arguments
+* `CatchSwitch`: The catchswitch instruction to operate on.
+* `Handlers`: [`Memory`](@ref) address of an array to be filled with basic blocks.
+"""
+function LLVMGetHandlers(CatchSwitch, Handlers)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetHandlers(
+        CatchSwitch::LLVMValueRef, Handlers::Ptr{LLVMBasicBlockRef}
+    )::Cvoid
+end
+
+function LLVMGetArgOperand(Funclet, i)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetArgOperand(
+        Funclet::LLVMValueRef, i::Cuint
+    )::LLVMValueRef
+end
+
+function LLVMSetArgOperand(Funclet, i, value)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetArgOperand(
+        Funclet::LLVMValueRef, i::Cuint, value::LLVMValueRef
+    )::Cvoid
+end
+
+"""
+    LLVMGetParentCatchSwitch(CatchPad)
+
+Get the parent catchswitch instruction of a catchpad instruction.
+
+This only works on llvm::CatchPadInst instructions.
+
+# See also
+llvm::CatchPadInst::getCatchSwitch()
+"""
+function LLVMGetParentCatchSwitch(CatchPad)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetParentCatchSwitch(
+        CatchPad::LLVMValueRef
+    )::LLVMValueRef
+end
+
+"""
+    LLVMSetParentCatchSwitch(CatchPad, CatchSwitch)
+
+Set the parent catchswitch instruction of a catchpad instruction.
+
+This only works on llvm::CatchPadInst instructions.
+
+# See also
+llvm::CatchPadInst::setCatchSwitch()
+"""
+function LLVMSetParentCatchSwitch(CatchPad, CatchSwitch)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetParentCatchSwitch(
+        CatchPad::LLVMValueRef, CatchSwitch::LLVMValueRef
+    )::Cvoid
+end
+
+function LLVMBuildAdd(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildAdd(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildNSWAdd(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildNSWAdd(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildNUWAdd(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildNUWAdd(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildFAdd(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildFAdd(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildSub(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildSub(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildNSWSub(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildNSWSub(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildNUWSub(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildNUWSub(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildFSub(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildFSub(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildMul(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildMul(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildNSWMul(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildNSWMul(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildNUWMul(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildNUWMul(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildFMul(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildFMul(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildUDiv(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildUDiv(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildExactUDiv(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildExactUDiv(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildSDiv(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildSDiv(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildExactSDiv(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildExactSDiv(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildFDiv(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildFDiv(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildURem(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildURem(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildSRem(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildSRem(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildFRem(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildFRem(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildShl(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildShl(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildLShr(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildLShr(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildAShr(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildAShr(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildAnd(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildAnd(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildOr(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildOr(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildXor(arg1, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildXor(
+        arg1::LLVMBuilderRef, LHS::LLVMValueRef, RHS::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildBinOp(B, Op, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildBinOp(
+        B::LLVMBuilderRef,
+        Op::LLVMOpcode,
+        LHS::LLVMValueRef,
+        RHS::LLVMValueRef,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildNeg(arg1, V, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildNeg(
+        arg1::LLVMBuilderRef, V::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildNSWNeg(B, V, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildNSWNeg(
+        B::LLVMBuilderRef, V::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildNUWNeg(B, V, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildNUWNeg(
+        B::LLVMBuilderRef, V::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildFNeg(arg1, V, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildFNeg(
+        arg1::LLVMBuilderRef, V::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildNot(arg1, V, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildNot(
+        arg1::LLVMBuilderRef, V::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMGetNUW(ArithInst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNUW(ArithInst::LLVMValueRef)::LLVMBool
+end
+
+function LLVMSetNUW(ArithInst, HasNUW)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetNUW(
+        ArithInst::LLVMValueRef, HasNUW::LLVMBool
+    )::Cvoid
+end
+
+function LLVMGetNSW(ArithInst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNSW(ArithInst::LLVMValueRef)::LLVMBool
+end
+
+function LLVMSetNSW(ArithInst, HasNSW)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetNSW(
+        ArithInst::LLVMValueRef, HasNSW::LLVMBool
+    )::Cvoid
+end
+
+function LLVMGetExact(DivOrShrInst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetExact(DivOrShrInst::LLVMValueRef)::LLVMBool
+end
+
+function LLVMSetExact(DivOrShrInst, IsExact)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetExact(
+        DivOrShrInst::LLVMValueRef, IsExact::LLVMBool
+    )::Cvoid
+end
+
+"""
+    LLVMGetNNeg(NonNegInst)
+
+Gets if the instruction has the non-negative flag set. Only valid for zext instructions.
+"""
+function LLVMGetNNeg(NonNegInst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNNeg(NonNegInst::LLVMValueRef)::LLVMBool
+end
+
+"""
+    LLVMSetNNeg(NonNegInst, IsNonNeg)
+
+Sets the non-negative flag for the instruction. Only valid for zext instructions.
+"""
+function LLVMSetNNeg(NonNegInst, IsNonNeg)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetNNeg(
+        NonNegInst::LLVMValueRef, IsNonNeg::LLVMBool
+    )::Cvoid
+end
+
+"""
+    LLVMGetFastMathFlags(FPMathInst)
+
+Get the flags for which fast-math-style optimizations are allowed for this value.
+
+Only valid on floating point instructions.
+
+# See also
+[`LLVMCanValueUseFastMathFlags`](@ref)
+"""
+function LLVMGetFastMathFlags(FPMathInst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetFastMathFlags(
+        FPMathInst::LLVMValueRef
+    )::LLVMFastMathFlags
+end
+
+"""
+    LLVMSetFastMathFlags(FPMathInst, FMF)
+
+Sets the flags for which fast-math-style optimizations are allowed for this value.
+
+Only valid on floating point instructions.
+
+# See also
+[`LLVMCanValueUseFastMathFlags`](@ref)
+"""
+function LLVMSetFastMathFlags(FPMathInst, FMF)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetFastMathFlags(
+        FPMathInst::LLVMValueRef, FMF::LLVMFastMathFlags
+    )::Cvoid
+end
+
+"""
+    LLVMCanValueUseFastMathFlags(Inst)
+
+Check if a given value can potentially have fast math flags.
+
+Will return true for floating point arithmetic instructions, and for select, phi, and call instructions whose type is a floating point type, or a vector or array thereof. See https://llvm.org/docs/LangRef.html#fast-math-flags
+"""
+function LLVMCanValueUseFastMathFlags(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMCanValueUseFastMathFlags(
+        Inst::LLVMValueRef
+    )::LLVMBool
+end
+
+"""
+    LLVMGetIsDisjoint(Inst)
+
+Gets whether the instruction has the disjoint flag set. Only valid for or instructions.
+"""
+function LLVMGetIsDisjoint(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetIsDisjoint(Inst::LLVMValueRef)::LLVMBool
+end
+
+"""
+    LLVMSetIsDisjoint(Inst, IsDisjoint)
+
+Sets the disjoint flag for the instruction. Only valid for or instructions.
+"""
+function LLVMSetIsDisjoint(Inst, IsDisjoint)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetIsDisjoint(
+        Inst::LLVMValueRef, IsDisjoint::LLVMBool
+    )::Cvoid
+end
+
+function LLVMBuildMalloc(arg1, Ty, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildMalloc(
+        arg1::LLVMBuilderRef, Ty::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildArrayMalloc(arg1, Ty, Val, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildArrayMalloc(
+        arg1::LLVMBuilderRef, Ty::LLVMTypeRef, Val::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+"""
+    LLVMBuildMemSet(B, Ptr, Val, Len, Align)
+
+Creates and inserts a memset to the specified pointer and the specified value.
+
+# See also
+llvm::IRRBuilder::CreateMemSet()
+"""
+function LLVMBuildMemSet(B, Ptr, Val, Len, Align)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildMemSet(
+        B::LLVMBuilderRef,
+        Ptr::LLVMValueRef,
+        Val::LLVMValueRef,
+        Len::LLVMValueRef,
+        Align::Cuint,
+    )::LLVMValueRef
+end
+
+"""
+    LLVMBuildMemCpy(B, Dst, DstAlign, Src, SrcAlign, Size)
+
+Creates and inserts a memcpy between the specified pointers.
+
+# See also
+llvm::IRRBuilder::CreateMemCpy()
+"""
+function LLVMBuildMemCpy(B, Dst, DstAlign, Src, SrcAlign, Size)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildMemCpy(
+        B::LLVMBuilderRef,
+        Dst::LLVMValueRef,
+        DstAlign::Cuint,
+        Src::LLVMValueRef,
+        SrcAlign::Cuint,
+        Size::LLVMValueRef,
+    )::LLVMValueRef
+end
+
+"""
+    LLVMBuildMemMove(B, Dst, DstAlign, Src, SrcAlign, Size)
+
+Creates and inserts a memmove between the specified pointers.
+
+# See also
+llvm::IRRBuilder::CreateMemMove()
+"""
+function LLVMBuildMemMove(B, Dst, DstAlign, Src, SrcAlign, Size)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildMemMove(
+        B::LLVMBuilderRef,
+        Dst::LLVMValueRef,
+        DstAlign::Cuint,
+        Src::LLVMValueRef,
+        SrcAlign::Cuint,
+        Size::LLVMValueRef,
+    )::LLVMValueRef
+end
+
+function LLVMBuildAlloca(arg1, Ty, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildAlloca(
+        arg1::LLVMBuilderRef, Ty::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildArrayAlloca(arg1, Ty, Val, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildArrayAlloca(
+        arg1::LLVMBuilderRef, Ty::LLVMTypeRef, Val::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildFree(arg1, PointerVal)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildFree(
+        arg1::LLVMBuilderRef, PointerVal::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMBuildLoad2(arg1, Ty, PointerVal, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildLoad2(
+        arg1::LLVMBuilderRef, Ty::LLVMTypeRef, PointerVal::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildStore(arg1, Val, Ptr)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildStore(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, Ptr::LLVMValueRef
+    )::LLVMValueRef
+end
+
+function LLVMBuildGEP2(B, Ty, Pointer, Indices, NumIndices, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildGEP2(
+        B::LLVMBuilderRef,
+        Ty::LLVMTypeRef,
+        Pointer::LLVMValueRef,
+        Indices::Ptr{LLVMValueRef},
+        NumIndices::Cuint,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildInBoundsGEP2(B, Ty, Pointer, Indices, NumIndices, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildInBoundsGEP2(
+        B::LLVMBuilderRef,
+        Ty::LLVMTypeRef,
+        Pointer::LLVMValueRef,
+        Indices::Ptr{LLVMValueRef},
+        NumIndices::Cuint,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+"""
+    LLVMBuildGEPWithNoWrapFlags(B, Ty, Pointer, Indices, NumIndices, Name, NoWrapFlags)
+
+Creates a GetElementPtr instruction. Similar to [`LLVMBuildGEP2`](@ref), but allows specifying the no-wrap flags.
+
+# See also
+llvm::IRBuilder::CreateGEP()
+"""
+function LLVMBuildGEPWithNoWrapFlags(B, Ty, Pointer, Indices, NumIndices, Name, NoWrapFlags)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildGEPWithNoWrapFlags(
+        B::LLVMBuilderRef,
+        Ty::LLVMTypeRef,
+        Pointer::LLVMValueRef,
+        Indices::Ptr{LLVMValueRef},
+        NumIndices::Cuint,
+        Name::Cstring,
+        NoWrapFlags::LLVMGEPNoWrapFlags,
+    )::LLVMValueRef
+end
+
+function LLVMBuildStructGEP2(B, Ty, Pointer, Idx, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildStructGEP2(
+        B::LLVMBuilderRef, Ty::LLVMTypeRef, Pointer::LLVMValueRef, Idx::Cuint, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildGlobalString(B, Str, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildGlobalString(
+        B::LLVMBuilderRef, Str::Cstring, Name::Cstring
+    )::LLVMValueRef
+end
+
+"""
+    LLVMBuildGlobalStringPtr(B, Str, Name)
+
+Deprecated: Use [`LLVMBuildGlobalString`](@ref) instead, which has identical behavior.
+"""
+function LLVMBuildGlobalStringPtr(B, Str, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildGlobalStringPtr(
+        B::LLVMBuilderRef, Str::Cstring, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMGetVolatile(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetVolatile(Inst::LLVMValueRef)::LLVMBool
+end
+
+function LLVMSetVolatile(MemoryAccessInst, IsVolatile)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetVolatile(
+        MemoryAccessInst::LLVMValueRef, IsVolatile::LLVMBool
+    )::Cvoid
+end
+
+function LLVMGetWeak(CmpXchgInst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetWeak(CmpXchgInst::LLVMValueRef)::LLVMBool
+end
+
+function LLVMSetWeak(CmpXchgInst, IsWeak)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetWeak(
+        CmpXchgInst::LLVMValueRef, IsWeak::LLVMBool
+    )::Cvoid
+end
+
+function LLVMGetOrdering(MemoryAccessInst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetOrdering(
+        MemoryAccessInst::LLVMValueRef
+    )::LLVMAtomicOrdering
+end
+
+function LLVMSetOrdering(MemoryAccessInst, Ordering)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetOrdering(
+        MemoryAccessInst::LLVMValueRef, Ordering::LLVMAtomicOrdering
+    )::Cvoid
+end
+
+function LLVMGetAtomicRMWBinOp(AtomicRMWInst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetAtomicRMWBinOp(
+        AtomicRMWInst::LLVMValueRef
+    )::LLVMAtomicRMWBinOp
+end
+
+function LLVMSetAtomicRMWBinOp(AtomicRMWInst, BinOp)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetAtomicRMWBinOp(
+        AtomicRMWInst::LLVMValueRef, BinOp::LLVMAtomicRMWBinOp
+    )::Cvoid
+end
+
+function LLVMBuildTrunc(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildTrunc(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildZExt(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildZExt(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildSExt(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildSExt(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildFPToUI(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildFPToUI(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildFPToSI(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildFPToSI(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildUIToFP(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildUIToFP(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildSIToFP(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildSIToFP(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildFPTrunc(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildFPTrunc(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildFPExt(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildFPExt(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildPtrToInt(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildPtrToInt(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildIntToPtr(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildIntToPtr(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildBitCast(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildBitCast(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildAddrSpaceCast(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildAddrSpaceCast(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildZExtOrBitCast(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildZExtOrBitCast(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildSExtOrBitCast(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildSExtOrBitCast(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildTruncOrBitCast(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildTruncOrBitCast(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildCast(B, Op, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildCast(
+        B::LLVMBuilderRef,
+        Op::LLVMOpcode,
+        Val::LLVMValueRef,
+        DestTy::LLVMTypeRef,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildPointerCast(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildPointerCast(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildIntCast2(arg1, Val, DestTy, IsSigned, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildIntCast2(
+        arg1::LLVMBuilderRef,
+        Val::LLVMValueRef,
+        DestTy::LLVMTypeRef,
+        IsSigned::LLVMBool,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildFPCast(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildFPCast(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+"""
+    LLVMBuildIntCast(arg1, Val, DestTy, Name)
+
+Deprecated: This cast is always signed. Use [`LLVMBuildIntCast2`](@ref) instead.
+"""
+function LLVMBuildIntCast(arg1, Val, DestTy, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildIntCast(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, DestTy::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMGetCastOpcode(Src, SrcIsSigned, DestTy, DestIsSigned)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetCastOpcode(
+        Src::LLVMValueRef,
+        SrcIsSigned::LLVMBool,
+        DestTy::LLVMTypeRef,
+        DestIsSigned::LLVMBool,
+    )::LLVMOpcode
+end
+
+function LLVMBuildICmp(arg1, Op, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildICmp(
+        arg1::LLVMBuilderRef,
+        Op::LLVMIntPredicate,
+        LHS::LLVMValueRef,
+        RHS::LLVMValueRef,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildFCmp(arg1, Op, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildFCmp(
+        arg1::LLVMBuilderRef,
+        Op::LLVMRealPredicate,
+        LHS::LLVMValueRef,
+        RHS::LLVMValueRef,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildPhi(arg1, Ty, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildPhi(
+        arg1::LLVMBuilderRef, Ty::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildCall2(arg1, arg2, Fn, Args, NumArgs, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildCall2(
+        arg1::LLVMBuilderRef,
+        arg2::LLVMTypeRef,
+        Fn::LLVMValueRef,
+        Args::Ptr{LLVMValueRef},
+        NumArgs::Cuint,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildCallWithOperandBundles(
+    arg1, arg2, Fn, Args, NumArgs, Bundles, NumBundles, Name
+)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildCallWithOperandBundles(
+        arg1::LLVMBuilderRef,
+        arg2::LLVMTypeRef,
+        Fn::LLVMValueRef,
+        Args::Ptr{LLVMValueRef},
+        NumArgs::Cuint,
+        Bundles::Ptr{LLVMOperandBundleRef},
+        NumBundles::Cuint,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildSelect(arg1, If, Then, Else, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildSelect(
+        arg1::LLVMBuilderRef,
+        If::LLVMValueRef,
+        Then::LLVMValueRef,
+        Else::LLVMValueRef,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildVAArg(arg1, List, Ty, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildVAArg(
+        arg1::LLVMBuilderRef, List::LLVMValueRef, Ty::LLVMTypeRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildExtractElement(arg1, VecVal, Index, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildExtractElement(
+        arg1::LLVMBuilderRef, VecVal::LLVMValueRef, Index::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildInsertElement(arg1, VecVal, EltVal, Index, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildInsertElement(
+        arg1::LLVMBuilderRef,
+        VecVal::LLVMValueRef,
+        EltVal::LLVMValueRef,
+        Index::LLVMValueRef,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildShuffleVector(arg1, V1, V2, Mask, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildShuffleVector(
+        arg1::LLVMBuilderRef,
+        V1::LLVMValueRef,
+        V2::LLVMValueRef,
+        Mask::LLVMValueRef,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildExtractValue(arg1, AggVal, Index, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildExtractValue(
+        arg1::LLVMBuilderRef, AggVal::LLVMValueRef, Index::Cuint, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildInsertValue(arg1, AggVal, EltVal, Index, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildInsertValue(
+        arg1::LLVMBuilderRef,
+        AggVal::LLVMValueRef,
+        EltVal::LLVMValueRef,
+        Index::Cuint,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildFreeze(arg1, Val, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildFreeze(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildBitExtract(arg1, Type, Src, Offset, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildBitExtract(
+        arg1::LLVMBuilderRef,
+        Type::LLVMTypeRef,
+        Src::LLVMValueRef,
+        Offset::LLVMValueRef,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildBitInsert(arg1, Base, Val, Offset, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildBitInsert(
+        arg1::LLVMBuilderRef,
+        Base::LLVMValueRef,
+        Val::LLVMValueRef,
+        Offset::LLVMValueRef,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildIsNull(arg1, Val, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildIsNull(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildIsNotNull(arg1, Val, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildIsNotNull(
+        arg1::LLVMBuilderRef, Val::LLVMValueRef, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildPtrDiff2(arg1, ElemTy, LHS, RHS, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildPtrDiff2(
+        arg1::LLVMBuilderRef,
+        ElemTy::LLVMTypeRef,
+        LHS::LLVMValueRef,
+        RHS::LLVMValueRef,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildFence(B, ordering, singleThread, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildFence(
+        B::LLVMBuilderRef,
+        ordering::LLVMAtomicOrdering,
+        singleThread::LLVMBool,
+        Name::Cstring,
+    )::LLVMValueRef
+end
+
+function LLVMBuildFenceSyncScope(B, ordering, SSID, Name)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildFenceSyncScope(
+        B::LLVMBuilderRef, ordering::LLVMAtomicOrdering, SSID::Cuint, Name::Cstring
+    )::LLVMValueRef
+end
+
+function LLVMBuildAtomicRMW(B, op, PTR, Val, ordering, singleThread)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildAtomicRMW(
+        B::LLVMBuilderRef,
+        op::LLVMAtomicRMWBinOp,
+        PTR::LLVMValueRef,
+        Val::LLVMValueRef,
+        ordering::LLVMAtomicOrdering,
+        singleThread::LLVMBool,
+    )::LLVMValueRef
+end
+
+function LLVMBuildAtomicRMWSyncScope(B, op, PTR, Val, ordering, SSID)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildAtomicRMWSyncScope(
+        B::LLVMBuilderRef,
+        op::LLVMAtomicRMWBinOp,
+        PTR::LLVMValueRef,
+        Val::LLVMValueRef,
+        ordering::LLVMAtomicOrdering,
+        SSID::Cuint,
+    )::LLVMValueRef
+end
+
+function LLVMBuildAtomicCmpXchg(
+    B, Ptr, Cmp, New, SuccessOrdering, FailureOrdering, SingleThread
+)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildAtomicCmpXchg(
+        B::LLVMBuilderRef,
+        Ptr::LLVMValueRef,
+        Cmp::LLVMValueRef,
+        New::LLVMValueRef,
+        SuccessOrdering::LLVMAtomicOrdering,
+        FailureOrdering::LLVMAtomicOrdering,
+        SingleThread::LLVMBool,
+    )::LLVMValueRef
+end
+
+function LLVMBuildAtomicCmpXchgSyncScope(
+    B, Ptr, Cmp, New, SuccessOrdering, FailureOrdering, SSID
+)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildAtomicCmpXchgSyncScope(
+        B::LLVMBuilderRef,
+        Ptr::LLVMValueRef,
+        Cmp::LLVMValueRef,
+        New::LLVMValueRef,
+        SuccessOrdering::LLVMAtomicOrdering,
+        FailureOrdering::LLVMAtomicOrdering,
+        SSID::Cuint,
+    )::LLVMValueRef
+end
+
+"""
+    LLVMGetNumMaskElements(ShuffleVectorInst)
+
+Get the number of elements in the mask of a ShuffleVector instruction.
+"""
+function LLVMGetNumMaskElements(ShuffleVectorInst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetNumMaskElements(
+        ShuffleVectorInst::LLVMValueRef
+    )::Cuint
+end
+
+"""
+    LLVMGetUndefMaskElem()
+
+# Returns
+a constant that specifies that the result of a `ShuffleVectorInst` is undefined.
+"""
+function LLVMGetUndefMaskElem()
+    @ccall Reactant_jll.libReactantExtra.LLVMGetUndefMaskElem()::Cint
+end
+
+"""
+    LLVMGetMaskValue(ShuffleVectorInst, Elt)
+
+Get the mask value at position Elt in the mask of a ShuffleVector instruction.
+
+# Returns
+the result of [`LLVMGetUndefMaskElem`](@ref)() if the mask value is poison at that position.
+"""
+function LLVMGetMaskValue(ShuffleVectorInst, Elt)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetMaskValue(
+        ShuffleVectorInst::LLVMValueRef, Elt::Cuint
+    )::Cint
+end
+
+function LLVMIsAtomicSingleThread(AtomicInst)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAtomicSingleThread(
+        AtomicInst::LLVMValueRef
+    )::LLVMBool
+end
+
+function LLVMSetAtomicSingleThread(AtomicInst, SingleThread)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetAtomicSingleThread(
+        AtomicInst::LLVMValueRef, SingleThread::LLVMBool
+    )::Cvoid
+end
+
+"""
+    LLVMIsAtomic(Inst)
+
+Returns whether an instruction is an atomic instruction, e.g., atomicrmw, cmpxchg, fence, or loads and stores with atomic ordering.
+"""
+function LLVMIsAtomic(Inst)
+    @ccall Reactant_jll.libReactantExtra.LLVMIsAtomic(Inst::LLVMValueRef)::LLVMBool
+end
+
+"""
+    LLVMGetAtomicSyncScopeID(AtomicInst)
+
+Returns the synchronization scope ID of an atomic instruction.
+"""
+function LLVMGetAtomicSyncScopeID(AtomicInst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetAtomicSyncScopeID(
+        AtomicInst::LLVMValueRef
+    )::Cuint
+end
+
+"""
+    LLVMSetAtomicSyncScopeID(AtomicInst, SSID)
+
+Sets the synchronization scope ID of an atomic instruction.
+"""
+function LLVMSetAtomicSyncScopeID(AtomicInst, SSID)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetAtomicSyncScopeID(
+        AtomicInst::LLVMValueRef, SSID::Cuint
+    )::Cvoid
+end
+
+function LLVMGetCmpXchgSuccessOrdering(CmpXchgInst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetCmpXchgSuccessOrdering(
+        CmpXchgInst::LLVMValueRef
+    )::LLVMAtomicOrdering
+end
+
+function LLVMSetCmpXchgSuccessOrdering(CmpXchgInst, Ordering)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetCmpXchgSuccessOrdering(
+        CmpXchgInst::LLVMValueRef, Ordering::LLVMAtomicOrdering
+    )::Cvoid
+end
+
+function LLVMGetCmpXchgFailureOrdering(CmpXchgInst)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetCmpXchgFailureOrdering(
+        CmpXchgInst::LLVMValueRef
+    )::LLVMAtomicOrdering
+end
+
+function LLVMSetCmpXchgFailureOrdering(CmpXchgInst, Ordering)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetCmpXchgFailureOrdering(
+        CmpXchgInst::LLVMValueRef, Ordering::LLVMAtomicOrdering
+    )::Cvoid
+end
+
+"""
+    LLVMCreateModuleProviderForExistingModule(M)
+
+Changes the type of M so it can be passed to FunctionPassManagers and the JIT. They take ModuleProviders for historical reasons.
+"""
+function LLVMCreateModuleProviderForExistingModule(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateModuleProviderForExistingModule(
+        M::LLVMModuleRef
+    )::LLVMModuleProviderRef
+end
+
+"""
+    LLVMDisposeModuleProvider(M)
+
+Destroys the module M.
+"""
+function LLVMDisposeModuleProvider(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMDisposeModuleProvider(
+        M::LLVMModuleProviderRef
+    )::Cvoid
+end
+
+"""
+    LLVMCreateMemoryBufferWithContentsOfFile(Path, OutMemBuf, OutMessage)
+
+` LLVMCCoreMemoryBuffers Memory Buffers`
+
+@{
+"""
+function LLVMCreateMemoryBufferWithContentsOfFile(Path, OutMemBuf, OutMessage)
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateMemoryBufferWithContentsOfFile(
+        Path::Cstring, OutMemBuf::Ptr{LLVMMemoryBufferRef}, OutMessage::Ptr{Cstring}
+    )::LLVMBool
+end
+
+function LLVMCreateMemoryBufferWithSTDIN(OutMemBuf, OutMessage)
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateMemoryBufferWithSTDIN(
+        OutMemBuf::Ptr{LLVMMemoryBufferRef}, OutMessage::Ptr{Cstring}
+    )::LLVMBool
+end
+
+function LLVMCreateMemoryBufferWithMemoryRange(
+    InputData, InputDataLength, BufferName, RequiresNullTerminator
+)
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateMemoryBufferWithMemoryRange(
+        InputData::Cstring,
+        InputDataLength::Csize_t,
+        BufferName::Cstring,
+        RequiresNullTerminator::LLVMBool,
+    )::LLVMMemoryBufferRef
+end
+
+function LLVMCreateMemoryBufferWithMemoryRangeCopy(InputData, InputDataLength, BufferName)
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateMemoryBufferWithMemoryRangeCopy(
+        InputData::Cstring, InputDataLength::Csize_t, BufferName::Cstring
+    )::LLVMMemoryBufferRef
+end
+
+function LLVMGetBufferStart(MemBuf)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetBufferStart(
+        MemBuf::LLVMMemoryBufferRef
+    )::Cstring
+end
+
+function LLVMGetBufferSize(MemBuf)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetBufferSize(
+        MemBuf::LLVMMemoryBufferRef
+    )::Csize_t
+end
+
+function LLVMDisposeMemoryBuffer(MemBuf)
+    @ccall Reactant_jll.libReactantExtra.LLVMDisposeMemoryBuffer(
+        MemBuf::LLVMMemoryBufferRef
+    )::Cvoid
+end
+
+"""
+    LLVMCreatePassManager()
+
+Constructs a new whole-module pass pipeline. This type of pipeline is suitable for link-time optimization and whole-module transformations.
+
+# See also
+llvm::PassManager::PassManager
+"""
+function LLVMCreatePassManager()
+    @ccall Reactant_jll.libReactantExtra.LLVMCreatePassManager()::LLVMPassManagerRef
+end
+
+"""
+    LLVMCreateFunctionPassManagerForModule(M)
+
+Constructs a new function-by-function pass pipeline over the module provider. It does not take ownership of the module provider. This type of pipeline is suitable for code generation and JIT compilation tasks.
+
+# See also
+llvm::FunctionPassManager::FunctionPassManager
+"""
+function LLVMCreateFunctionPassManagerForModule(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateFunctionPassManagerForModule(
+        M::LLVMModuleRef
+    )::LLVMPassManagerRef
+end
+
+"""
+    LLVMCreateFunctionPassManager(MP)
+
+Deprecated: Use [`LLVMCreateFunctionPassManagerForModule`](@ref) instead.
+"""
+function LLVMCreateFunctionPassManager(MP)
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateFunctionPassManager(
+        MP::LLVMModuleProviderRef
+    )::LLVMPassManagerRef
+end
+
+"""
+    LLVMRunPassManager(PM, M)
+
+Initializes, executes on the provided module, and finalizes all of the passes scheduled in the pass manager. Returns 1 if any of the passes modified the module, 0 otherwise.
+
+# See also
+llvm::PassManager::run([`Module`](@ref)&)
+"""
+function LLVMRunPassManager(PM, M)
+    @ccall Reactant_jll.libReactantExtra.LLVMRunPassManager(
+        PM::LLVMPassManagerRef, M::LLVMModuleRef
+    )::LLVMBool
+end
+
+"""
+    LLVMInitializeFunctionPassManager(FPM)
+
+Initializes all of the function passes scheduled in the function pass manager. Returns 1 if any of the passes modified the module, 0 otherwise.
+
+# See also
+llvm::FunctionPassManager::doInitialization
+"""
+function LLVMInitializeFunctionPassManager(FPM)
+    @ccall Reactant_jll.libReactantExtra.LLVMInitializeFunctionPassManager(
+        FPM::LLVMPassManagerRef
+    )::LLVMBool
+end
+
+"""
+    LLVMRunFunctionPassManager(FPM, F)
+
+Executes all of the function passes scheduled in the function pass manager on the provided function. Returns 1 if any of the passes modified the function, false otherwise.
+
+# See also
+llvm::FunctionPassManager::run(Function&)
+"""
+function LLVMRunFunctionPassManager(FPM, F)
+    @ccall Reactant_jll.libReactantExtra.LLVMRunFunctionPassManager(
+        FPM::LLVMPassManagerRef, F::LLVMValueRef
+    )::LLVMBool
+end
+
+"""
+    LLVMFinalizeFunctionPassManager(FPM)
+
+Finalizes all of the function passes scheduled in the function pass manager. Returns 1 if any of the passes modified the module, 0 otherwise.
+
+# See also
+llvm::FunctionPassManager::doFinalization
+"""
+function LLVMFinalizeFunctionPassManager(FPM)
+    @ccall Reactant_jll.libReactantExtra.LLVMFinalizeFunctionPassManager(
+        FPM::LLVMPassManagerRef
+    )::LLVMBool
+end
+
+"""
+    LLVMDisposePassManager(PM)
+
+Frees the memory of a pass pipeline. For function pipelines, does not free the module provider.
+
+# See also
+llvm::PassManagerBase::~PassManagerBase.
+"""
+function LLVMDisposePassManager(PM)
+    @ccall Reactant_jll.libReactantExtra.LLVMDisposePassManager(
+        PM::LLVMPassManagerRef
+    )::Cvoid
+end
+
+"""
+    LLVMStartMultithreaded()
+
+Deprecated: Multi-threading can only be enabled/disabled with the compile time define LLVM\\_ENABLE\\_THREADS. This function always returns [`LLVMIsMultithreaded`](@ref)().
+"""
+function LLVMStartMultithreaded()
+    @ccall Reactant_jll.libReactantExtra.LLVMStartMultithreaded()::LLVMBool
+end
+
+"""
+    LLVMStopMultithreaded()
+
+Deprecated: Multi-threading can only be enabled/disabled with the compile time define LLVM\\_ENABLE\\_THREADS.
+"""
+function LLVMStopMultithreaded()
+    @ccall Reactant_jll.libReactantExtra.LLVMStopMultithreaded()::Cvoid
+end
+
+"""
+    LLVMIsMultithreaded()
+
+Check whether LLVM is executing in thread-safe mode or not.
+
+# See also
+llvm::llvm\\_is\\_multithreaded
+"""
+function LLVMIsMultithreaded()
+    @ccall Reactant_jll.libReactantExtra.LLVMIsMultithreaded()::LLVMBool
+end
+
+"""
+    LLVMByteOrdering
+
+` LLVMCCoreDataLayout Data Layout`
+
+@{
+"""
+@cenum LLVMByteOrdering::UInt32 begin
+    LLVMBigEndian = 0x0000000000000000
+    LLVMLittleEndian = 0x0000000000000001
+end
+
+"""
+    LLVMGetModuleDataLayout(M)
+
+Obtain the data layout for a module.
+
+# See also
+[`Module`](@ref)::getDataLayout()
+"""
+function LLVMGetModuleDataLayout(M)
+    @ccall Reactant_jll.libReactantExtra.LLVMGetModuleDataLayout(
+        M::LLVMModuleRef
+    )::LLVMTargetDataRef
+end
+
+"""
+    LLVMSetModuleDataLayout(M, DL)
+
+Set the data layout for a module.
+
+# See also
+[`Module`](@ref)::setDataLayout()
+"""
+function LLVMSetModuleDataLayout(M, DL)
+    @ccall Reactant_jll.libReactantExtra.LLVMSetModuleDataLayout(
+        M::LLVMModuleRef, DL::LLVMTargetDataRef
+    )::Cvoid
+end
+
+"""
+    LLVMCreateTargetData(StringRep)
+
+Creates target data from a target layout string. See the constructor llvm::DataLayout::DataLayout.
+"""
+function LLVMCreateTargetData(StringRep)
+    @ccall Reactant_jll.libReactantExtra.LLVMCreateTargetData(
+        StringRep::Cstring
+    )::LLVMTargetDataRef
+end
+
+"""
+    LLVMDisposeTargetData(TD)
+
+Deallocates a TargetData. See the destructor llvm::DataLayout::~DataLayout.
+"""
+function LLVMDisposeTargetData(TD)
+    @ccall Reactant_jll.libReactantExtra.LLVMDisposeTargetData(TD::LLVMTargetDataRef)::Cvoid
+end
+
+"""
+    LLVMCopyStringRepOfTargetData(TD)
+
+Converts target data to a target layout string. The string must be disposed with [`LLVMDisposeMessage`](@ref). See the constructor llvm::DataLayout::DataLayout.
+"""
+function LLVMCopyStringRepOfTargetData(TD)
+    @ccall Reactant_jll.libReactantExtra.LLVMCopyStringRepOfTargetData(
+        TD::LLVMTargetDataRef
+    )::Cstring
+end
+
+"""
+    LLVMByteOrder(TD)
+
+Returns the byte order of a target, either LLVMBigEndian or LLVMLittleEndian. See the method llvm::DataLayout::isLittleEndian.
+"""
+function LLVMByteOrder(TD)
+    @ccall Reactant_jll.libReactantExtra.LLVMByteOrder(
+        TD::LLVMTargetDataRef
+    )::LLVMByteOrdering
+end
+
+"""
+    LLVMPointerSize(TD)
+
+Returns the pointer size in bytes for a target. See the method llvm::DataLayout::getPointerSize.
+"""
+function LLVMPointerSize(TD)
+    @ccall Reactant_jll.libReactantExtra.LLVMPointerSize(TD::LLVMTargetDataRef)::Cuint
+end
+
+"""
+    LLVMPointerSizeForAS(TD, AS)
+
+Returns the pointer size in bytes for a target for a specified address space. See the method llvm::DataLayout::getPointerSize.
+"""
+function LLVMPointerSizeForAS(TD, AS)
+    @ccall Reactant_jll.libReactantExtra.LLVMPointerSizeForAS(
+        TD::LLVMTargetDataRef, AS::Cuint
+    )::Cuint
+end
+
+function LLVMIntPtrType(TD)
+    @ccall Reactant_jll.libReactantExtra.LLVMIntPtrType(TD::LLVMTargetDataRef)::LLVMTypeRef
+end
+
+function LLVMIntPtrTypeForAS(TD, AS)
+    @ccall Reactant_jll.libReactantExtra.LLVMIntPtrTypeForAS(
+        TD::LLVMTargetDataRef, AS::Cuint
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMIntPtrTypeInContext(C, TD)
+
+Returns the integer type that is the same size as a pointer on a target. See the method llvm::DataLayout::getIntPtrType.
+"""
+function LLVMIntPtrTypeInContext(C, TD)
+    @ccall Reactant_jll.libReactantExtra.LLVMIntPtrTypeInContext(
+        C::LLVMContextRef, TD::LLVMTargetDataRef
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMIntPtrTypeForASInContext(C, TD, AS)
+
+Returns the integer type that is the same size as a pointer on a target. This version allows the address space to be specified. See the method llvm::DataLayout::getIntPtrType.
+"""
+function LLVMIntPtrTypeForASInContext(C, TD, AS)
+    @ccall Reactant_jll.libReactantExtra.LLVMIntPtrTypeForASInContext(
+        C::LLVMContextRef, TD::LLVMTargetDataRef, AS::Cuint
+    )::LLVMTypeRef
+end
+
+"""
+    LLVMSizeOfTypeInBits(TD, Ty)
+
+Computes the size of a type in bits for a target. See the method llvm::DataLayout::getTypeSizeInBits.
+"""
+function LLVMSizeOfTypeInBits(TD, Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMSizeOfTypeInBits(
+        TD::LLVMTargetDataRef, Ty::LLVMTypeRef
+    )::Culonglong
+end
+
+"""
+    LLVMStoreSizeOfType(TD, Ty)
+
+Computes the storage size of a type in bytes for a target. See the method llvm::DataLayout::getTypeStoreSize.
+"""
+function LLVMStoreSizeOfType(TD, Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMStoreSizeOfType(
+        TD::LLVMTargetDataRef, Ty::LLVMTypeRef
+    )::Culonglong
+end
+
+"""
+    LLVMABISizeOfType(TD, Ty)
+
+Computes the ABI size of a type in bytes for a target. See the method llvm::DataLayout::getTypeAllocSize.
+"""
+function LLVMABISizeOfType(TD, Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMABISizeOfType(
+        TD::LLVMTargetDataRef, Ty::LLVMTypeRef
+    )::Culonglong
+end
+
+"""
+    LLVMABIAlignmentOfType(TD, Ty)
+
+Computes the ABI alignment of a type in bytes for a target. See the method llvm::DataLayout::getTypeABISize.
+"""
+function LLVMABIAlignmentOfType(TD, Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMABIAlignmentOfType(
+        TD::LLVMTargetDataRef, Ty::LLVMTypeRef
+    )::Cuint
+end
+
+"""
+    LLVMCallFrameAlignmentOfType(TD, Ty)
+
+Computes the call frame alignment of a type in bytes for a target. See the method llvm::DataLayout::getTypeABISize.
+"""
+function LLVMCallFrameAlignmentOfType(TD, Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMCallFrameAlignmentOfType(
+        TD::LLVMTargetDataRef, Ty::LLVMTypeRef
+    )::Cuint
+end
+
+"""
+    LLVMPreferredAlignmentOfType(TD, Ty)
+
+Computes the preferred alignment of a type in bytes for a target. See the method llvm::DataLayout::getTypeABISize.
+"""
+function LLVMPreferredAlignmentOfType(TD, Ty)
+    @ccall Reactant_jll.libReactantExtra.LLVMPreferredAlignmentOfType(
+        TD::LLVMTargetDataRef, Ty::LLVMTypeRef
+    )::Cuint
+end
+
+"""
+    LLVMPreferredAlignmentOfGlobal(TD, GlobalVar)
+
+Computes the preferred alignment of a global variable in bytes for a target. See the method llvm::DataLayout::getPreferredAlignment.
+"""
+function LLVMPreferredAlignmentOfGlobal(TD, GlobalVar)
+    @ccall Reactant_jll.libReactantExtra.LLVMPreferredAlignmentOfGlobal(
+        TD::LLVMTargetDataRef, GlobalVar::LLVMValueRef
+    )::Cuint
+end
+
+"""
+    LLVMElementAtOffset(TD, StructTy, Offset)
+
+Computes the structure element that contains the byte offset for a target. See the method llvm::StructLayout::getElementContainingOffset.
+"""
+function LLVMElementAtOffset(TD, StructTy, Offset)
+    @ccall Reactant_jll.libReactantExtra.LLVMElementAtOffset(
+        TD::LLVMTargetDataRef, StructTy::LLVMTypeRef, Offset::Culonglong
+    )::Cuint
+end
+
+"""
+    LLVMOffsetOfElement(TD, StructTy, Element)
+
+Computes the byte offset of the indexed struct element for a target. See the method llvm::StructLayout::getElementContainingOffset.
+"""
+function LLVMOffsetOfElement(TD, StructTy, Element)
+    @ccall Reactant_jll.libReactantExtra.LLVMOffsetOfElement(
+        TD::LLVMTargetDataRef, StructTy::LLVMTypeRef, Element::Cuint
+    )::Culonglong
+end
+
+"""
+    LLVMLoadLibraryPermanently(Filename)
+
+This function permanently loads the dynamic library at the given path. It is safe to call this function multiple times for the same library.
+
+# See also
+sys::DynamicLibrary::LoadLibraryPermanently()
+"""
+function LLVMLoadLibraryPermanently(Filename)
+    @ccall Reactant_jll.libReactantExtra.LLVMLoadLibraryPermanently(
+        Filename::Cstring
+    )::LLVMBool
+end
+
+"""
+    LLVMParseCommandLineOptions(argc, argv, Overview)
+
+This function parses the given arguments using the LLVM command line parser. Note that the only stable thing about this function is its signature; you cannot rely on any particular set of command line arguments being interpreted the same way across LLVM versions.
+
+Library options, which passes read from their [`LLVMContext`](@ref), apply to contexts that the C API creates afterwards, including the global context, which is created on first use.
+
+# See also
+llvm::cl::ParseCommandLineOptions()
+"""
 function LLVMParseCommandLineOptions(argc, argv, Overview)
     @ccall Reactant_jll.libReactantExtra.LLVMParseCommandLineOptions(
         argc::Cint, argv::Ptr{Cstring}, Overview::Cstring
-    )::Cint
+    )::Cvoid
 end
 
+"""
+    LLVMParseCommandLineOptionsWithError(argc, argv, Overview, ErrorMessage)
+
+Like [`LLVMParseCommandLineOptions`](@ref)() but returns non-zero and sets *ErrorMessage on error. Use [`LLVMDisposeMessage`](@ref) to free the error message.
+"""
+function LLVMParseCommandLineOptionsWithError(argc, argv, Overview, ErrorMessage)
+    @ccall Reactant_jll.libReactantExtra.LLVMParseCommandLineOptionsWithError(
+        argc::Cint, argv::Ptr{Cstring}, Overview::Cstring, ErrorMessage::Ptr{Cstring}
+    )::LLVMBool
+end
+
+"""
+    LLVMSearchForAddressOfSymbol(symbolName)
+
+This function will search through all previously loaded dynamic libraries for the symbol `symbolName`. If it is found, the address of that symbol is returned. If not, null is returned.
+
+# See also
+sys::DynamicLibrary::SearchForAddressOfSymbol()
+"""
 function LLVMSearchForAddressOfSymbol(symbolName)
     @ccall Reactant_jll.libReactantExtra.LLVMSearchForAddressOfSymbol(
         symbolName::Cstring
-    )::Ptr{Cint}
+    )::Ptr{Cvoid}
 end
 
+"""
+    LLVMAddSymbol(symbolName, symbolValue)
+
+This functions permanently adds the symbol `symbolName` with the value `symbolValue`. These symbols are searched before any libraries.
+
+# See also
+sys::DynamicLibrary::AddSymbol()
+"""
 function LLVMAddSymbol(symbolName, symbolValue)
     @ccall Reactant_jll.libReactantExtra.LLVMAddSymbol(
         symbolName::Cstring, symbolValue::Ptr{Cvoid}
-    )::Cint
+    )::Cvoid
 end
 
 """
@@ -14743,6 +23444,182 @@ function mlirTypeToLLVMIRTranslatorTranslateType(translator, mlirType)
     @ccall Reactant_jll.libReactantExtra.mlirTypeToLLVMIRTranslatorTranslateType(
         translator::MlirTypeToLLVMIRTranslator, mlirType::MlirType
     )::LLVMTypeRef
+end
+
+function mlirGetDialectHandle__check__()
+    @ccall Reactant_jll.libReactantExtra.mlirGetDialectHandle__check__()::MlirDialectHandle
+end
+
+function chloComparisonDirectionAttrGet(ctx, value)
+    @ccall Reactant_jll.libReactantExtra.chloComparisonDirectionAttrGet(
+        ctx::MlirContext, value::MlirStringRef
+    )::MlirAttribute
+end
+
+function chloAttributeIsAComparisonDirectionAttr(attr)
+    @ccall Reactant_jll.libReactantExtra.chloAttributeIsAComparisonDirectionAttr(
+        attr::MlirAttribute
+    )::Bool
+end
+
+function chloComparisonDirectionAttrGetValue(attr)
+    @ccall Reactant_jll.libReactantExtra.chloComparisonDirectionAttrGetValue(
+        attr::MlirAttribute
+    )::MlirStringRef
+end
+
+function chloComparisonTypeAttrGet(ctx, value)
+    @ccall Reactant_jll.libReactantExtra.chloComparisonTypeAttrGet(
+        ctx::MlirContext, value::MlirStringRef
+    )::MlirAttribute
+end
+
+function chloAttributeIsAComparisonTypeAttr(attr)
+    @ccall Reactant_jll.libReactantExtra.chloAttributeIsAComparisonTypeAttr(
+        attr::MlirAttribute
+    )::Bool
+end
+
+function chloComparisonTypeAttrGetValue(attr)
+    @ccall Reactant_jll.libReactantExtra.chloComparisonTypeAttrGetValue(
+        attr::MlirAttribute
+    )::MlirStringRef
+end
+
+function chloRaggedDotDimensionNumbersGet(
+    ctx,
+    nLhsBatchingDimensions,
+    lhsBatchingDimensions,
+    nRhsBatchingDimensions,
+    rhsBatchingDimensions,
+    nLhsContractingDimensions,
+    lhsContractingDimensions,
+    nRhsContractingDimensions,
+    rhsContractingDimensions,
+    nLhsRaggedDimensions,
+    lhsRaggedDimensions,
+    nRhsGroupDimensions,
+    rhsGroupDimensions,
+)
+    @ccall Reactant_jll.libReactantExtra.chloRaggedDotDimensionNumbersGet(
+        ctx::MlirContext,
+        nLhsBatchingDimensions::Cptrdiff_t,
+        lhsBatchingDimensions::Ptr{Int64},
+        nRhsBatchingDimensions::Cptrdiff_t,
+        rhsBatchingDimensions::Ptr{Int64},
+        nLhsContractingDimensions::Cptrdiff_t,
+        lhsContractingDimensions::Ptr{Int64},
+        nRhsContractingDimensions::Cptrdiff_t,
+        rhsContractingDimensions::Ptr{Int64},
+        nLhsRaggedDimensions::Cptrdiff_t,
+        lhsRaggedDimensions::Ptr{Int64},
+        nRhsGroupDimensions::Cptrdiff_t,
+        rhsGroupDimensions::Ptr{Int64},
+    )::MlirAttribute
+end
+
+function chloAttributeIsARaggedDotDimensionNumbers(attr)
+    @ccall Reactant_jll.libReactantExtra.chloAttributeIsARaggedDotDimensionNumbers(
+        attr::MlirAttribute
+    )::Bool
+end
+
+function chloRaggedDotDimensionNumbersGetLhsBatchingDimensionsSize(attr)
+    @ccall Reactant_jll.libReactantExtra.chloRaggedDotDimensionNumbersGetLhsBatchingDimensionsSize(
+        attr::MlirAttribute
+    )::Cptrdiff_t
+end
+
+function chloRaggedDotDimensionNumbersGetLhsBatchingDimensionsElem(attr, pos)
+    @ccall Reactant_jll.libReactantExtra.chloRaggedDotDimensionNumbersGetLhsBatchingDimensionsElem(
+        attr::MlirAttribute, pos::Cptrdiff_t
+    )::Int64
+end
+
+function chloRaggedDotDimensionNumbersGetRhsBatchingDimensionsSize(attr)
+    @ccall Reactant_jll.libReactantExtra.chloRaggedDotDimensionNumbersGetRhsBatchingDimensionsSize(
+        attr::MlirAttribute
+    )::Cptrdiff_t
+end
+
+function chloRaggedDotDimensionNumbersGetRhsBatchingDimensionsElem(attr, pos)
+    @ccall Reactant_jll.libReactantExtra.chloRaggedDotDimensionNumbersGetRhsBatchingDimensionsElem(
+        attr::MlirAttribute, pos::Cptrdiff_t
+    )::Int64
+end
+
+function chloRaggedDotDimensionNumbersGetLhsContractingDimensionsSize(attr)
+    @ccall Reactant_jll.libReactantExtra.chloRaggedDotDimensionNumbersGetLhsContractingDimensionsSize(
+        attr::MlirAttribute
+    )::Cptrdiff_t
+end
+
+function chloRaggedDotDimensionNumbersGetLhsContractingDimensionsElem(attr, pos)
+    @ccall Reactant_jll.libReactantExtra.chloRaggedDotDimensionNumbersGetLhsContractingDimensionsElem(
+        attr::MlirAttribute, pos::Cptrdiff_t
+    )::Int64
+end
+
+function chloRaggedDotDimensionNumbersGetRhsContractingDimensionsSize(attr)
+    @ccall Reactant_jll.libReactantExtra.chloRaggedDotDimensionNumbersGetRhsContractingDimensionsSize(
+        attr::MlirAttribute
+    )::Cptrdiff_t
+end
+
+function chloRaggedDotDimensionNumbersGetRhsContractingDimensionsElem(attr, pos)
+    @ccall Reactant_jll.libReactantExtra.chloRaggedDotDimensionNumbersGetRhsContractingDimensionsElem(
+        attr::MlirAttribute, pos::Cptrdiff_t
+    )::Int64
+end
+
+function chloRaggedDotDimensionNumbersGetLhsRaggedDimensionsSize(attr)
+    @ccall Reactant_jll.libReactantExtra.chloRaggedDotDimensionNumbersGetLhsRaggedDimensionsSize(
+        attr::MlirAttribute
+    )::Cptrdiff_t
+end
+
+function chloRaggedDotDimensionNumbersGetLhsRaggedDimensionsElem(attr, pos)
+    @ccall Reactant_jll.libReactantExtra.chloRaggedDotDimensionNumbersGetLhsRaggedDimensionsElem(
+        attr::MlirAttribute, pos::Cptrdiff_t
+    )::Int64
+end
+
+function chloRaggedDotDimensionNumbersGetRhsGroupDimensionsSize(attr)
+    @ccall Reactant_jll.libReactantExtra.chloRaggedDotDimensionNumbersGetRhsGroupDimensionsSize(
+        attr::MlirAttribute
+    )::Cptrdiff_t
+end
+
+function chloRaggedDotDimensionNumbersGetRhsGroupDimensionsElem(attr, pos)
+    @ccall Reactant_jll.libReactantExtra.chloRaggedDotDimensionNumbersGetRhsGroupDimensionsElem(
+        attr::MlirAttribute, pos::Cptrdiff_t
+    )::Int64
+end
+
+function chloPrecisionAttrGet(ctx, value)
+    @ccall Reactant_jll.libReactantExtra.chloPrecisionAttrGet(
+        ctx::MlirContext, value::MlirStringRef
+    )::MlirAttribute
+end
+
+function chloAttributeIsAPrecisionAttr(attr)
+    @ccall Reactant_jll.libReactantExtra.chloAttributeIsAPrecisionAttr(
+        attr::MlirAttribute
+    )::Bool
+end
+
+function chloPrecisionAttrGetValue(attr)
+    @ccall Reactant_jll.libReactantExtra.chloPrecisionAttrGetValue(
+        attr::MlirAttribute
+    )::MlirStringRef
+end
+
+function mlirGetDialectHandle__chlo__()
+    @ccall Reactant_jll.libReactantExtra.mlirGetDialectHandle__chlo__()::MlirDialectHandle
+end
+
+function mlirGetDialectHandle__interpreter__()
+    @ccall Reactant_jll.libReactantExtra.mlirGetDialectHandle__interpreter__()::MlirDialectHandle
 end
 
 function stablehloScatterDimensionNumbersGet(
@@ -15688,6 +24565,15 @@ function stablehloDeserializePortableArtifactNoError(artifactStr, ctx)
     )::MlirModule
 end
 
+"""
+    mlirRegisterAllStablehloPasses()
+
+Register all compiler passes of StableHLO.
+"""
+function mlirRegisterAllStablehloPasses()
+    @ccall Reactant_jll.libReactantExtra.mlirRegisterAllStablehloPasses()::Cvoid
+end
+
 function stablehloTokenTypeGet(ctx)
     @ccall Reactant_jll.libReactantExtra.stablehloTokenTypeGet(ctx::MlirContext)::MlirType
 end
@@ -15716,6 +24602,20 @@ function stablehloFutureTypeGetType(type, pos)
     @ccall Reactant_jll.libReactantExtra.stablehloFutureTypeGetType(
         type::MlirType, pos::Cptrdiff_t
     )::MlirType
+end
+
+function stablehloEvalModule(_module, nArgs, args, probeInstrumentationDir, errorCode)
+    @ccall Reactant_jll.libReactantExtra.stablehloEvalModule(
+        _module::MlirModule,
+        nArgs::Cint,
+        args::Ptr{MlirAttribute},
+        probeInstrumentationDir::Cstring,
+        errorCode::Ptr{Cint},
+    )::MlirAttribute
+end
+
+function mlirGetDialectHandle__vhlo__()
+    @ccall Reactant_jll.libReactantExtra.mlirGetDialectHandle__vhlo__()::MlirDialectHandle
 end
 
 function sdyAttributeIsAMeshAxisAttr(attr)
@@ -16178,6 +25078,56 @@ function sdyManualAxesAttrGetAxesElem(attr, pos)
     @ccall Reactant_jll.libReactantExtra.sdyManualAxesAttrGetAxesElem(
         attr::MlirAttribute, pos::Cptrdiff_t
     )::MlirStringRef
+end
+
+function mlirGetDialectHandle__sdy__()
+    @ccall Reactant_jll.libReactantExtra.mlirGetDialectHandle__sdy__()::MlirDialectHandle
+end
+
+function mpmdAttributeIsAUserOriginAttr(attr)
+    @ccall Reactant_jll.libReactantExtra.mpmdAttributeIsAUserOriginAttr(
+        attr::MlirAttribute
+    )::Bool
+end
+
+function mpmdUserOriginAttrGet(ctx, userName, transposeCount)
+    @ccall Reactant_jll.libReactantExtra.mpmdUserOriginAttrGet(
+        ctx::MlirContext, userName::MlirStringRef, transposeCount::Int64
+    )::MlirAttribute
+end
+
+function mpmdUserOriginAttrGetUserName(attr)
+    @ccall Reactant_jll.libReactantExtra.mpmdUserOriginAttrGetUserName(
+        attr::MlirAttribute
+    )::MlirStringRef
+end
+
+function mpmdUserOriginAttrGetTransposeCount(attr)
+    @ccall Reactant_jll.libReactantExtra.mpmdUserOriginAttrGetTransposeCount(
+        attr::MlirAttribute
+    )::Int64
+end
+
+function mlirGetDialectHandle__mpmd__()
+    @ccall Reactant_jll.libReactantExtra.mlirGetDialectHandle__mpmd__()::MlirDialectHandle
+end
+
+"""
+    mlirRegisterAllMpmdPassesAndPipelines()
+
+Register all compiler passes and pipelines of MPMD.
+"""
+function mlirRegisterAllMpmdPassesAndPipelines()
+    @ccall Reactant_jll.libReactantExtra.mlirRegisterAllMpmdPassesAndPipelines()::Cvoid
+end
+
+"""
+    mlirRegisterAllSdyPassesAndPipelines()
+
+Register all compiler passes and pipelines of Shardy.
+"""
+function mlirRegisterAllSdyPassesAndPipelines()
+    @ccall Reactant_jll.libReactantExtra.mlirRegisterAllSdyPassesAndPipelines()::Cvoid
 end
 
 @cenum EnzymeXlaLapackLayout::UInt32 begin
@@ -19359,3 +28309,23 @@ function registerReactantXLAFFI()
 end
 
 const MLIR_CAPI_DWARF_ADDRESS_SPACE_NULL = -1
+
+const LLVM_HAS_ATOMICS = 1
+
+const LLVM_USE_INTEL_JITEVENTS = 0
+
+const LLVM_USE_OPROFILE = 0
+
+const LLVM_USE_PERF = 0
+
+const LLVM_FORCE_ENABLE_STATS = 0
+
+const LLVM_UNREACHABLE_OPTIMIZE = 1
+
+const LLVM_ENABLE_DIA_SDK = 0
+
+const LLVM_ENABLE_TELEMETRY = 1
+
+const LLVM_ENABLE_DEBUGLOC_TRACKING_COVERAGE = 0
+
+const LLVM_ENABLE_DEBUGLOC_TRACKING_ORIGIN = 0

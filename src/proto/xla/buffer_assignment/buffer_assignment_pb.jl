@@ -131,7 +131,8 @@ function PB._encoded_size(x::BufferAllocationSliceProto)
     return encoded_size
 end
 
-@enumx var"BufferAssignmentAlgorithmProto.Value" DEFAULT=0 BEST_OF_SPATIAL_TEMPORAL=1 SPATIAL=2 TEMPORAL=3 FAST_MERGE=4 FAST_SPLIT=5 FAST_MERGE_WITH_FALLBACK=6
+@enumx var"BufferAssignmentAlgorithmProto.Value" DEFAULT=0 BEST_OF_SPATIAL_TEMPORAL=1 SPATIAL=2 TEMPORAL=3 FAST_MERGE=4 FAST_SPLIT=5
+PB.reserved_fields(::Type{var"BufferAssignmentAlgorithmProto.Value".T}) = (names = ["FAST_MERGE_WITH_FALLBACK"], numbers = Union{Int,UnitRange{Int}}[6])
 
 struct BufferAssignmentAlgorithmProto
     fallback_algorithm::var"BufferAssignmentAlgorithmProto.Value".T

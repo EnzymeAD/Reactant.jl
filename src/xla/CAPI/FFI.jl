@@ -256,6 +256,7 @@ csizeof(::Type{XLA_FFI_Error_Destroy_Args}) = Csize_t(24)
     XLA_FFI_DataType_F8E4M3FNUZ = 25
     XLA_FFI_DataType_F4E2M1FN = 32
     XLA_FFI_DataType_F8E8M0FNU = 33
+    XLA_FFI_DataType_F8E5M3FNU = 37
 end
 
 struct XLA_FFI_Buffer
@@ -871,7 +872,7 @@ csizeof(::Type{XLA_FFI_Metadata_Extension}) = Csize_t(32)
 
 csizeof(::Type{XLA_FFI_Api}) = Csize_t(208)
 
-# no prototype is found for this function at c_api.h:874:20, please use with caution
+# no prototype is found for this function at c_api.h:875:20, please use with caution
 function XLA_FFI_GetApi()
     @ccall libxla.XLA_FFI_GetApi()::Ptr{XLA_FFI_Api}
 end
@@ -1195,6 +1196,8 @@ struct XLA_FFI_RecordApi
     update_memcpy_d2d::Ptr{Cvoid}
     request_stream_capture::Ptr{Cvoid}
     create_empty_command::Ptr{Cvoid}
+    create_memset::Ptr{Cvoid}
+    update_memset::Ptr{Cvoid}
 end
 
 struct XLA_FFI_RecordFrame
@@ -1227,4 +1230,4 @@ const XLA_FFI_Extension_Record = 128
 
 const XLA_FFI_Extension_Record_MajorVersion = 0
 
-const XLA_FFI_Extension_Record_MinorVersion = 5
+const XLA_FFI_Extension_Record_MinorVersion = 6

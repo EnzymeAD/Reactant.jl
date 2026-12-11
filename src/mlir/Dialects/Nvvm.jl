@@ -1041,6 +1041,51 @@ function cluster_wait(; aligned=nothing, location=Location())
 end
 
 """
+`compare_and_set`
+
+The `nvvm.compare.and.set` operation compares the packed integer elements
+of `a` and `b` using the comparison operator specified by `cmpOp`. Each
+element of the result is set to all ones if the comparison is true for the
+corresponding elements of `a` and `b`, and to zero otherwise.
+
+The operands and the result are of the same type, either `vector<4xi8>` or
+`vector<2xi16>`.
+
+The `cmpOp` attribute specifies both the comparison and whether the
+elements are treated as unsigned (`ueq`, `une`, `ugt`, `uge`, `ult`, `ule`)
+or signed (`seq`, `sne`, `sgt`, `sge`, `slt`, `sle`) integers.
+
+# Example
+```mlir
+%res = nvvm.compare.and.set <ugt> %a, %b : vector<4xi8>
+%res = nvvm.compare.and.set <slt> %a, %b : vector<2xi16>
+```
+
+[For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#comparison-and-selection-instructions-set)
+"""
+function compare_and_set(
+    a::Value, b::Value; res=nothing::Union{Nothing,IR.Type}, cmpOp, location=Location()
+)
+    op_ty_results = IR.Type[]
+    operands = Value[a, b]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[NamedAttribute("cmpOp", cmpOp),]
+    !isnothing(res) && push!(op_ty_results, res)
+
+    return create_operation(
+        "nvvm.compare.and.set",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
+    )
+end
+
+"""
 `convert_bf16x2_to_f4x2`
 
 This Op converts each of the given BF16 inputs in an bf16x2 vector to the specified fp4 type.
@@ -7184,6 +7229,91 @@ function tcgen05_ld_red(
 end
 
 """
+`tcgen05_ld_red_spcompress`
+
+The `nvvm.tcgen05.ld.red.spcompress` op models both the
+`tcgen05.ld.spcompress` and the `tcgen05.ld.red.spcompress` instructions.
+It asynchronously loads `32x32b.num` f32 elements from the Tensor Memory at
+the location specified by the 32-bit address operand `addr`, collectively
+across all threads of the warp, and compresses them in-line using the 2:4
+structured sparsity pattern: two out of every four loaded elements are
+returned in `data`, and their 2-bit indices are returned in `metadata`.
+
+The two elements kept from each group of four are selected by the row
+operation `op` (`min` or `max`). If `abs` is true, the elements are compared
+by their absolute values. NaN elements are always preserved.
+
+If the optional result `redVal` is present, the op lowers to
+`tcgen05.ld.red.spcompress`: the loaded elements are additionally reduced
+across columns in each lane with the same operation `op`, and the result is
+returned in `redVal`. If `abs` is true, the absolute values are used for the
+reduction as well. `nan` only applies to the reduction, so it requires
+`redVal`; the compression always preserves NaN elements.
+
+The repeat factor `num` is inferred from the length of `data`, and
+`metadata` must occupy `ceil(num / 32)` 32-bit registers. A single register
+may be either `i32` or `vector<1xi32>`:
+```
+|==============================================|
+| num   |  data            |  metadata         |
+|==============================================|
+| x4    |  vector<2xf32>   |  i32              |
+| x8    |  vector<4xf32>   |  i32              |
+| x16   |  vector<8xf32>   |  i32              |
+| x32   |  vector<16xf32>  |  i32              |
+| x64   |  vector<32xf32>  |  vector<2xi32>    |
+| x128  |  vector<64xf32>  |  vector<4xi32>    |
+|==============================================|
+```
+
+All the threads in the warp must specify the same value of `addr`, which
+must be the base address of the collective load operation.
+
+# Example
+```mlir
+  // tcgen05.ld.spcompress
+  %metadata, %data = nvvm.tcgen05.ld.red.spcompress max %addr abs = true
+    : i32, vector<2xf32>
+
+  // tcgen05.ld.red.spcompress
+  %metadata, %data, %redval = nvvm.tcgen05.ld.red.spcompress min %addr
+    abs = true nan = true : vector<2xi32>, vector<32xf32>, f32
+```
+
+[For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-instructions-tcgen05-ld)
+"""
+function tcgen05_ld_red_spcompress(
+    addr::Value;
+    metadata::IR.Type,
+    data::IR.Type,
+    redVal=nothing::Union{Nothing,IR.Type},
+    op,
+    abs=nothing,
+    nan=nothing,
+    location=Location(),
+)
+    op_ty_results = IR.Type[metadata, data]
+    operands = Value[addr,]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[NamedAttribute("op", op),]
+    !isnothing(redVal) && push!(op_ty_results, redVal)
+    !isnothing(abs) && push!(attributes, NamedAttribute("abs", abs))
+    !isnothing(nan) && push!(attributes, NamedAttribute("nan", nan))
+
+    return create_operation(
+        "nvvm.tcgen05.ld.red.spcompress",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=op_ty_results,
+        result_inference=false,
+    )
+end
+
+"""
 `tcgen05_mma_block_scale_decompress_b`
 
 The `tcgen05.mma.block_scale.decompress_b` operation is similar to
@@ -8011,6 +8141,86 @@ function tcgen05_wait(; kind, location=Location())
 end
 
 """
+`tensormap_query_alloc_class_large`
+
+The `nvvm.tensormap.query.alloc_class_large` operation queries whether the
+tensor allocation class of the tensor-map object at the location specified
+by `addr` has been set to `large` (see `nvvm.tensormap.replace`).
+
+- `res`: An `i1` that is `true` only if the allocation class of the
+  tensor-map object has been set to `large`.
+- `addr`: A pointer to the tensor-map object. It must be a generic, global,
+  shared::cta, or const pointer. If `in_param_space` is specified, `addr`
+  must be a generic pointer and is interpreted as referring to the
+  parameter state space.
+
+[For more information, see PTX ISA.](https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-tensormap-query-alloc-class-large)
+"""
+function tensormap_query_alloc_class_large(
+    addr::Value;
+    res=nothing::Union{Nothing,IR.Type},
+    in_param_space=nothing,
+    location=Location(),
+)
+    op_ty_results = IR.Type[]
+    operands = Value[addr,]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[]
+    !isnothing(res) && push!(op_ty_results, res)
+    !isnothing(in_param_space) &&
+        push!(attributes, NamedAttribute("in_param_space", in_param_space))
+
+    return create_operation(
+        "nvvm.tensormap.query.alloc_class_large",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
+    )
+end
+
+"""
+`tensormap_replace_alloc_class`
+
+The `nvvm.tensormap.replace.alloc_class` operation sets the tensor
+allocation class of the tensor-map object at the location specified by
+`addr` to `alloc_class`, without modifying any other field of the
+tensor-map object.
+
+- `alloc_class`: The new allocation class of the tensor-map object. It must
+  be either `small` or `large`.
+- `addr`: A pointer to the tensor-map object. It must be a global or
+  shared::cta pointer.
+
+To set the allocation class along with a new global address, use
+`nvvm.tensormap.replace` with the `global_address` field instead.
+
+[For more information, see PTX ISA.](https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-tensormap-replace)
+"""
+function tensormap_replace_alloc_class(addr::Value; alloc_class, location=Location())
+    op_ty_results = IR.Type[]
+    operands = Value[addr,]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[NamedAttribute("alloc_class", alloc_class),]
+
+    return create_operation(
+        "nvvm.tensormap.replace.alloc_class",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=op_ty_results,
+        result_inference=false,
+    )
+end
+
+"""
 `tensormap_replace`
 
 The `nvvm.tensormap.replace` replaces the specified field of the tensor-map 
@@ -8040,6 +8250,12 @@ ordinal of the `field` across the tensor which needs to be replaced and is
 required only for the `box_dim`, `global_dim`, `global_stride`, and 
 `element_stride` fields.
 
+The optional `alloc_class` modifier specifies the tensor allocation class
+of the tensor-map object to be set along with the new address and is
+supported only for the `global_address` field. When it is omitted, the
+allocation class is set to `small`. To set only the allocation class, use
+`nvvm.tensormap.replace.alloc_class`.
+
 [For more information, see PTX ISA.](https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-tensormap-replace)
 """
 function tensormap_replace(
@@ -8048,6 +8264,7 @@ function tensormap_replace(
     field,
     ord=nothing,
     new_value_attr=nothing,
+    alloc_class=nothing,
     location=Location(),
 )
     op_ty_results = IR.Type[]
@@ -8059,6 +8276,7 @@ function tensormap_replace(
     !isnothing(ord) && push!(attributes, NamedAttribute("ord", ord))
     !isnothing(new_value_attr) &&
         push!(attributes, NamedAttribute("new_value_attr", new_value_attr))
+    !isnothing(alloc_class) && push!(attributes, NamedAttribute("alloc_class", alloc_class))
 
     return create_operation(
         "nvvm.tensormap.replace",
