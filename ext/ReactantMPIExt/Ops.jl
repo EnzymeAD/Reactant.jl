@@ -27,6 +27,8 @@ function map_mpi_comm(c::MPI.Comm)
     end
 end
 
+RequestedType(buffer_type::IR.Type) = IR.Type(MLIR.API.enzymexlaCommMpiRequestedTypeGet(buffer_type))
+
 function __init__()
     MPI_OP_MAP[MPI.OP_NULL.val] = MLIR.API.ENZYMEXLA_COMM_MPI_OP_NULL
     MPI_OP_MAP[MPI.BAND.val] = MLIR.API.ENZYMEXLA_COMM_MPI_BAND
@@ -151,13 +153,13 @@ end
     )
 
     buffer_type = mlir_type(buf)
-    type_requested = MLIR.API.enzymexlaCommMpiRequestedTypeGet(buffer_type)
+    future_type = RequestedType(buffer_type)
     op = comm.mpi_isend(
         get_mlir_data(buf),
         get_mlir_data(dest),
         get_mlir_data(tag),
         IR.result(c_cast);
-        requested=type_requested,
+        requested=future_type,
         location,
     )
     future = IR.result(op)
@@ -207,13 +209,13 @@ end
     )
 
     buffer_type = mlir_type(buf)
-    type_requested = MLIR.API.enzymexlaCommMpiRequestedTypeGet(buffer_type)
+    future_type = RequestedType(buffer_type)
     op = comm.mpi_irecv(
         get_mlir_data(src),
         get_mlir_data(tag),
         IR.result(c_cast);
         buffer=mlir_type(buf),
-        requested=type_requested,
+        requested=future_type,
         location,
     )
 
