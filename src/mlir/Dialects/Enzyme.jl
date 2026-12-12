@@ -37,6 +37,12 @@ function addTo(values::Vector{Value}; location=Location())
     )
 end
 
+"""
+`affine_atomic_rmw`
+
+`ignore_denormal_mode` allows a floating-point operation to ignore the
+denormal mode, as on `llvm.atomicrmw`.
+"""
 function affine_atomic_rmw(
     value::Value,
     memref::Value,
@@ -47,6 +53,7 @@ function affine_atomic_rmw(
     map,
     alignment=nothing,
     fastmath=nothing,
+    ignore_denormal_mode=nothing,
     location=Location(),
 )
     op_ty_results = IR.Type[result,]
@@ -60,6 +67,8 @@ function affine_atomic_rmw(
     ]
     !isnothing(alignment) && push!(attributes, NamedAttribute("alignment", alignment))
     !isnothing(fastmath) && push!(attributes, NamedAttribute("fastmath", fastmath))
+    !isnothing(ignore_denormal_mode) &&
+        push!(attributes, NamedAttribute("ignore_denormal_mode", ignore_denormal_mode))
 
     return create_operation(
         "enzyme.affine_atomic_rmw",
@@ -73,6 +82,12 @@ function affine_atomic_rmw(
     )
 end
 
+"""
+`atomic_rmw`
+
+`ignore_denormal_mode` allows a floating-point operation to ignore the
+denormal mode, as on `llvm.atomicrmw`.
+"""
 function atomic_rmw(
     value::Value,
     memref::Value,
@@ -82,6 +97,7 @@ function atomic_rmw(
     ordering,
     alignment=nothing,
     fastmath=nothing,
+    ignore_denormal_mode=nothing,
     location=Location(),
 )
     op_ty_results = IR.Type[]
@@ -94,6 +110,8 @@ function atomic_rmw(
     !isnothing(result) && push!(op_ty_results, result)
     !isnothing(alignment) && push!(attributes, NamedAttribute("alignment", alignment))
     !isnothing(fastmath) && push!(attributes, NamedAttribute("fastmath", fastmath))
+    !isnothing(ignore_denormal_mode) &&
+        push!(attributes, NamedAttribute("ignore_denormal_mode", ignore_denormal_mode))
 
     return create_operation(
         "enzyme.atomic_rmw",
