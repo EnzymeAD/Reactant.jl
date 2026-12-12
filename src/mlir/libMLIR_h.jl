@@ -28003,6 +28003,18 @@ function reactantXLADeInit(lrt)
     )::Cvoid
 end
 
+function reactantXLAGetClient(lrtP)
+    @ccall Reactant_jll.libReactantExtra.reactantXLAGetClient(
+        lrtP::Ptr{Ptr{LinkableRuntime}}
+    )::Ptr{PjRtClient}
+end
+
+function reactantXLAGetDevice(lrtP)
+    @ccall Reactant_jll.libReactantExtra.reactantXLAGetDevice(
+        lrtP::Ptr{Ptr{LinkableRuntime}}
+    )::Cint
+end
+
 function reactantXLAExec(lrtP, modstr, argcnt, args, constcnt, consts)
     @ccall Reactant_jll.libReactantExtra.reactantXLAExec(
         lrtP::Ptr{Ptr{LinkableRuntime}},
