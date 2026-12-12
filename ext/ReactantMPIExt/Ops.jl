@@ -214,7 +214,6 @@ end
         get_mlir_data(src),
         get_mlir_data(tag),
         IR.result(c_cast);
-        buffer=mlir_type(buf),
         requested=future_type,
         location,
     )
