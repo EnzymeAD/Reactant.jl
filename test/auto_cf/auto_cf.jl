@@ -1,6 +1,5 @@
 using Reactant
 using Test
-Reactant.set_default_backend("cpu")
 Reactant.allowscalar(true)
 
 include("./normalization.jl")
