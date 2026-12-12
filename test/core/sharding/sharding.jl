@@ -275,6 +275,35 @@ fn_test4(x, y) = x .+ sin.(y')
     end
 end
 
+fn_sum_two(x, y) = sum(x) + sum(y)
+
+@testset "Meshes on Different Devices (#3943)" begin
+    if length(addressable_devices) ≥ 4
+        devices = Reactant.devices()
+        mesh12 = Sharding.Mesh(reshape(devices[1:2], 2), (:d,))
+        mesh34 = Sharding.Mesh(reshape(devices[3:4], 2), (:d,))
+
+        x = Reactant.TestUtils.construct_test_array(Float64, 8, 2)
+        x_ra12 = Reactant.to_rarray(x; sharding=Sharding.DimsSharding(mesh12, (2,), (:d,)))
+        x_ra34 = Reactant.to_rarray(x; sharding=Sharding.DimsSharding(mesh34, (2,), (:d,)))
+
+        # The meshes have the same axes and logical device ids, but are placed on a
+        # different set of devices
+        @test_throws "All meshes must have the same device ids" @compile fn_sum_two(
+            x_ra12, x_ra34
+        )
+
+        # Different meshes placed on the same set of devices are fine
+        mesh12_2 = Sharding.Mesh(reshape(devices[1:2], 2), (:d,))
+        y_ra12 = Reactant.to_rarray(
+            x; sharding=Sharding.DimsSharding(mesh12_2, (2,), (:d,))
+        )
+        @test @jit(fn_sum_two(x_ra12, y_ra12)) ≈ 2 * sum(x)
+    else
+        @warn "Not enough addressable devices to run sharding tests"
+    end
+end
+
 @testset "Sharding Constraint" begin
     if length(addressable_devices) ≥ 8
         mesh = Sharding.Mesh(reshape(collect(Int64, 0:7), 2, 4), ("data", "model"))
