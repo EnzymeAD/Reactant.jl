@@ -560,3 +560,32 @@ reflect_hasfield(x) = x .+ hasfield(KindOptions, :a)
     @test @jit(reflect_parentmodule(x)) ≈ [1.0 + length(string(@__MODULE__))]
     @test @jit(reflect_hasfield(x)) ≈ [2.0]
 end
+
+# Tracing compiles a method that uses `@nospecialize` once, for its widened signature, rather
+# than once per concrete argument type. A widened `Vararg` takes the jlcall ABI, a widened
+# single argument the specialized one.
+@noinline nospecialize_vararg(@nospecialize(xs...)) = sum(sum, xs)
+@noinline nospecialize_single(@nospecialize(x)) = 2 .* x
+
+function call_nospecialize(a, b)
+    return nospecialize_vararg(a, b) .+ nospecialize_vararg(b) .+ nospecialize_single(a) .+
+           nospecialize_single(b)
+end
+
+# The number of modules `call_with_reactant` compiled for `f` itself.
+function modules_compiled_for(f)
+    definition = Regex("define [^\\n]*@\\w+_$(nameof(f))_\\d+\\(")
+    return count(
+        mod -> occursin(definition, first(mod)), values(Reactant.call_with_reactant_cache)
+    )
+end
+
+@testset "@nospecialize is honored while tracing" begin
+    a = Reactant.to_rarray([1.0, 2.0])
+    b = Reactant.to_rarray(Float32[3, 4])
+    @test @jit(call_nospecialize(a, b)) ≈ [25.0, 29.0]
+
+    # Each is called with two different argument types
+    @test modules_compiled_for(nospecialize_vararg) == 1
+    @test modules_compiled_for(nospecialize_single) == 1
+end
