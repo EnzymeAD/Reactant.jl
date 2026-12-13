@@ -516,3 +516,76 @@ end
 function has_quantized_types_or_ops(mod::MLIR.IR.Module)::Bool
     return has_quantized_types_or_ops(MLIR.IR.Operation(mod))
 end
+
+function _chlo_broadcast_to_stablehlo_ctor(op_name::AbstractString)
+    op_name == "chlo.broadcast_add" && return MLIR.Dialects.stablehlo.add
+    op_name == "chlo.broadcast_subtract" && return MLIR.Dialects.stablehlo.subtract
+    op_name == "chlo.broadcast_multiply" && return MLIR.Dialects.stablehlo.multiply
+    op_name == "chlo.broadcast_divide" && return MLIR.Dialects.stablehlo.divide
+    return nothing
+end
+
+function _lower_chlo_broadcast_ops!(op::MLIR.IR.Operation)
+    for region in op
+        for block in region
+            ops_to_rewrite = MLIR.IR.Operation[]
+            for inner_op in block
+                if _chlo_broadcast_to_stablehlo_ctor(MLIR.IR.name(inner_op)) !== nothing
+                    push!(ops_to_rewrite, inner_op)
+                else
+                    _lower_chlo_broadcast_ops!(inner_op)
+                end
+            end
+            for chlo_op in ops_to_rewrite
+                lhs = MLIR.IR.operand(chlo_op, 1)
+                rhs = MLIR.IR.operand(chlo_op, 2)
+                res = MLIR.IR.result(chlo_op, 1)
+                lhs_ty = MLIR.IR.type(lhs)
+                rhs_ty = MLIR.IR.type(rhs)
+                res_ty = MLIR.IR.type(res)
+                lhs_ty == res_ty || continue
+                attr = MLIR.IR.getattr(chlo_op, "broadcast_dimensions")
+                bcast_dims = if attr !== nothing
+                    Int64[MLIR.API.mlirDenseI64ArrayGetElement(attr, i - 1) for i in 1:length(attr)]
+                elseif ndims(rhs_ty) == 0
+                    Int64[]
+                elseif rhs_ty == res_ty
+                    collect(Int64, 0:(ndims(res_ty) - 1))
+                else
+                    continue
+                end
+                loc = MLIR.IR.location(chlo_op)
+                bcast_op = MLIR.Dialects.stablehlo.broadcast_in_dim(
+                    rhs;
+                    result_0=res_ty,
+                    broadcast_dimensions=MLIR.IR.DenseArrayAttribute(bcast_dims),
+                    location=loc,
+                )
+                ctor = _chlo_broadcast_to_stablehlo_ctor(MLIR.IR.name(chlo_op))
+                bin_op = ctor(
+                    lhs, MLIR.IR.result(bcast_op, 1); result=res_ty, location=loc
+                )
+                MLIR.IR.insert_before!(block, chlo_op, bcast_op)
+                MLIR.IR.insert_before!(block, chlo_op, bin_op)
+                MLIR.API.mlirValueReplaceAllUsesOfWith(res, MLIR.IR.result(bin_op, 1))
+                MLIR.API.mlirOperationDestroy(MLIR.IR.rmfromparent!(chlo_op))
+            end
+        end
+    end
+    return nothing
+end
+
+function legalize_stablehlo_quant!(mod::MLIR.IR.Module)
+    run_pass_pipeline!(
+        mod,
+        "func.func(stablehlo-legalize-qdq-to-quantized-op),func.func(stablehlo-legalize-quant-to-math)",
+        "stablehlo_quant_to_math",
+    )
+    _lower_chlo_broadcast_ops!(MLIR.IR.Operation(mod))
+    run_pass_pipeline!(
+        mod,
+        "func.func(chlo-legalize-to-stablehlo),canonicalize",
+        "stablehlo_quant_legalization",
+    )
+    return mod
+end

@@ -511,6 +511,13 @@ Base.@nospecializeinfer function compile_mlir!(
 
     legal_to_run_shardy_passes = is_all
 
+    # Legalize StableHLO quantized ops and types before HLO optimization/AD passes
+    # so transpose propagation and dot_transpose do not violate quant invariants
+    # (e.g., per-axis dims or rhs-only hybrid dot_general).
+    if has_quantized_types_or_ops(mod)
+        legalize_stablehlo_quant!(mod)
+    end
+
     # Raise any triton kernel that might exist as a custom call
     # We will lower them back later on, but having the full triton IR enables
     # optimizations / differentiation, so we unconditionally do it
@@ -844,9 +851,7 @@ Base.@nospecializeinfer function compile_mlir!(
     # Legalize StableHLO quantized ops and types before padding/Shardy/XLA compilation,
     # including when optimization_passes === :none so unlowered `!quant.*` never reaches XLA.
     if has_quantized_types_or_ops(mod)
-        run_pass_pipeline!(
-            mod, STABLEHLO_QUANT_LEGALIZATION_PASSES, "stablehlo_quant_legalization"
-        )
+        legalize_stablehlo_quant!(mod)
     end
 
     # Now we resolve paddings if `optimize_then_pad`
