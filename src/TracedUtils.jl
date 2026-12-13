@@ -1009,7 +1009,7 @@ Base.@nospecializeinfer function finalize_mlir_fn(
                         sharding.mesh.axis_names,
                         size(sharding.mesh),
                     )
-                    haskey(mesh_cache, key) || @opcall(mesh(sharding.mesh))
+                    @opcall(mesh(sharding.mesh))
                     (; sym_name, mesh_attr) = mesh_cache[key]
                     attr, dialect = Reactant.Sharding.get_tensor_sharding_attribute(
                         sharding, ctx, sym_name, mesh_attr, size(arg)
