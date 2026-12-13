@@ -1026,8 +1026,8 @@ end
 
 @noinline function convolution(
     result_size::Vector{Int64},
-    lhs::TracedRArray{T,N},
-    rhs::TracedRArray{T,N};
+    lhs::TracedRArray{T1,N},
+    rhs::TracedRArray{T2,N};
     input_batch_dim::Int64,
     input_feature_dim::Int64,
     input_spatial_dims::Vector{Int64},
@@ -1044,8 +1044,9 @@ end
     lhs_dilation::Union{Vector{Int64},Nothing}=nothing,
     rhs_dilation::Union{Vector{Int64},Nothing}=nothing,
     precision_config=Reactant.CONVOLUTION_PRECISION[],
+    output_type::Union{Nothing,MLIR.IR.Type,Core.Type}=nothing,
     location=mlir_stacktrace("convolution", @__FILE__, @__LINE__),
-) where {T,N}
+) where {T1,T2,N}
     num_spatial_dims = N - 2
     @assert length(input_spatial_dims) == num_spatial_dims
     @assert length(kernel_spatial_dims) == num_spatial_dims
@@ -1077,12 +1078,17 @@ end
         @assert precision_config isa Union{Tuple,Vector}
         @assert length(precision_config) == 2
         @assert all(Base.Fix2(isa, Reactant.PrecisionConfig.T), precision_config)
+        precision_config = MLIR.IR.Attribute([
+            MLIR.IR.Attribute(precision_config[1]), MLIR.IR.Attribute(precision_config[2])
+        ])
     end
+
+    resT, result_eltype, _ = _resolve_quant_output_type(lhs, rhs, output_type)
 
     conv = MLIR.Dialects.stablehlo.convolution(
         lhs.mlir_data,
         rhs.mlir_data;
-        result_0=MLIR.IR.TensorType(result_size, MLIR.IR.Type(T)),
+        result_0=MLIR.IR.TensorType(result_size, result_eltype),
         window_strides,
         padding=MLIR.IR.DenseElementsAttribute(padding'),
         dimension_numbers,
@@ -1090,13 +1096,11 @@ end
         rhs_dilation,
         feature_group_count,
         batch_group_count,
-        precision_config=MLIR.IR.Attribute([
-            MLIR.IR.Attribute(precision_config[1]), MLIR.IR.Attribute(precision_config[2])
-        ]),
+        precision_config,
         location,
     )
 
-    return TracedRArray{T,N}((), MLIR.IR.result(conv), result_size)
+    return TracedRArray{resT,N}((), MLIR.IR.result(conv), result_size)
 end
 
 Base.@nospecializeinfer @noinline function dot_general(
@@ -1106,6 +1110,7 @@ Base.@nospecializeinfer @noinline function dot_general(
     batching_dimensions=(Int[], Int[]),
     precision_config=Reactant.DOT_GENERAL_PRECISION[],
     algorithm=Reactant.DOT_GENERAL_ALGORITHM[],
+    output_type::Union{Nothing,MLIR.IR.Type,Core.Type}=nothing,
     location=mlir_stacktrace("dot_general", @__FILE__, @__LINE__),
 ) where {T1,T2}
     # C1 + C2
@@ -1144,9 +1149,13 @@ Base.@nospecializeinfer @noinline function dot_general(
         @assert all(Base.Fix2(isa, Reactant.PrecisionConfig.T), precision_config)
     end
 
-    resT = promote_type(T1, T2)
+    resT, result_eltype, is_quant = _resolve_quant_output_type(lhs, rhs, output_type)
 
-    if algorithm isa Reactant.DotGeneralAlgorithmPreset.T
+    if is_quant
+        if algorithm isa Reactant.DotGeneralAlgorithmPreset.T
+            algorithm = nothing
+        end
+    elseif algorithm isa Reactant.DotGeneralAlgorithmPreset.T
         lhs_eltype = Reactant.supported_lhs_eltype(algorithm)
         @assert T1 <: lhs_eltype "$(T1) is not a subtype of $(lhs_eltype)"
         @assert T2 <: lhs_eltype "$(T2) is not a subtype of $(lhs_eltype)"
@@ -1217,7 +1226,7 @@ Base.@nospecializeinfer @noinline function dot_general(
             lhs.mlir_data,
             rhs.mlir_data,
             MLIR.IR.Value[];
-            result_0=mlir_type(TracedRArray{resT,length(ressize)}, ressize),
+            result_0=MLIR.IR.TensorType(collect(Int, ressize), result_eltype),
             dot_dimension_numbers,
             precision_config,
             algorithm,
@@ -4846,6 +4855,635 @@ end
         )
     end
     return dq, dk, dv, dbias
+end
+
+# quantization ops
+function _quant_carrier_type(quant_type::MLIR.IR.Type)
+    @assert MLIR.IR.isquantized(quant_type) "expected a quantized type, got $quant_type"
+    bw = MLIR.IR.bitwidth(MLIR.IR.storage_type(quant_type))
+    signed = MLIR.IR.issigned(quant_type)
+    if bw <= 8
+        return signed ? Int8 : UInt8
+    elseif bw <= 16
+        return signed ? Int16 : UInt16
+    elseif bw <= 32
+        return signed ? Int32 : UInt32
+    elseif bw <= 64
+        return signed ? Int64 : UInt64
+    else
+        throw(ArgumentError("Unsupported quantized storage bitwidth: $bw"))
+    end
+end
+
+function _resolve_quant_output_type(
+    lhs::TracedRArray{T1},
+    rhs::TracedRArray{T2},
+    output_type::Union{Nothing,MLIR.IR.Type,Core.Type},
+) where {T1,T2}
+    lhs_eltype = MLIR.IR.eltype(MLIR.IR.type(lhs.mlir_data))
+    rhs_eltype = MLIR.IR.eltype(MLIR.IR.type(rhs.mlir_data))
+    lhs_q = MLIR.IR.isquantized(lhs_eltype)
+    rhs_q = MLIR.IR.isquantized(rhs_eltype)
+
+    if output_type === nothing
+        if !lhs_q && !rhs_q
+            resT = promote_type(T1, T2)
+            return resT, MLIR.IR.Type(resT), false
+        elseif !lhs_q && rhs_q
+            resT = if T1 <: AbstractFloat
+                T1
+            else
+                MLIR.IR.julia_type(MLIR.IR.expressed_type(rhs_eltype))
+            end
+            return resT, MLIR.IR.Type(resT), true
+        else
+            throw(
+                ArgumentError(
+                    "output_type must be specified as a quantized MLIR.IR.Type when lhs is quantized",
+                ),
+            )
+        end
+    elseif output_type isa Core.Type
+        return output_type, MLIR.IR.Type(output_type), lhs_q || rhs_q
+    else
+        if MLIR.IR.isquantized(output_type)
+            return _quant_carrier_type(output_type), output_type, true
+        else
+            return MLIR.IR.julia_type(output_type), output_type, lhs_q || rhs_q
+        end
+    end
+end
+
+function _normalize_per_axis_params(scale, zero_point, axis_len::Int)
+    scales_vec = if scale isa Real
+        Base.fill(Float64(scale), axis_len)
+    elseif scale isa AbstractVector{<:Real}
+        @assert length(scale) == axis_len "expected $(axis_len) scales along axis, got $(length(scale))"
+        Float64[Float64(s) for s in scale]
+    else
+        throw(
+            ArgumentError(
+                "scale must be a Real or AbstractVector{<:Real}, got $(typeof(scale))"
+            ),
+        )
+    end
+    zps_vec = if zero_point isa Integer
+        Base.fill(Int64(zero_point), axis_len)
+    elseif zero_point isa AbstractVector{<:Integer}
+        @assert length(zero_point) == axis_len "expected $(axis_len) zero_points along axis, got $(length(zero_point))"
+        Int64[Int64(zp) for zp in zero_point]
+    else
+        throw(
+            ArgumentError(
+                "zero_point must be an Integer or AbstractVector{<:Integer}, got $(typeof(zero_point))",
+            ),
+        )
+    end
+    return scales_vec, zps_vec
+end
+
+function _build_uniform_quant_type(;
+    scale::Union{Real,AbstractVector{<:Real}},
+    zero_point::Union{Integer,AbstractVector{<:Integer}}=0,
+    bits::Int=8,
+    signed::Bool=true,
+    axis::Union{Nothing,Int}=nothing,
+    axis_size::Union{Nothing,Int}=nothing,
+    expressed_type::Core.Type=Float32,
+)
+    @assert bits > 0 "bits must be positive, got $bits"
+    storage_ty = MLIR.IR.IntegerType(bits; signed=signed ? nothing : false)
+    exp_ty = MLIR.IR.Type(expressed_type)
+    if axis === nothing
+        @assert scale isa Real "per-tensor quantization requires scalar scale, got $(typeof(scale))"
+        @assert zero_point isa Integer "per-tensor quantization requires scalar zero_point, got $(typeof(zero_point))"
+        @assert scale > 0 "quantization scale must be positive, got $scale"
+        return MLIR.IR.UniformQuantizedType(storage_ty, exp_ty, scale, zero_point; signed)
+    else
+        n_ch = axis_size === nothing ? length(scale) : axis_size
+        scales_vec, zps_vec = _normalize_per_axis_params(scale, zero_point, n_ch)
+        @assert all(>(0), scales_vec) "all quantization scales must be positive"
+        return MLIR.IR.UniformQuantizedPerAxisType(
+            storage_ty, exp_ty, scales_vec, zps_vec, axis; signed
+        )
+    end
+end
+
+"""
+    uniform_quantize(x::TracedRArray{T,N}, quant_type::MLIR.IR.Type; location=...)
+
+Quantizes `x` to the MLIR Quant dialect element type `quant_type` using
+`stablehlo.uniform_quantize`. If `x` is unquantized and its element type differs from
+`MLIR.IR.expressed_type(quant_type)` (for instance `Float16`/`BFloat16` with `f32`
+expressed type), `x` is converted to the expressed type first.
+"""
+@noinline function uniform_quantize(
+    x::TracedRArray{T,N},
+    quant_type::MLIR.IR.Type;
+    location=mlir_stacktrace("uniform_quantize", @__FILE__, @__LINE__),
+) where {T,N}
+    @assert MLIR.IR.isquantized(quant_type) "expected a quantized MLIR type, got $quant_type"
+    x_eltype = MLIR.IR.eltype(MLIR.IR.type(x.mlir_data))
+    if !MLIR.IR.isquantized(x_eltype)
+        exp_jl = MLIR.IR.julia_type(MLIR.IR.expressed_type(quant_type))
+        if T !== exp_jl
+            x = convert(TracedRArray{exp_jl,N}, x; location)
+        end
+    end
+    carrierT = _quant_carrier_type(quant_type)
+    res_ty = MLIR.IR.TensorType(collect(Int, size(x)), quant_type)
+    res = MLIR.IR.result(
+        stablehlo.uniform_quantize(x.mlir_data; result=res_ty, location), 1
+    )
+    return TracedRArray{carrierT,N}((), res, size(x))
+end
+
+"""
+    uniform_quantize(
+        x::TracedRArray{T,N};
+        scale,
+        zero_point=0,
+        bits::Int=8,
+        signed::Bool=true,
+        axis::Union{Nothing,Int}=nothing,
+        expressed_type::Core.Type=Float32,
+        location=...,
+    )
+
+Convenience wrapper that builds a `UniformQuantizedType` (`axis === nothing`) or
+`UniformQuantizedPerAxisType` (`axis isa Int`, 1-indexed) and emits
+`stablehlo.uniform_quantize`.
+"""
+@noinline function uniform_quantize(
+    x::TracedRArray{T,N};
+    scale::Union{Real,AbstractVector{<:Real}},
+    zero_point::Union{Integer,AbstractVector{<:Integer}}=0,
+    bits::Int=8,
+    signed::Bool=true,
+    axis::Union{Nothing,Int}=nothing,
+    expressed_type::Core.Type=Float32,
+    location=mlir_stacktrace("uniform_quantize", @__FILE__, @__LINE__),
+) where {T,N}
+    if axis !== nothing
+        @assert 1 <= axis <= N "axis ($axis) must be in 1:$N"
+    end
+    quant_type = _build_uniform_quant_type(;
+        scale,
+        zero_point,
+        bits,
+        signed,
+        axis,
+        axis_size=axis === nothing ? nothing : size(x, axis),
+        expressed_type,
+    )
+    return uniform_quantize(x, quant_type; location)
+end
+
+"""
+    uniform_dequantize(x::TracedRArray{T,N}; result_type=nothing, location=...)
+
+Dequantizes a quantized `TracedRArray` via `stablehlo.uniform_dequantize`, optionally
+converting to `result_type`.
+"""
+@noinline function uniform_dequantize(
+    x::TracedRArray{T,N};
+    result_type::Union{Nothing,Core.Type}=nothing,
+    location=mlir_stacktrace("uniform_dequantize", @__FILE__, @__LINE__),
+) where {T,N}
+    q_eltype = MLIR.IR.eltype(MLIR.IR.type(x.mlir_data))
+    @assert MLIR.IR.isquantized(q_eltype) "expected a quantized TracedRArray, got element type $q_eltype"
+    exp_mlir_ty = MLIR.IR.expressed_type(q_eltype)
+    exp_jl = MLIR.IR.julia_type(exp_mlir_ty)
+    res_ty = MLIR.IR.TensorType(collect(Int, size(x)), exp_mlir_ty)
+    res = MLIR.IR.result(
+        stablehlo.uniform_dequantize(x.mlir_data; result=res_ty, location), 1
+    )
+    out = TracedRArray{exp_jl,N}((), res, size(x))
+    if result_type !== nothing && result_type !== exp_jl
+        return convert(TracedRArray{result_type,N}, out; location)
+    end
+    return out
+end
+
+"""
+    fake_quantize(
+        x::TracedRArray{T,N};
+        scale,
+        zero_point=0,
+        bits::Int=8,
+        signed::Bool=true,
+        axis::Union{Nothing,Int}=nothing,
+        ste::Bool=true,
+        location=...,
+    )
+
+Simulates uniform quantization with clamping to `[qmin_f, qmax_f]` and optional
+Clipped Straight-Through Estimator (`ste=true`) gradients via `ignore_derivatives`.
+"""
+@noinline function fake_quantize(
+    x::TracedRArray{T,N};
+    scale::Union{Real,AbstractVector{<:Real}},
+    zero_point::Union{Integer,AbstractVector{<:Integer}}=0,
+    bits::Int=8,
+    signed::Bool=true,
+    axis::Union{Nothing,Int}=nothing,
+    ste::Bool=true,
+    location=mlir_stacktrace("fake_quantize", @__FILE__, @__LINE__),
+) where {T,N}
+    qmin = MLIR.IR.default_quant_min(signed, bits)
+    qmax = MLIR.IR.default_quant_max(signed, bits)
+    x_shape = collect(Int, size(x))
+
+    # Broadcast clamp bounds to x's shape so Enzyme's stablehlo.clamp derivative
+    # emits same-shape stablehlo.compare operands.
+    qmin_arr, qmax_arr = if axis === nothing
+        @assert scale isa Real "per-tensor fake_quantize requires scalar scale"
+        @assert zero_point isa Integer "per-tensor fake_quantize requires scalar zero_point"
+        @assert scale > 0 "quantization scale must be positive, got $scale"
+        qmin_f = T((qmin - zero_point) * scale)
+        qmax_f = T((qmax - zero_point) * scale)
+        (fill(qmin_f, x_shape; location), fill(qmax_f, x_shape; location))
+    else
+        @assert 1 <= axis <= N "axis ($axis) must be in 1:$N"
+        scales_vec, zps_vec = _normalize_per_axis_params(scale, zero_point, size(x, axis))
+        @assert all(>(0), scales_vec) "all quantization scales must be positive"
+        qmin_vals = T[(qmin - zps_vec[i]) * scales_vec[i] for i in eachindex(scales_vec)]
+        qmax_vals = T[(qmax - zps_vec[i]) * scales_vec[i] for i in eachindex(scales_vec)]
+        (
+            broadcast_in_dim(constant(qmin_vals; location), [axis], x_shape; location),
+            broadcast_in_dim(constant(qmax_vals; location), [axis], x_shape; location),
+        )
+    end
+
+    x_c = clamp(qmin_arr, x, qmax_arr; location)
+    # stablehlo-legalize-quant-to-math requires f32 expressed_type for uniform_quantize
+    q = uniform_quantize(
+        x_c; scale, zero_point, bits, signed, axis, expressed_type=Float32, location
+    )
+    x_q = uniform_dequantize(q; result_type=T, location)
+    if ste
+        return add(x_c, ignore_derivatives(subtract(x_q, x_c; location); location); location)
+    end
+    return x_q
+end
+
+function _broadcast_group_param(
+    param::TracedRArray{PT,PN},
+    x_shape::Vector{Int},
+    axis::Int,
+    group_size::Int,
+    n_groups::Int,
+    target_eltype::Core.Type;
+    location,
+) where {PT,PN}
+    N = length(x_shape)
+    grouped_shape = Int[
+        x_shape[1:(axis - 1)]..., group_size, n_groups, x_shape[(axis + 1):end]...
+    ]
+    p = PT === target_eltype ? param : convert(TracedRArray{target_eltype,PN}, param; location)
+    if PN == N
+        @assert size(p, axis) == n_groups "expected group param dim $axis to be $n_groups, got $(size(p, axis))"
+        for d in 1:N
+            d == axis && continue
+            @assert size(p, d) == x_shape[d] "expected group param dim $d to be $(x_shape[d]), got $(size(p, d))"
+        end
+        bcast_dims = Int[1:(axis - 1)..., (axis + 1):(N + 1)...]
+        return broadcast_in_dim(p, bcast_dims, grouped_shape; location)
+    elseif PN == N + 1
+        @assert size(p, axis) == 1 "expected group param dim $axis to be 1, got $(size(p, axis))"
+        @assert size(p, axis + 1) == n_groups "expected group param dim $(axis + 1) to be $n_groups, got $(size(p, axis + 1))"
+        return broadcast_in_dim(p, collect(1:(N + 1)), grouped_shape; location)
+    else
+        throw(
+            ArgumentError(
+                "group parameter must have rank $N or $(N + 1), got rank $PN"
+            ),
+        )
+    end
+end
+
+"""
+    group_quantize(
+        x::TracedRArray{T,N},
+        scale::TracedRArray,
+        zero_point::Union{Nothing,TracedRArray};
+        axis::Int,
+        group_size::Int,
+        bits::Int=4,
+        signed::Bool=true,
+        location=...,
+    )
+
+Quantizes `x` along `axis` in contiguous groups of `group_size` elements, returning an
+integer storage `TracedRArray` (`Int8` for signed/4-bit, `UInt8` for unsigned 8-bit)
+clamped to `[qmin, qmax]` and rounded to nearest even.
+"""
+@noinline function group_quantize(
+    x::TracedRArray{T,N},
+    scale::TracedRArray,
+    zero_point::Union{Nothing,TracedRArray};
+    axis::Int,
+    group_size::Int,
+    bits::Int=4,
+    signed::Bool=true,
+    location=mlir_stacktrace("group_quantize", @__FILE__, @__LINE__),
+) where {T,N}
+    @assert 1 <= axis <= N "axis ($axis) must be in 1:$N"
+    @assert group_size >= 1 "group_size must be >= 1, got $group_size"
+    @assert 1 <= bits <= 8 "bits must be in 1:8 for byte storage, got $bits"
+    x_shape = collect(Int, size(x))
+    @assert x_shape[axis] % group_size == 0 "dimension $axis of size $(x_shape[axis]) must be divisible by group_size=$group_size"
+
+    n_groups = div(x_shape[axis], group_size)
+    grouped_shape = Int[
+        x_shape[1:(axis - 1)]..., group_size, n_groups, x_shape[(axis + 1):end]...
+    ]
+
+    x_g = reshape(x, grouped_shape; location)
+    scale_b = _broadcast_group_param(scale, x_shape, axis, group_size, n_groups, T; location)
+    scaled = divide(x_g, scale_b; location)
+    if zero_point !== nothing
+        zp_b = _broadcast_group_param(
+            zero_point, x_shape, axis, group_size, n_groups, T; location
+        )
+        scaled = add(scaled, zp_b; location)
+    end
+    rounded = round_nearest_even(scaled; location)
+    qmin = T(MLIR.IR.default_quant_min(signed, bits))
+    qmax = T(MLIR.IR.default_quant_max(signed, bits))
+    clamped = clamp(
+        fill(qmin, grouped_shape; location),
+        rounded,
+        fill(qmax, grouped_shape; location);
+        location,
+    )
+    q_flat = reshape(clamped, x_shape; location)
+    storageT = (bits == 8 && !signed) ? UInt8 : Int8
+    return convert(TracedRArray{storageT,N}, q_flat; location)
+end
+
+"""
+    group_dequantize(
+        q::TracedRArray{<:Integer,N},
+        scale::TracedRArray,
+        zero_point::Union{Nothing,TracedRArray};
+        axis::Int,
+        group_size::Int,
+        output_type::Core.Type=Float32,
+        location=...,
+    )
+
+Dequantizes a group-quantized integer `TracedRArray` along `axis` with group size
+`group_size` to `output_type`.
+"""
+@noinline function group_dequantize(
+    q::TracedRArray{<:Integer,N},
+    scale::TracedRArray,
+    zero_point::Union{Nothing,TracedRArray};
+    axis::Int,
+    group_size::Int,
+    output_type::Core.Type=Float32,
+    location=mlir_stacktrace("group_dequantize", @__FILE__, @__LINE__),
+) where {N}
+    @assert 1 <= axis <= N "axis ($axis) must be in 1:$N"
+    @assert group_size >= 1 "group_size must be >= 1, got $group_size"
+    q_shape = collect(Int, size(q))
+    @assert q_shape[axis] % group_size == 0 "dimension $axis of size $(q_shape[axis]) must be divisible by group_size=$group_size"
+
+    n_groups = div(q_shape[axis], group_size)
+    grouped_shape = Int[
+        q_shape[1:(axis - 1)]..., group_size, n_groups, q_shape[(axis + 1):end]...
+    ]
+
+    q_f = convert(TracedRArray{output_type,N}, q; location)
+    q_g = reshape(q_f, grouped_shape; location)
+    if zero_point !== nothing
+        zp_b = _broadcast_group_param(
+            zero_point, q_shape, axis, group_size, n_groups, output_type; location
+        )
+        q_g = subtract(q_g, zp_b; location)
+    end
+    scale_b = _broadcast_group_param(
+        scale, q_shape, axis, group_size, n_groups, output_type; location
+    )
+    deq_g = multiply(q_g, scale_b; location)
+    return reshape(deq_g, q_shape; location)
+end
+
+"""
+    quantized_dot_general(
+        lhs::TracedRArray,
+        rhs::TracedRArray;
+        contracting_dimensions,
+        batching_dimensions=(Int[], Int[]),
+        ...
+    )
+
+Unified quantized `dot_general` supporting:
+- Weight-only / hybrid per-tensor and per-axis INT8/INT4 (pre-quantized `rhs` or via `rhs_scale`)
+- Full-quantized W8A8 / W4A4 (`lhs`, `rhs`, and quantized `output_type` or `output_scale`)
+- Group-wise / sub-channel INT4 & INT8 weight-only matmul (`group_size` + `TracedRArray` `rhs_scale`)
+"""
+@noinline function quantized_dot_general(
+    @nospecialize(lhs::TracedRArray{T1}),
+    @nospecialize(rhs::TracedRArray{T2});
+    contracting_dimensions,
+    batching_dimensions=(Int[], Int[]),
+    lhs_scale::Union{Nothing,Real,AbstractVector{<:Real},TracedRArray}=nothing,
+    lhs_zero_point::Union{Nothing,Integer,AbstractVector{<:Integer},TracedRArray}=nothing,
+    lhs_bits::Int=8,
+    lhs_signed::Bool=true,
+    lhs_axis::Union{Nothing,Int}=nothing,
+    rhs_scale::Union{Nothing,Real,AbstractVector{<:Real},TracedRArray}=nothing,
+    rhs_zero_point::Union{Nothing,Integer,AbstractVector{<:Integer},TracedRArray}=nothing,
+    rhs_bits::Int=8,
+    rhs_signed::Bool=true,
+    rhs_axis::Union{Nothing,Int}=nothing,
+    group_size::Union{Nothing,Int}=nothing,
+    axis::Union{Nothing,Int}=nothing,
+    output_type::Union{Nothing,MLIR.IR.Type,Core.Type}=nothing,
+    output_scale::Union{Nothing,Real,AbstractVector{<:Real}}=nothing,
+    output_zero_point::Union{Nothing,Integer,AbstractVector{<:Integer}}=0,
+    output_bits::Int=8,
+    output_signed::Bool=true,
+    output_axis::Union{Nothing,Int}=nothing,
+    dequantize_output::Bool=false,
+    precision_config=Reactant.DOT_GENERAL_PRECISION[],
+    algorithm=Reactant.DOT_GENERAL_ALGORITHM[],
+    expressed_type::Core.Type=Float32,
+    location=mlir_stacktrace("quantized_dot_general", @__FILE__, @__LINE__),
+) where {T1,T2}
+    lhs_is_q = MLIR.IR.isquantized(MLIR.IR.eltype(MLIR.IR.type(lhs.mlir_data)))
+    rhs_is_q = MLIR.IR.isquantized(MLIR.IR.eltype(MLIR.IR.type(rhs.mlir_data)))
+
+    if !rhs_is_q && T2 <: Integer && rhs_scale isa TracedRArray
+        @assert group_size !== nothing "group_size must be provided for group-wise quantized rhs"
+        grp_axis = if axis !== nothing
+            axis
+        elseif rhs_axis !== nothing
+            rhs_axis
+        elseif length(contracting_dimensions[2]) == 1
+            contracting_dimensions[2][1]
+        else
+            throw(ArgumentError("axis must be specified for group-wise quantized rhs"))
+        end
+        deq_T = T1 <: AbstractFloat ? T1 : expressed_type
+        rhs = group_dequantize(
+            rhs,
+            rhs_scale,
+            rhs_zero_point;
+            axis=grp_axis,
+            group_size,
+            output_type=deq_T,
+            location,
+        )
+    elseif !rhs_is_q && rhs_scale !== nothing
+        rhs_zp = rhs_zero_point === nothing ? 0 : rhs_zero_point
+        rhs = uniform_quantize(
+            rhs;
+            scale=rhs_scale,
+            zero_point=rhs_zp,
+            bits=rhs_bits,
+            signed=rhs_signed,
+            axis=rhs_axis,
+            expressed_type,
+            location,
+        )
+    end
+
+    if !lhs_is_q && T1 <: Integer && lhs_scale isa TracedRArray
+        @assert group_size !== nothing "group_size must be provided for group-wise quantized lhs"
+        grp_axis = if lhs_axis !== nothing
+            lhs_axis
+        elseif axis !== nothing
+            axis
+        elseif length(contracting_dimensions[1]) == 1
+            contracting_dimensions[1][1]
+        else
+            throw(ArgumentError("lhs_axis must be specified for group-wise quantized lhs"))
+        end
+        deq_T = T2 <: AbstractFloat ? T2 : expressed_type
+        lhs = group_dequantize(
+            lhs,
+            lhs_scale,
+            lhs_zero_point;
+            axis=grp_axis,
+            group_size,
+            output_type=deq_T,
+            location,
+        )
+    elseif !lhs_is_q && lhs_scale !== nothing
+        lhs_zp = lhs_zero_point === nothing ? 0 : lhs_zero_point
+        lhs = uniform_quantize(
+            lhs;
+            scale=lhs_scale,
+            zero_point=lhs_zp,
+            bits=lhs_bits,
+            signed=lhs_signed,
+            axis=lhs_axis,
+            expressed_type,
+            location,
+        )
+    end
+
+    if output_type === nothing && output_scale !== nothing
+        out_axis_size = if output_axis === nothing
+            nothing
+        else
+            lhs_res_dims = setdiff(
+                1:ndims(lhs), batching_dimensions[1], contracting_dimensions[1]
+            )
+            rhs_res_dims = setdiff(
+                1:ndims(rhs), batching_dimensions[2], contracting_dimensions[2]
+            )
+            ressize = vcat(
+                size.(Ref(lhs), batching_dimensions[1]),
+                size.(Ref(lhs), lhs_res_dims),
+                size.(Ref(rhs), rhs_res_dims),
+            )
+            ressize[output_axis]
+        end
+        output_type = _build_uniform_quant_type(;
+            scale=output_scale,
+            zero_point=output_zero_point,
+            bits=output_bits,
+            signed=output_signed,
+            axis=output_axis,
+            axis_size=out_axis_size,
+            expressed_type,
+        )
+    end
+
+    res = dot_general(
+        lhs,
+        rhs;
+        contracting_dimensions,
+        batching_dimensions,
+        precision_config,
+        algorithm,
+        output_type,
+        location,
+    )
+    if dequantize_output && MLIR.IR.isquantized(MLIR.IR.eltype(MLIR.IR.type(res.mlir_data)))
+        return uniform_dequantize(res; result_type=expressed_type, location)
+    end
+    return res
+end
+
+"""
+    quantized_matmul(lhs::TracedRArray, rhs::TracedRArray; ...)
+
+Matrix multiplication wrapper over [`quantized_dot_general`](@ref) supporting 2D
+`(M, K) * (K, N)` (and `(M, K) * (K,)`) as well as batched `(M, K, B...) * (K, N, B...)`.
+"""
+@noinline function quantized_matmul(
+    @nospecialize(lhs::TracedRArray{T1,N1}),
+    @nospecialize(rhs::TracedRArray{T2,N2});
+    axis::Union{Nothing,Int}=nothing,
+    location=mlir_stacktrace("quantized_matmul", @__FILE__, @__LINE__),
+    kwargs...,
+) where {T1,T2,N1,N2}
+    @assert N1 >= 2 "quantized_matmul requires ndims(lhs) >= 2, got $N1"
+    @assert (N2 == 1 && N1 == 2) || N2 == N1 "incompatible ranks for quantized_matmul: $N1 and $N2"
+
+    contracting_dimensions = ([2], [1])
+    batching_dimensions = if N1 >= 3
+        bdims = collect(3:N1)
+        (bdims, bdims)
+    else
+        (Int[], Int[])
+    end
+
+    res = quantized_dot_general(
+        lhs,
+        rhs;
+        contracting_dimensions,
+        batching_dimensions,
+        axis=axis === nothing ? 1 : axis,
+        location,
+        kwargs...,
+    )
+
+    if N1 >= 3
+        n_batch = N1 - 2
+        perm = vcat([n_batch + 1, n_batch + 2], collect(1:n_batch))
+        res_eltype = MLIR.IR.eltype(MLIR.IR.type(res.mlir_data))
+        if MLIR.IR.isquantized(res_eltype)
+            @assert MLIR.IR.isuniformquantized(res_eltype) "batched quantized_matmul with quantized per-axis output requires dequantize_output=true"
+            rsize = permute!(collect(Int64, size(res)), perm)
+            t_res = MLIR.IR.result(
+                stablehlo.transpose(
+                    res.mlir_data;
+                    result=MLIR.IR.TensorType(rsize, res_eltype),
+                    permutation=MLIR.IR.DenseArrayAttribute(perm .- 1),
+                    location,
+                ),
+            )
+            return TracedRArray{unwrapped_eltype(res),N1}((), t_res, rsize)
+        end
+        return transpose(res, perm; location)
+    end
+    return res
 end
 
 end # module Ops
