@@ -316,3 +316,8 @@ function add_pipeline!(op_pass::OpPassManager, pipeline)
     end
     return op_pass
 end
+
+add_pipeline!(op_pass::OpPassManager, pass::Pass) = add_pipeline!(op_pass, string(pass))
+function add_pipeline!(op_pass::OpPassManager, passes::AbstractVector{<:Pass})
+    return add_pipeline!(op_pass, join(passes, ","))
+end
