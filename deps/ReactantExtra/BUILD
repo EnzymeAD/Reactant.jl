@@ -1604,6 +1604,79 @@ gentbl_cc_library(
     ],
 )
 
+gentbl_cc_library(
+    name = "TransformsPassesJLIncGen",
+    tbl_outs = [
+        (
+            [
+                "--generator=jl-pass-defs",
+                "--dialect-name=Transforms",
+            ],
+            "Passes/Transforms.jl",
+        ),
+    ],
+    tblgen = "//:mlir-jl-tblgen",
+    td_file = "@llvm-project//mlir:include/mlir/Transforms/Passes.td",
+    deps = [
+        "@llvm-project//mlir:PassBaseTdFiles",
+        "@llvm-project//mlir:RewritePassBaseTdFiles",
+    ],
+)
+
+gentbl_cc_library(
+    name = "EnzymePassesJLIncGen",
+    tbl_outs = [
+        (
+            [
+                "--generator=jl-pass-defs",
+                "--dialect-name=Enzyme",
+            ],
+            "Passes/Enzyme.jl",
+        ),
+    ],
+    tblgen = "//:mlir-jl-tblgen",
+    td_file = "@enzyme//:Enzyme/MLIR/Passes/Passes.td",
+    deps = [
+        "@enzyme//:EnzymePassesTdFiles",
+    ],
+)
+
+gentbl_cc_library(
+    name = "EnzymeXLAPassesJLIncGen",
+    tbl_outs = [
+        (
+            [
+                "--generator=jl-pass-defs",
+                "--dialect-name=EnzymeXLA",
+            ],
+            "Passes/EnzymeXLA.jl",
+        ),
+    ],
+    tblgen = "//:mlir-jl-tblgen",
+    td_file = "@enzyme_ad//src/enzyme_ad/jax:Passes/Passes.td",
+    deps = [
+        "@enzyme_ad//src/enzyme_ad/jax:EnzymeXLAPassesTdFiles",
+    ],
+)
+
+gentbl_cc_library(
+    name = "CommPassesJLIncGen",
+    tbl_outs = [
+        (
+            [
+                "--generator=jl-pass-defs",
+                "--dialect-name=Comm",
+            ],
+            "Passes/Comm.jl",
+        ),
+    ],
+    tblgen = "//:mlir-jl-tblgen",
+    td_file = "@enzyme_ad//src/enzyme_ad/jax:Passes/Comm/Passes.td",
+    deps = [
+        "@enzyme_ad//src/enzyme_ad/jax:CommPassesTdFiles",
+    ],
+)
+
 genrule(
     name = "libMLIR_h.jl",
     srcs = [
