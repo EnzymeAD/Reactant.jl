@@ -1,0 +1,358 @@
+module Enzyme
+import ..Passes: Pass, pass_name, options
+
+"""
+    AddToOpToIndexAndLoadPass(; kwargs...)
+
+`add-to-op-to-index-and-load`: Convert AddTo op inside linalg generic to index and memref load/store DEPRECATED
+"""
+@kwdef struct AddToOpToIndexAndLoadPass <: Pass
+end
+pass_name(::AddToOpToIndexAndLoadPass) = "add-to-op-to-index-and-load"
+
+"""
+    AddToOpToSplitPass(; kwargs...)
+
+`add-to-op-to-split`: Duplicate linalg.generic once for each output to remove enzyme.addTo op
+"""
+@kwdef struct AddToOpToSplitPass <: Pass
+end
+pass_name(::AddToOpToSplitPass) = "add-to-op-to-split"
+
+"""
+    BatchDiffPass(; kwargs...)
+
+`enzyme-diff-batch`: Batching enzyme.fwddiff and enzyme.autodiff calls
+"""
+@kwdef struct BatchDiffPass <: Pass
+end
+pass_name(::BatchDiffPass) = "enzyme-diff-batch"
+
+"""
+    BatchPass(; kwargs...)
+
+`enzyme-batch`: Batch Passes
+"""
+@kwdef struct BatchPass <: Pass
+end
+pass_name(::BatchPass) = "enzyme-batch"
+
+"""
+    DifferentiatePass(; kwargs...)
+
+`enzyme`: Differentiate Passes
+
+# Options
+- `postpasses::String`: Optimization passes to apply to generated derivative functions
+- `verifyPostPasses::Bool=true`: Whether or not to run verifier for the postpasses pass manager.
+- `dataflow::Bool=false`: Whether or not to use the dataflow activity analysis
+- `markReadonly::Bool=false`: If using dataflow analysis, this will annotate loads from pointers that are never modified in the function
+"""
+@kwdef struct DifferentiatePass <: Pass
+    postpasses::Union{Nothing,String} = nothing
+    verifyPostPasses::Union{Nothing,Bool} = nothing
+    dataflow::Union{Nothing,Bool} = nothing
+    markReadonly::Union{Nothing,Bool} = nothing
+end
+pass_name(::DifferentiatePass) = "enzyme"
+options(::DifferentiatePass) = (; postpasses="postpasses", verifyPostPasses="verifyPostPasses", dataflow="dataflow", markReadonly="markReadonly", )
+
+"""
+    DifferentiateWrapperPass(; kwargs...)
+
+`enzyme-wrap`: Add wrapper function to be differentiated
+
+# Options
+- `infn::String`: Input function to differentiate
+- `outfn::String`: Output function to differentiate
+- `mode::Any=DerivativeMode::ForwardMode`: mode to differentiate
+- `retTys::String`: The activity of the returns
+- `argTys::String`: The activity of the arguments
+- `dataflow::Bool=false`: Whether or not to use the dataflow activity analysis
+- `strongZero::Bool=false`: Whether or not to use a strong zero
+- `atomicAdd::Bool=false`: Whether or not to use atomics by default (e.g. if within a parallel context)
+- `markReadonly::Bool=false`: If using dataflow analysis, this will annotate loads from pointers that are never modified in the function
+"""
+@kwdef struct DifferentiateWrapperPass <: Pass
+    infn::Union{Nothing,String} = nothing
+    outfn::Union{Nothing,String} = nothing
+    mode::Union{Nothing,Any} = nothing
+    retTys::Union{Nothing,String} = nothing
+    argTys::Union{Nothing,String} = nothing
+    dataflow::Union{Nothing,Bool} = nothing
+    strongZero::Union{Nothing,Bool} = nothing
+    atomicAdd::Union{Nothing,Bool} = nothing
+    markReadonly::Union{Nothing,Bool} = nothing
+end
+pass_name(::DifferentiateWrapperPass) = "enzyme-wrap"
+options(::DifferentiateWrapperPass) = (; infn="infn", outfn="outfn", mode="mode", retTys="retTys", argTys="argTys", dataflow="dataflow", strongZero="strongZero", atomicAdd="atomicAdd", markReadonly="markReadonly", )
+
+"""
+    EnzymeActivityOpt(; kwargs...)
+
+`enzyme-activity-opt`: Optimize activity for differentiation
+
+# Options
+- `dataflow::Bool=false`: Whether to use the new Dataflow activity analysis
+- `print::Bool=false`: Print the dataflow activity analysis results used by the optimizer
+"""
+@kwdef struct EnzymeActivityOpt <: Pass
+    dataflow::Union{Nothing,Bool} = nothing
+    print::Union{Nothing,Bool} = nothing
+end
+pass_name(::EnzymeActivityOpt) = "enzyme-activity-opt"
+options(::EnzymeActivityOpt) = (; dataflow="dataflow", print="print", )
+
+"""
+    EnzymeBatchToTensorPass(; kwargs...)
+
+`enzyme-batch-to-tensor`: Legalize batching specific operations to tensor dialect
+"""
+@kwdef struct EnzymeBatchToTensorPass <: Pass
+end
+pass_name(::EnzymeBatchToTensorPass) = "enzyme-batch-to-tensor"
+
+"""
+    EnzymeOpsToMemRefPass(; kwargs...)
+
+`convert-enzyme-to-memref`: Lower custom Enzyme ops to the MemRef dialect
+"""
+@kwdef struct EnzymeOpsToMemRefPass <: Pass
+end
+pass_name(::EnzymeOpsToMemRefPass) = "convert-enzyme-to-memref"
+
+"""
+    ExpandImpulsePass(; kwargs...)
+
+`expand-impulse`: Materialize Impulse ops to probabilistic programming algorithms
+
+# Options
+- `postpasses::String`: Optimization passes to apply to expanded probabilistic programs
+- `debug_dump::Bool=false`: Enable debug dump
+"""
+@kwdef struct ExpandImpulsePass <: Pass
+    postpasses::Union{Nothing,String} = nothing
+    debug_dump::Union{Nothing,Bool} = nothing
+end
+pass_name(::ExpandImpulsePass) = "expand-impulse"
+options(::ExpandImpulsePass) = (; postpasses="postpasses", debug_dump="debug-dump", )
+
+"""
+    FlattenEnzymeCachesPass(; kwargs...)
+
+`flatten-enzyme-caches`: Flatten multi-dimensional enzyme memory ops to 1-D memrefs.
+"""
+@kwdef struct FlattenEnzymeCachesPass <: Pass
+end
+pass_name(::FlattenEnzymeCachesPass) = "flatten-enzyme-caches"
+
+"""
+    HoistEnzymeFromRegionPass(; kwargs...)
+
+`hoist-enzyme-regions`: Hoist independent primal ops out of autodiff_region.
+"""
+@kwdef struct HoistEnzymeFromRegionPass <: Pass
+end
+pass_name(::HoistEnzymeFromRegionPass) = "hoist-enzyme-regions"
+
+"""
+    HoistLoopAllocationsPass(; kwargs...)
+
+`hoist-loop-allocations`: Hoist per-iteration scratch buffers out of sequential loops.
+
+
+Lifts an allocation and its matching deallocation out of an `scf.for` or
+`affine.for`, so a buffer that a loop body allocates and frees on every
+iteration is allocated once for the whole loop:
+
+```mlir
+scf.for %i = %lb to %ub step %st {   |   %0 = memref.alloc()
+  %0 = memref.alloc()                |   scf.for %i = %lb to %ub step %st {
+  ...                                |     ...
+  memref.dealloc %0                  |   }
+}                                    |   memref.dealloc %0
+```
+
+Only applies when the buffer is private to one iteration: its size operands
+are loop invariant, exactly one deallocation frees it, both ops sit
+directly in the body\'s entry block, and nothing derived from the buffer
+escapes the iteration. Parallel loops are never eligible, since the
+iterations would then share one buffer.
+
+Note that the allocation becomes unconditional, so a loop that never runs
+now allocates; `max-hoisted-bytes` bounds how much memory that can cost.
+
+# Options
+- `max_hoisted_bytes::UInt64=0`: Do not hoist buffers larger than this many bytes (0 = no limit)
+"""
+@kwdef struct HoistLoopAllocationsPass <: Pass
+    max_hoisted_bytes::Union{Nothing,UInt64} = nothing
+end
+pass_name(::HoistLoopAllocationsPass) = "hoist-loop-allocations"
+options(::HoistLoopAllocationsPass) = (; max_hoisted_bytes="max-hoisted-bytes", )
+
+"""
+    InlineEnzymeIntoRegionPass(; kwargs...)
+
+`inline-enzyme-regions`: Inline enzyme.autodiff ops into enzyme.autodiff_region ops.
+"""
+@kwdef struct InlineEnzymeIntoRegionPass <: Pass
+end
+pass_name(::InlineEnzymeIntoRegionPass) = "inline-enzyme-regions"
+
+"""
+    LowerAffineAtomicRmwPass(; kwargs...)
+
+`lower-affine-atomic-rmw`: Lower AffineRmw to MemrefRmw
+"""
+@kwdef struct LowerAffineAtomicRmwPass <: Pass
+end
+pass_name(::LowerAffineAtomicRmwPass) = "lower-affine-atomic-rmw"
+
+"""
+    LowerBinomialProgressPass(; kwargs...)
+
+`lower-enzyme-binomial-progress`: Lower enzyme.binomial_progress to scf/arith
+"""
+@kwdef struct LowerBinomialProgressPass <: Pass
+end
+pass_name(::LowerBinomialProgressPass) = "lower-enzyme-binomial-progress"
+
+"""
+    LowerLLVMExtPass(; kwargs...)
+
+`lower-llvm-ext`: Lower LLVM ext operations to the LLVM dialect.
+
+# Options
+- `lower_to_alloca_threshold::UInt64=0`: Maximum static size at which an alloc/free is promoted to an alloca (default -1: promotion disabled)
+"""
+@kwdef struct LowerLLVMExtPass <: Pass
+    lower_to_alloca_threshold::Union{Nothing,UInt64} = nothing
+end
+pass_name(::LowerLLVMExtPass) = "lower-llvm-ext"
+options(::LowerLLVMExtPass) = (; lower_to_alloca_threshold="lower-to-alloca-threshold", )
+
+"""
+    MathematicSimplificationPass(; kwargs...)
+
+`enzyme-simplify-math`: Simplify basic mathematical operations
+"""
+@kwdef struct MathematicSimplificationPass <: Pass
+end
+pass_name(::MathematicSimplificationPass) = "enzyme-simplify-math"
+
+"""
+    OutlineEnzymeFromRegionPass(; kwargs...)
+
+`outline-enzyme-regions`: Outlines enzyme.autodiff_region ops into enzyme.autodiff ops.
+"""
+@kwdef struct OutlineEnzymeFromRegionPass <: Pass
+end
+pass_name(::OutlineEnzymeFromRegionPass) = "outline-enzyme-regions"
+
+"""
+    PrintActivityAnalysisPass(; kwargs...)
+
+`print-activity-analysis`: Print the results of activity analysis
+
+# Options
+- `funcs::Vector{String}`: The names of the functions to perform activity analysis on
+- `verbose::Bool=false`: Print detailed activity information
+- `annotate::Bool=false`: Annotate every operation and value with its activity
+- `infer::Bool=false`: Infer the argument and return activity from an __enzyme_autodiff call
+- `dataflow::Bool=true`: Whether to use the new Dataflow activity analysis
+- `relative::Bool=false`: Use relative bottom-up activity analysis
+- `inactive_args::Bool=false`: Whether all arguments are assumed to be inactive
+- `duplicated_ret::Bool=false`: Whether the return is duplicated
+"""
+@kwdef struct PrintActivityAnalysisPass <: Pass
+    funcs::Union{Nothing,Vector{String}} = nothing
+    verbose::Union{Nothing,Bool} = nothing
+    annotate::Union{Nothing,Bool} = nothing
+    infer::Union{Nothing,Bool} = nothing
+    dataflow::Union{Nothing,Bool} = nothing
+    relative::Union{Nothing,Bool} = nothing
+    inactive_args::Union{Nothing,Bool} = nothing
+    duplicated_ret::Union{Nothing,Bool} = nothing
+end
+pass_name(::PrintActivityAnalysisPass) = "print-activity-analysis"
+options(::PrintActivityAnalysisPass) = (; funcs="funcs", verbose="verbose", annotate="annotate", infer="infer", dataflow="dataflow", relative="relative", inactive_args="inactive-args", duplicated_ret="duplicated-ret", )
+
+"""
+    PrintAliasAnalysisPass(; kwargs...)
+
+`test-print-alias-analysis`: Print the results of alias analysis
+"""
+@kwdef struct PrintAliasAnalysisPass <: Pass
+end
+pass_name(::PrintAliasAnalysisPass) = "test-print-alias-analysis"
+
+"""
+    PrintBaseObjectPass(; kwargs...)
+
+`test-print-base-object`: Print the base object of each function return operand
+
+# Options
+- `offset_allowed::Bool=true`: Look through operations that can change the address
+"""
+@kwdef struct PrintBaseObjectPass <: Pass
+    offset_allowed::Union{Nothing,Bool} = nothing
+end
+pass_name(::PrintBaseObjectPass) = "test-print-base-object"
+options(::PrintBaseObjectPass) = (; offset_allowed="offset-allowed", )
+
+"""
+    RaiseLLVMExtPass(; kwargs...)
+
+`raise-llvm-ext`: Raise LLVM operations to the LLVM Ext dialect.
+"""
+@kwdef struct RaiseLLVMExtPass <: Pass
+end
+pass_name(::RaiseLLVMExtPass) = "raise-llvm-ext"
+
+"""
+    RemoveUnusedEnzymeOpsPass(; kwargs...)
+
+`remove-unnecessary-enzyme-ops`: Remove Unnecessary Enzyme Ops
+"""
+@kwdef struct RemoveUnusedEnzymeOpsPass <: Pass
+end
+pass_name(::RemoveUnusedEnzymeOpsPass) = "remove-unnecessary-enzyme-ops"
+
+"""
+    SimplifyMemrefCachePass(; kwargs...)
+
+`simplify-memref-cache`: Rewrite all cache<memref<cache<...>>> to cache<memref<...>> if possible
+"""
+@kwdef struct SimplifyMemrefCachePass <: Pass
+end
+pass_name(::SimplifyMemrefCachePass) = "simplify-memref-cache"
+
+"""
+    SinkCheckpointViewsPass(; kwargs...)
+
+`sink-checkpoint-views`: Sink pure views of mutable values into checkpointed loops.
+
+
+Checkpointing snapshots every mutable value a loop captures. A view and its
+source are the same memory, so capturing both produces two snapshots of one
+buffer and a replay that reads half its state from each. Sinking the view
+into the loop leaves only the source captured, and the view is re-derived
+from it inside the body.
+
+Must run before `enzyme`, which is what reads the captures.
+"""
+@kwdef struct SinkCheckpointViewsPass <: Pass
+end
+pass_name(::SinkCheckpointViewsPass) = "sink-checkpoint-views"
+
+"""
+    SplitMultiResultsPass(; kwargs...)
+
+`split-multi-results`: Split region ops that yield multiple results into separate ops
+"""
+@kwdef struct SplitMultiResultsPass <: Pass
+end
+pass_name(::SplitMultiResultsPass) = "split-multi-results"
+
+end # Enzyme

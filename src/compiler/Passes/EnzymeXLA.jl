@@ -1,0 +1,1434 @@
+module EnzymeXLA
+import ..Passes: Pass, pass_name, options
+
+"""
+    AffineCFG(; kwargs...)
+
+`affine-cfg`: Replace scf.if and similar with affine.if
+
+# Options
+- `enable_split_on_affine_if_constants::Bool=false`: Enable the SplitOnAffineIfConstants pattern
+"""
+@kwdef struct AffineCFG <: Pass
+    enable_split_on_affine_if_constants::Union{Nothing,Bool} = nothing
+end
+pass_name(::AffineCFG) = "affine-cfg"
+options(::AffineCFG) = (; enable_split_on_affine_if_constants="enable_split_on_affine_if_constants", )
+
+"""
+    AffineToStableHLORaising(; kwargs...)
+
+`raise-affine-to-stablehlo`: Raise affine parallel loops to stablehlo ops if possible
+
+# Options
+- `err_if_not_fully_raised::Bool=true`: Whether to throw a pass error if not fully raised
+- `enable_lockstep_for::Bool=true`: Whether to enable the lockstep for raising
+- `dump_failed_lockstep::Bool=false`: Whether to enable the lockstep for raising
+- `strip_llvm_debuginfo::Bool=false`: Whether to strip llvm debug info
+- `prefer_while_raising::Bool=true`: Whether to prefer raising to while instead of unrolling
+- `unroll_budget::Int64=65536`: Raise a constant-bound loop as a while instead of unrolling when its nested unrolled op count exceeds this. -1 for no budget
+- `specialize_loop_bounds::Bool=true`: Mark the scalar arguments a raised while loop's exit test reads as scalars the runtime specializes the executable over (trailing xla_wrapper inputs, num_specialized)
+- `specialize_index_strides::Bool=false`: Specialize the kernel over a scalar argument an access index reads, such as a stride, so the index folds to a constant
+- `specialize_int_scalars::Bool=false`: Specialize the kernel over every scalar integer argument it only reads (lengths, flags), so none reaches the device as a buffer
+"""
+@kwdef struct AffineToStableHLORaising <: Pass
+    err_if_not_fully_raised::Union{Nothing,Bool} = nothing
+    enable_lockstep_for::Union{Nothing,Bool} = nothing
+    dump_failed_lockstep::Union{Nothing,Bool} = nothing
+    strip_llvm_debuginfo::Union{Nothing,Bool} = nothing
+    prefer_while_raising::Union{Nothing,Bool} = nothing
+    unroll_budget::Union{Nothing,Int64} = nothing
+    specialize_loop_bounds::Union{Nothing,Bool} = nothing
+    specialize_index_strides::Union{Nothing,Bool} = nothing
+    specialize_int_scalars::Union{Nothing,Bool} = nothing
+end
+pass_name(::AffineToStableHLORaising) = "raise-affine-to-stablehlo"
+options(::AffineToStableHLORaising) = (; err_if_not_fully_raised="err_if_not_fully_raised", enable_lockstep_for="enable_lockstep_for", dump_failed_lockstep="dump_failed_lockstep", strip_llvm_debuginfo="strip_llvm_debuginfo", prefer_while_raising="prefer_while_raising", unroll_budget="unroll_budget", specialize_loop_bounds="specialize_loop_bounds", specialize_index_strides="specialize_index_strides", specialize_int_scalars="specialize_int_scalars", )
+
+"""
+    ArithRaisingPass(; kwargs...)
+
+`arith-raise`: Raise Arith to mhlo
+
+# Options
+- `stablehlo::Bool=true`: Whether to raise to stablehlo vs mhlo
+"""
+@kwdef struct ArithRaisingPass <: Pass
+    stablehlo::Union{Nothing,Bool} = nothing
+end
+pass_name(::ArithRaisingPass) = "arith-raise"
+options(::ArithRaisingPass) = (; stablehlo="stablehlo", )
+
+"""
+    AutoBatchingPass(; kwargs...)
+
+`auto-batching`: Check if a sequence of ops can be fused into a single batch op
+
+# Options
+- `concat_insert_dim_passes::Bool=true`: Whether to run concat insert dim passes
+- `slice_to_batch_passes::Bool=true`: Whether to run slice to batch passes
+- `while_loop_batching_mode::String="greedy"`: Whether to run while loop batching passes (greedy, none)
+- `while_elementwise_reduction_to_reduce_passes::Bool=true`: Whether to run while elementwise reduction to reduce passes
+- `while_is_copy_simplify_passes::Bool=true`: Whether to run while is copy simplify passes
+- `while_remove_loop_carried_dependencies_from_load_operations::Bool=true`: remove loop carried deps from load operations
+- `parallel_while_to_batched_scatter_passes::Bool=true`: A parallel while of a raised kernel with a constant trip count becomes a batched scatter
+- `parallel_while_max_nested_batch_size::Int64=100000`: Maximum batch chunk size when strip-mining parallel while loops with nested while loops
+- `parallel_while_min_chunk_size::Int64=1024`: Minimum chunk size when strip-mining parallel while loops with nested while loops
+- `max_iterations::Int64=4`: Maximum number of pattern iterations
+- `top_down::Bool=false`: Use top down traversal
+"""
+@kwdef struct AutoBatchingPass <: Pass
+    concat_insert_dim_passes::Union{Nothing,Bool} = nothing
+    slice_to_batch_passes::Union{Nothing,Bool} = nothing
+    while_loop_batching_mode::Union{Nothing,String} = nothing
+    while_elementwise_reduction_to_reduce_passes::Union{Nothing,Bool} = nothing
+    while_is_copy_simplify_passes::Union{Nothing,Bool} = nothing
+    while_remove_loop_carried_dependencies_from_load_operations::Union{Nothing,Bool} = nothing
+    parallel_while_to_batched_scatter_passes::Union{Nothing,Bool} = nothing
+    parallel_while_max_nested_batch_size::Union{Nothing,Int64} = nothing
+    parallel_while_min_chunk_size::Union{Nothing,Int64} = nothing
+    max_iterations::Union{Nothing,Int64} = nothing
+    top_down::Union{Nothing,Bool} = nothing
+end
+pass_name(::AutoBatchingPass) = "auto-batching"
+options(::AutoBatchingPass) = (; concat_insert_dim_passes="concat_insert_dim_passes", slice_to_batch_passes="slice_to_batch_passes", while_loop_batching_mode="while_loop_batching_mode", while_elementwise_reduction_to_reduce_passes="while_elementwise_reduction_to_reduce_passes", while_is_copy_simplify_passes="while_is_copy_simplify_passes", while_remove_loop_carried_dependencies_from_load_operations="while_remove_loop_carried_dependencies_from_load_operations", parallel_while_to_batched_scatter_passes="parallel_while_to_batched_scatter_passes", parallel_while_max_nested_batch_size="parallel_while_max_nested_batch_size", parallel_while_min_chunk_size="parallel_while_min_chunk_size", max_iterations="max_iterations", top_down="top_down", )
+
+"""
+    CanonicalizeElementwiseShapesPass(; kwargs...)
+
+`canonicalize-elementwise-shapes`: Give each maximal elementwise chain a single tensor shape
+
+
+`stablehlo.reshape` preserves the linearized element order, so two shapes
+with the same number of elements denote the same buffer and a reshape
+between them is a bitcast. Reshape propagation is free to move such a
+reshape across an elementwise op, and doing so is neutral in isolation.
+
+It stops being neutral once a value in the chain is consumed at more than
+one of those shapes, which is common after differentiation: the primal
+reads an intermediate at the propagated shape while the reverse pass reads
+it at the pre-propagation shape. The chain then straddles two
+bitcast-equivalent shapes. XLA groups elementwise producers into a fusion
+by shape, so a chain whose shape changes part way through can no longer be
+fused into the op consuming it, and that consumer -- typically a transpose
+-- is emitted as a standalone kernel instead of absorbing the chain.
+
+This pass repairs that. For each maximal chain of elementwise ops connected
+through bitcast reshapes, it picks the shape minimizing the number of
+reshapes materialized at the chain boundary and rewrites the whole chain
+into it, leaving reshapes only where a value genuinely escapes to a
+consumer wanting a different shape. It never increases the boundary reshape
+count, and does not duplicate arithmetic.
+"""
+@kwdef struct CanonicalizeElementwiseShapesPass <: Pass
+end
+pass_name(::CanonicalizeElementwiseShapesPass) = "canonicalize-elementwise-shapes"
+
+"""
+    CanonicalizeLoopsPass(; kwargs...)
+
+`canonicalize-loops`: Canonicalize loops
+
+# Options
+- `speculate_if::Bool=false`: Whether to speculate if statement bodies
+- `speculate_partial_if::Bool=false`: Whether to partially speculate if statement bodies
+"""
+@kwdef struct CanonicalizeLoopsPass <: Pass
+    speculate_if::Union{Nothing,Bool} = nothing
+    speculate_partial_if::Union{Nothing,Bool} = nothing
+end
+pass_name(::CanonicalizeLoopsPass) = "canonicalize-loops"
+options(::CanonicalizeLoopsPass) = (; speculate_if="speculate_if", speculate_partial_if="speculate_partial_if", )
+
+"""
+    CanonicalizeParallelPass(; kwargs...)
+
+`canonicalize-parallel`: Canonicalize top-level ops in parallel, confining region simplification to each
+
+# Options
+- `parallel::Bool=false`: Rewrite top-level ops on the context's thread pool; without it they are processed serially, still confining region simplification to each op
+"""
+@kwdef struct CanonicalizeParallelPass <: Pass
+    parallel::Union{Nothing,Bool} = nothing
+end
+pass_name(::CanonicalizeParallelPass) = "canonicalize-parallel"
+options(::CanonicalizeParallelPass) = (; parallel="parallel", )
+
+"""
+    ConsumingInterpreterPass(; kwargs...)
+
+`enzyme-consuming-transform-interpreter`: Run the transform interpreter and remove the script
+
+This pass isolates the transform script in a separate module,
+        making it possible to apply the script to the anchor operation of the
+            pass.
+"""
+@kwdef struct ConsumingInterpreterPass <: Pass
+end
+pass_name(::ConsumingInterpreterPass) = "enzyme-consuming-transform-interpreter"
+
+"""
+    ConvertAllConstantsToSplattedConstantPass(; kwargs...)
+
+`convert-all-constants-to-splatted-constant`: Convert all constants to splatted constants. This is supposed to be used for debugging purposes when dumping the module.
+"""
+@kwdef struct ConvertAllConstantsToSplattedConstantPass <: Pass
+end
+pass_name(::ConvertAllConstantsToSplattedConstantPass) = "convert-all-constants-to-splatted-constant"
+
+"""
+    ConvertCudaRTtoHipRT(; kwargs...)
+
+`convert-cudart-to-hiprt`: Convert CUDA runtime calls to HIP runtime calls
+"""
+@kwdef struct ConvertCudaRTtoHipRT <: Pass
+end
+pass_name(::ConvertCudaRTtoHipRT) = "convert-cudart-to-hiprt"
+
+"""
+    ConvertLLVMToControlFlowPass(; kwargs...)
+
+`convert-llvm-to-cf`: Convert LLVM cf operations to the ControlFlow dialect
+"""
+@kwdef struct ConvertLLVMToControlFlowPass <: Pass
+end
+pass_name(::ConvertLLVMToControlFlowPass) = "convert-llvm-to-cf"
+
+"""
+    ConvertParallelToGPU1(; kwargs...)
+
+`convert-parallel-to-gpu1`: Convert parallel loops to gpu
+
+# Options
+- `arch::String="sm_60"`: Target GPU architecture
+- `emit_alternatives::Bool=false`: Emit multiple block-size alternatives for autotuning
+- `block_size::UInt32=0`: Block size to split kernels with; 0 picks one automatically
+"""
+@kwdef struct ConvertParallelToGPU1 <: Pass
+    arch::Union{Nothing,String} = nothing
+    emit_alternatives::Union{Nothing,Bool} = nothing
+    block_size::Union{Nothing,UInt32} = nothing
+end
+pass_name(::ConvertParallelToGPU1) = "convert-parallel-to-gpu1"
+options(::ConvertParallelToGPU1) = (; arch="arch", emit_alternatives="emit-alternatives", block_size="block-size", )
+
+"""
+    ConvertParallelToGPU2(; kwargs...)
+
+`convert-parallel-to-gpu2`: Convert parallel loops to gpu
+
+# Options
+- `emitGPUKernelLaunchBounds::Bool=false`: Convert Periodic Concat to Manual Computation with CollectivePermute
+- `backend::String="cuda"`: Target backend (cuda or rocm)
+- `index_bitwidth::UInt32=64`: Bitwidth of the index type in the data layout of created GPU modules
+"""
+@kwdef struct ConvertParallelToGPU2 <: Pass
+    emitGPUKernelLaunchBounds::Union{Nothing,Bool} = nothing
+    backend::Union{Nothing,String} = nothing
+    index_bitwidth::Union{Nothing,UInt32} = nothing
+end
+pass_name(::ConvertParallelToGPU2) = "convert-parallel-to-gpu2"
+options(::ConvertParallelToGPU2) = (; emitGPUKernelLaunchBounds="emitGPUKernelLaunchBounds", backend="backend", index_bitwidth="index-bitwidth", )
+
+"""
+    ConvertPolygeistToLLVM(; kwargs...)
+
+`convert-polygeist-to-llvm`: Convert scalar and vector operations from the Standard to the LLVM dialect
+
+
+Convert standard operations into the LLVM IR dialect operations.
+
+    ####Input invariant
+
+    - operations including : arithmetic on integers and floats,
+    constants, direct calls, returns and branches;
+-no `tensor` types;
+-all `vector` are one - dimensional;
+-all blocks are reachable by following the successors of the first basic
+    block;
+
+If other operations are present and their results are required by the LLVM
+    IR dialect operations,
+    the pass will
+            fail.Any LLVM IR operations or types already present in the IR
+                will be kept as is
+                    .
+
+        ####Output IR
+
+            Functions converted to LLVM IR.Function arguments types are
+                converted one -
+        to - one.Function results are converted one - to - one and,
+    in case more than 1 value is returned,
+    packed into an LLVM
+        IR struct type.Function calls and returns are updated accordingly
+            .Block argument types are updated to use LLVM IR types.
+
+# Options
+- `use_bare_ptr_memref_call_conv::Bool=false`: Replace FuncOp's MemRef arguments with bare pointers to the MemRef element types
+- `index_bitwidth::UInt32=0`: Bitwidth of the index type, 0 to use size of machine word
+- `data_layout::String=""`: String description (LLVM format) of the data layout that is expected on the produced module
+- `use_c_style_memref::Bool=true`: Use C-style nested-array lowering of memref instead of the default MLIR descriptor structure
+- `use_async::Bool=false`: Use C-style nested-array lowering of memref instead of the default MLIR descriptor structure
+- `preserve_xla_funcs::Bool=false`: Leave functions holding StableHLO or tensor-typed signatures (and their bodies) untouched instead of erasing them, so the pass can run on a module that still contains the XLA host program
+- `cuda_get_kernel::Bool=false`: Resolve CUDA kernels with cudaGetKernel in the module constructor and pass the resulting cudaKernel_t handle to runtime calls
+- `backend::String="cpu"`: HW backend
+"""
+@kwdef struct ConvertPolygeistToLLVM <: Pass
+    use_bare_ptr_memref_call_conv::Union{Nothing,Bool} = nothing
+    index_bitwidth::Union{Nothing,UInt32} = nothing
+    data_layout::Union{Nothing,String} = nothing
+    use_c_style_memref::Union{Nothing,Bool} = nothing
+    use_async::Union{Nothing,Bool} = nothing
+    preserve_xla_funcs::Union{Nothing,Bool} = nothing
+    cuda_get_kernel::Union{Nothing,Bool} = nothing
+    backend::Union{Nothing,String} = nothing
+end
+pass_name(::ConvertPolygeistToLLVM) = "convert-polygeist-to-llvm"
+options(::ConvertPolygeistToLLVM) = (; use_bare_ptr_memref_call_conv="use-bare-ptr-memref-call-conv", index_bitwidth="index-bitwidth", data_layout="data-layout", use_c_style_memref="use-c-style-memref", use_async="use_async", preserve_xla_funcs="preserve-xla-funcs", cuda_get_kernel="cuda-get-kernel", backend="backend", )
+
+"""
+    ConvertTritonToTritonGPUPreservingModuleAttributesPass(; kwargs...)
+
+`convert-triton-to-triton-gpu-preserving-module-attributes`: Triton generally compiles a single kernel, so they can specify the number of ctas and warps. However, we want to be able to compile multiple kernels. This pass will use the attributes from the module and use that to lower to TritonGPU.
+
+# Options
+- `target::String=""`: the GPU target, e.g., cuda:80, hip:gfx942
+"""
+@kwdef struct ConvertTritonToTritonGPUPreservingModuleAttributesPass <: Pass
+    target::Union{Nothing,String} = nothing
+end
+pass_name(::ConvertTritonToTritonGPUPreservingModuleAttributesPass) = "convert-triton-to-triton-gpu-preserving-module-attributes"
+options(::ConvertTritonToTritonGPUPreservingModuleAttributesPass) = (; target="target", )
+
+"""
+    CuDNNHLOOpt(; kwargs...)
+
+`enzymexla-cudnn-hlo-opt`: Optimize stablehlo to emit cuDNN specific optimizations
+"""
+@kwdef struct CuDNNHLOOpt <: Pass
+end
+pass_name(::CuDNNHLOOpt) = "enzymexla-cudnn-hlo-opt"
+
+"""
+    DeduplicateGPUModulesPass(; kwargs...)
+
+`deduplicate-gpu-modules`: Deduplicate structurally equivalent gpu.module operations
+"""
+@kwdef struct DeduplicateGPUModulesPass <: Pass
+end
+pass_name(::DeduplicateGPUModulesPass) = "deduplicate-gpu-modules"
+
+"""
+    DelinearizeIndexingPass(; kwargs...)
+
+`delinearize-indexing`: Delinearize indexing
+"""
+@kwdef struct DelinearizeIndexingPass <: Pass
+end
+pass_name(::DelinearizeIndexingPass) = "delinearize-indexing"
+
+"""
+    DialectCanonicalize(; kwargs...)
+
+`dialect-canonicalize`: Canonicalize specific dialects listed in options
+
+# Options
+- `dialects::Vector{String}`: List of dialects to fetch canonicalization patterns from
+- `max_num_rewrites::UInt64=static_cast<uint64_t>(-1)`: Maximum number of rewrites to apply (default -1: unlimited)
+- `max_iterations::UInt64=static_cast<uint64_t>(-1)`: Maximum number of times a pattern can be applied (default -1: inherit from the driver)
+- `enable_folding::Bool=true`: Perform folding
+- `enable_constant_cse::Bool=true`: Deduplicate constants
+"""
+@kwdef struct DialectCanonicalize <: Pass
+    dialects::Union{Nothing,Vector{String}} = nothing
+    max_num_rewrites::Union{Nothing,UInt64} = nothing
+    max_iterations::Union{Nothing,UInt64} = nothing
+    enable_folding::Union{Nothing,Bool} = nothing
+    enable_constant_cse::Union{Nothing,Bool} = nothing
+end
+pass_name(::DialectCanonicalize) = "dialect-canonicalize"
+options(::DialectCanonicalize) = (; dialects="dialects", max_num_rewrites="max-num-rewrites", max_iterations="max-iterations", enable_folding="enable-folding", enable_constant_cse="enable-constant-cse", )
+
+"""
+    DiscardUnreferencedLinkoncePass(; kwargs...)
+
+`discard-unreferenced-linkonce`: Erase linkonce function definitions nothing references
+"""
+@kwdef struct DiscardUnreferencedLinkoncePass <: Pass
+end
+pass_name(::DiscardUnreferencedLinkoncePass) = "discard-unreferenced-linkonce"
+
+"""
+    DropUnsupportedAttributesPass(; kwargs...)
+
+`drop-unsupported-attributes`: Drop unsupported attributes for XLA
+
+# Options
+- `enzymexla_memory_effects::Bool=true`: Drop enzymexla.memory_effects attribute
+- `enzymexla_analysis_result::Bool=true`: Drop attribute from various analysis results
+"""
+@kwdef struct DropUnsupportedAttributesPass <: Pass
+    enzymexla_memory_effects::Union{Nothing,Bool} = nothing
+    enzymexla_analysis_result::Union{Nothing,Bool} = nothing
+end
+pass_name(::DropUnsupportedAttributesPass) = "drop-unsupported-attributes"
+options(::DropUnsupportedAttributesPass) = (; enzymexla_memory_effects="enzymexla-memory-effects", enzymexla_analysis_result="enzymexla-analysis-result", )
+
+"""
+    EnzymeBatchToStableHLOPass(; kwargs...)
+
+`enzyme-batch-to-stablehlo`: Legalize batching specific enzyme ops to stablehlo dialect
+"""
+@kwdef struct EnzymeBatchToStableHLOPass <: Pass
+end
+pass_name(::EnzymeBatchToStableHLOPass) = "enzyme-batch-to-stablehlo"
+
+"""
+    EnzymeHLOOptPass(; kwargs...)
+
+`enzyme-hlo-opt`: Optimize stablehlo
+
+# Options
+- `all_finite::Bool=false`: Whether to raise to assume all variables are finite
+- `licm_passes::Bool=false`: Whether to run LICM passes
+- `no_nan::Bool=false`: Whether to raise to assume no variables are nan
+- `max_constant_expansion::UInt64=1024`: Maximum size to expand constants into
+- `max_iterations::Int64=100`: Maximum number of pattern iterations
+- `top_down::Bool=false`: Use top down traversal
+- `cse::Bool=true`: Run CSE alongside
+- `passses::UInt64=24575`: Additional optimization passes
+- `enable_convert_to_convolution::Bool=false`: Enable convert to convolution
+- `enable_auto_batching_passes::Bool=false`: Enable auto batching passes
+- `structured_tensors_detection::Bool=false`: Enable detection of structured tensor operations (syrk, symm, etc.)
+"""
+@kwdef struct EnzymeHLOOptPass <: Pass
+    all_finite::Union{Nothing,Bool} = nothing
+    licm_passes::Union{Nothing,Bool} = nothing
+    no_nan::Union{Nothing,Bool} = nothing
+    max_constant_expansion::Union{Nothing,UInt64} = nothing
+    max_iterations::Union{Nothing,Int64} = nothing
+    top_down::Union{Nothing,Bool} = nothing
+    cse::Union{Nothing,Bool} = nothing
+    passses::Union{Nothing,UInt64} = nothing
+    enable_convert_to_convolution::Union{Nothing,Bool} = nothing
+    enable_auto_batching_passes::Union{Nothing,Bool} = nothing
+    structured_tensors_detection::Union{Nothing,Bool} = nothing
+end
+pass_name(::EnzymeHLOOptPass) = "enzyme-hlo-opt"
+options(::EnzymeHLOOptPass) = (; all_finite="all_finite", licm_passes="licm_passes", no_nan="no_nan", max_constant_expansion="max_constant_expansion", max_iterations="max_iterations", top_down="top_down", cse="cse", passses="passses", enable_convert_to_convolution="enable_convert_to_convolution", enable_auto_batching_passes="enable_auto_batching_passes", structured_tensors_detection="structured_tensors_detection", )
+
+"""
+    EnzymeHLOUnrollPass(; kwargs...)
+
+`enzyme-hlo-unroll`: Unroll stablehlo
+
+# Options
+- `max_num_iterations::Int32=-1`: Only unroll if total iterations is less than this value. If -1, no limit.
+- `max_operation_threshold::Int32=-1`: Only unroll if total operations is less than this value. If -1, no limit.
+- `max_bounded_iterations::Int32=-1`: A loop whose limit is only bounded unrolls to at most this many trips. If -1, as max-num-iterations.
+- `bounded_guard_if::Bool=false`: Put the copies past a bounded loop's certain trips under a stablehlo.if rather than run them and select their results.
+"""
+@kwdef struct EnzymeHLOUnrollPass <: Pass
+    max_num_iterations::Union{Nothing,Int32} = nothing
+    max_operation_threshold::Union{Nothing,Int32} = nothing
+    max_bounded_iterations::Union{Nothing,Int32} = nothing
+    bounded_guard_if::Union{Nothing,Bool} = nothing
+end
+pass_name(::EnzymeHLOUnrollPass) = "enzyme-hlo-unroll"
+options(::EnzymeHLOUnrollPass) = (; max_num_iterations="max-num-iterations", max_operation_threshold="max-operation-threshold", max_bounded_iterations="max-bounded-iterations", bounded_guard_if="bounded-guard-if", )
+
+"""
+    EnzymeLiftControlFlowToSCFPass(; kwargs...)
+
+`enzyme-lift-cf-to-scf`: Lift ControlFlow dialect to SCF dialect
+
+
+Lifts ControlFlow operations to SCF dialect operations.
+
+This pass is prefixed with \"lift\" instead of \"convert\" as it is not always
+guaranteed to replace all ControlFlow ops.
+If a region contains only a single kind of return-like operation, all
+ControlFlow operations will be replaced successfully.
+Otherwise a single ControlFlow switch branching to one block per return-like
+operation kind remains.
+
+This pass may need to create unreachable terminators in case of infinite
+loops, which is only supported for \'func.func\' for now. If you potentially
+have infinite loops inside CFG regions not belonging to \'func.func\',
+consider using `transformCFGToSCF` function directly with corresponding
+`CFGToSCFInterface::createUnreachableTerminator` implementation.
+
+# Options
+- `rewrite_index_switch::Bool=true`: Rewrite scf.index_switch to a chain of scf.if ops
+"""
+@kwdef struct EnzymeLiftControlFlowToSCFPass <: Pass
+    rewrite_index_switch::Union{Nothing,Bool} = nothing
+end
+pass_name(::EnzymeLiftControlFlowToSCFPass) = "enzyme-lift-cf-to-scf"
+options(::EnzymeLiftControlFlowToSCFPass) = (; rewrite_index_switch="rewrite_index_switch", )
+
+"""
+    EnzymeRefineArgumentsPass(; kwargs...)
+
+`enzyme-refine-arguments`: Refine function arguments with potential type conversion.
+
+# Options
+- `refined_types::Vector{String}`: List of refined types for function arguments
+"""
+@kwdef struct EnzymeRefineArgumentsPass <: Pass
+    refined_types::Union{Nothing,Vector{String}} = nothing
+end
+pass_name(::EnzymeRefineArgumentsPass) = "enzyme-refine-arguments"
+options(::EnzymeRefineArgumentsPass) = (; refined_types="refined-types", )
+
+"""
+    FixGPUFunc(; kwargs...)
+
+`fix-gpu-func`: Fix nested calls to gpu functions we generate in the frontend
+"""
+@kwdef struct FixGPUFunc <: Pass
+end
+pass_name(::FixGPUFunc) = "fix-gpu-func"
+
+"""
+    FuseJITPass(; kwargs...)
+
+`fuse-jit`: Fuse JIT calls
+
+# Options
+- `top_down::Bool=false`: Use top down traversal
+- `dag::Bool=true`: Fuse JIT calls connected by data dependency
+- `adjacent::Bool=false`: Fuse communication JIT calls separated only by ops without memory effects
+"""
+@kwdef struct FuseJITPass <: Pass
+    top_down::Union{Nothing,Bool} = nothing
+    dag::Union{Nothing,Bool} = nothing
+    adjacent::Union{Nothing,Bool} = nothing
+end
+pass_name(::FuseJITPass) = "fuse-jit"
+options(::FuseJITPass) = (; top_down="top_down", dag="dag", adjacent="adjacent", )
+
+"""
+    GPULaunchRecognition(; kwargs...)
+
+`gpu-launch-recognition`: Recognize and convert GPU kernel launches to GPU dialect operations
+
+# Options
+- `use_launch_func::Bool=false`: Convert Periodic Concat to Manual Computation with CollectivePermute
+- `backend::String="cuda"`: HW backend
+- `index_bitwidth::UInt32=64`: Bitwidth of the index type in the data layout of created GPU modules
+"""
+@kwdef struct GPULaunchRecognition <: Pass
+    use_launch_func::Union{Nothing,Bool} = nothing
+    backend::Union{Nothing,String} = nothing
+    index_bitwidth::Union{Nothing,UInt32} = nothing
+end
+pass_name(::GPULaunchRecognition) = "gpu-launch-recognition"
+options(::GPULaunchRecognition) = (; use_launch_func="use_launch_func", backend="backend", index_bitwidth="index-bitwidth", )
+
+"""
+    GpuModuleToBinarySink(; kwargs...)
+
+`enzymexla-gpu-module-to-binary`: Serialize GPU modules to binaries, sinking cheap address arithmetic after the LLVM optimization pipeline
+
+
+Drop-in for the upstream `gpu-module-to-binary` pass that additionally
+rematerializes cheap integer/address computations next to their uses on
+the optimized LLVM IR, immediately before ISA generation. Running after
+the target\'s optimization pipeline means EarlyCSE/GVN can no longer
+re-hoist the clones, shortening live ranges that otherwise inflate
+register pressure in large kernels.
+
+By default, sets `-nvptx-fma-level=1` when the NVPTX target is registered
+and the option has not already been specified, matching nvcc/XLA FMA
+contraction behavior. Additional LLVM command-line options can be forwarded
+via `llvm-opts`.
+
+# Options
+- `toolkit::String=""`: Toolkit path.
+- `l::Vector{String}`: Extra files to link to.
+- `opts::String=""`: Command line options to pass to the tools.
+- `llvm_opts::String=""`: Command line options to forward to LLVM.
+- `format::String="fatbin"`: The target representation of the compilation process.
+- `section::String=""`: ELF section where binary is to be located.
+- `sink::Int32=2`: 0: no sinking; 1: sink only within the defining loop; 2: also sink into deeper loops
+- `dump::Bool=false`: Print each serialized module's LLVM IR as handed to instruction selection, after any sinking
+- `parallel::Bool=false`: Serialize gpu.modules concurrently on the context's thread pool (ignored when dump is set)
+"""
+@kwdef struct GpuModuleToBinarySink <: Pass
+    toolkit::Union{Nothing,String} = nothing
+    l::Union{Nothing,Vector{String}} = nothing
+    opts::Union{Nothing,String} = nothing
+    llvm_opts::Union{Nothing,String} = nothing
+    format::Union{Nothing,String} = nothing
+    section::Union{Nothing,String} = nothing
+    sink::Union{Nothing,Int32} = nothing
+    dump::Union{Nothing,Bool} = nothing
+    parallel::Union{Nothing,Bool} = nothing
+end
+pass_name(::GpuModuleToBinarySink) = "enzymexla-gpu-module-to-binary"
+options(::GpuModuleToBinarySink) = (; toolkit="toolkit", l="l", opts="opts", llvm_opts="llvm-opts", format="format", section="section", sink="sink", dump="dump", parallel="parallel", )
+
+"""
+    HoistAllocasPass(; kwargs...)
+
+`hoist-allocas`: Move stack allocations to the start of the region that frees them
+"""
+@kwdef struct HoistAllocasPass <: Pass
+end
+pass_name(::HoistAllocasPass) = "hoist-allocas"
+
+"""
+    InvokeToCallPass(; kwargs...)
+
+`invoke-to-call`: Call, rather than invoke, the callees that cannot unwind
+"""
+@kwdef struct InvokeToCallPass <: Pass
+end
+pass_name(::InvokeToCallPass) = "invoke-to-call"
+
+"""
+    JITCallToJITRegionPass(; kwargs...)
+
+`jit-call-to-jit-region`: Inline jit_calls into jit_regions
+
+
+Replaces each jit_call of a single-block function returning nothing, whose
+arguments are pointers or memrefs holding its tensor operands, by a
+jit_region running a copy of the function\'s body on the buffers of the
+operands. Pointer arguments are pointers to the buffers. Calls of other
+functions are left alone, and private functions left without uses are
+erased.
+"""
+@kwdef struct JITCallToJITRegionPass <: Pass
+end
+pass_name(::JITCallToJITRegionPass) = "jit-call-to-jit-region"
+
+"""
+    JITRegionToJITCallPass(; kwargs...)
+
+`jit-region-to-jit-call`: Outline jit_regions into functions called by jit_calls
+
+
+Moves the body of each jit_region into a new private function taking the
+region\'s buffers as memref arguments, and replaces the region by a
+jit_call of that function with the same operands, aliases and attributes.
+Constants defined above the region and used in it are cloned into the
+function. Its gpu_wrappers are placed in async.executes waiting on the
+stream XLA runs the jit_call on, which convert-parallel-to-gpu1 gives to
+the kernels it launches.
+"""
+@kwdef struct JITRegionToJITCallPass <: Pass
+end
+pass_name(::JITRegionToJITCallPass) = "jit-region-to-jit-call"
+
+"""
+    KernelCastPass(; kwargs...)
+
+`kernelcast`: Cast GPU kernel floating point type based on enzymexla.float_type attribute
+"""
+@kwdef struct KernelCastPass <: Pass
+end
+pass_name(::KernelCastPass) = "kernelcast"
+
+"""
+    LLVMToAffineAccessPass(; kwargs...)
+
+`llvm-to-affine-access`
+"""
+@kwdef struct LLVMToAffineAccessPass <: Pass
+end
+pass_name(::LLVMToAffineAccessPass) = "llvm-to-affine-access"
+
+"""
+    LLVMToMemrefAccessPass(; kwargs...)
+
+`llvm-to-memref-access`
+"""
+@kwdef struct LLVMToMemrefAccessPass <: Pass
+end
+pass_name(::LLVMToMemrefAccessPass) = "llvm-to-memref-access"
+
+"""
+    LibDeviceFuncsRaisingPass(; kwargs...)
+
+`libdevice-funcs-raise`: Raise libdevice function calls to arith/math operations
+
+# Options
+- `remove_freeze::Bool=true`: Whether to remove llvm freeze operations
+"""
+@kwdef struct LibDeviceFuncsRaisingPass <: Pass
+    remove_freeze::Union{Nothing,Bool} = nothing
+end
+pass_name(::LibDeviceFuncsRaisingPass) = "libdevice-funcs-raise"
+options(::LibDeviceFuncsRaisingPass) = (; remove_freeze="remove_freeze", )
+
+"""
+    LowerAlignedAffineAccessesPass(; kwargs...)
+
+`lower-aligned-affine-accesses`: Lower affine accesses that carry an alignment attribute to memref accesses that keep it
+
+
+llvm-to-affine-access records the alignment of the access it raised as an
+attribute on the affine.load/affine.store it made. Upstream lower-affine
+rebuilds those as memref accesses without carrying attributes over, so the
+recorded alignment is lost and the final llvm access is emitted at the
+element type\'s ABI alignment -- which may promise more than the pointer
+holds (a 16-byte member swap clang emits as `load i128, align 8`).
+
+Run before lower-affine, this lowers exactly the accesses that carry an
+alignment attribute, keeping their attributes; lower-affine handles the
+affine.apply this leaves behind, and everything else, as before.
+"""
+@kwdef struct LowerAlignedAffineAccessesPass <: Pass
+end
+pass_name(::LowerAlignedAffineAccessesPass) = "lower-aligned-affine-accesses"
+
+"""
+    LowerComplexOperationsPass(; kwargs...)
+
+`lower-complex-operations`: Lower operations on complex-element tensor types to use real elements with an extra dimension.
+
+# Options
+- `concat_dimension::String="first"`: Dimension to concatenate ('first' or 'last')
+"""
+@kwdef struct LowerComplexOperationsPass <: Pass
+    concat_dimension::Union{Nothing,String} = nothing
+end
+pass_name(::LowerComplexOperationsPass) = "lower-complex-operations"
+options(::LowerComplexOperationsPass) = (; concat_dimension="concat-dimension", )
+
+"""
+    LowerEnzymeJacobianStableHLO(; kwargs...)
+
+`lower-enzyme-jacobian-stablehlo`: Lowers JVPs/VJPs in StableHLO to fwddiff/autodiff calls
+"""
+@kwdef struct LowerEnzymeJacobianStableHLO <: Pass
+end
+pass_name(::LowerEnzymeJacobianStableHLO) = "lower-enzyme-jacobian-stablehlo"
+
+"""
+    LowerEnzymeXLABLASPass(; kwargs...)
+
+`lower-enzymexla-blas`: Lower enzymexla.blas ops to stablehlo
+
+# Options
+- `backend::String="cpu"`: HW backend
+- `blas_int_width::Int32=64`: Blas int width (32 or 64). Only used for CPU backend.
+"""
+@kwdef struct LowerEnzymeXLABLASPass <: Pass
+    backend::Union{Nothing,String} = nothing
+    blas_int_width::Union{Nothing,Int32} = nothing
+end
+pass_name(::LowerEnzymeXLABLASPass) = "lower-enzymexla-blas"
+options(::LowerEnzymeXLABLASPass) = (; backend="backend", blas_int_width="blas_int_width", )
+
+"""
+    LowerEnzymeXLALapackPass(; kwargs...)
+
+`lower-enzymexla-lapack`: Lower enzymexla.lapack ops to stablehlo
+
+# Options
+- `backend::String="cpu"`: HW backend
+- `blas_int_width::Int32=64`: Blas int width (32 or 64). Only used for CPU backend.
+"""
+@kwdef struct LowerEnzymeXLALapackPass <: Pass
+    backend::Union{Nothing,String} = nothing
+    blas_int_width::Union{Nothing,Int32} = nothing
+end
+pass_name(::LowerEnzymeXLALapackPass) = "lower-enzymexla-lapack"
+options(::LowerEnzymeXLALapackPass) = (; backend="backend", blas_int_width="blas_int_width", )
+
+"""
+    LowerEnzymeXLALinalgPass(; kwargs...)
+
+`lower-enzymexla-linalg`: Lower enzymexla linalg ops
+
+# Options
+- `backend::String="cpu"`: HW backend
+- `blas_int_width::Int32=64`: Blas int width (32 or 64). Only used for CPU backend.
+"""
+@kwdef struct LowerEnzymeXLALinalgPass <: Pass
+    backend::Union{Nothing,String} = nothing
+    blas_int_width::Union{Nothing,Int32} = nothing
+end
+pass_name(::LowerEnzymeXLALinalgPass) = "lower-enzymexla-linalg"
+options(::LowerEnzymeXLALinalgPass) = (; backend="backend", blas_int_width="blas_int_width", )
+
+"""
+    LowerEnzymeXLAMLPass(; kwargs...)
+
+`lower-enzymexla-ml`: Lower enzymexla math ops to stablehlo (deprecated alias for lower-enzymexla-math)
+
+# Options
+- `backend::String="cpu"`: HW backend
+- `decompose_tpu_fma::Bool=true`: Always decompose stablehlo.fma to multiply and add on TPU
+"""
+@kwdef struct LowerEnzymeXLAMLPass <: Pass
+    backend::Union{Nothing,String} = nothing
+    decompose_tpu_fma::Union{Nothing,Bool} = nothing
+end
+pass_name(::LowerEnzymeXLAMLPass) = "lower-enzymexla-ml"
+options(::LowerEnzymeXLAMLPass) = (; backend="backend", decompose_tpu_fma="decompose-tpu-fma", )
+
+"""
+    LowerEnzymeXLAMPIPass(; kwargs...)
+
+`lower-enzymexla-mpi`: Lower MPI Ops to LLVM
+
+# Options
+- `backend::String="cpu"`: HW backend
+- `ncclCommPtr::UInt64=0`: Pointer to nccl communicator instance
+"""
+@kwdef struct LowerEnzymeXLAMPIPass <: Pass
+    backend::Union{Nothing,String} = nothing
+    ncclCommPtr::Union{Nothing,UInt64} = nothing
+end
+pass_name(::LowerEnzymeXLAMPIPass) = "lower-enzymexla-mpi"
+options(::LowerEnzymeXLAMPIPass) = (; backend="backend", ncclCommPtr="ncclCommPtr", )
+
+"""
+    LowerEnzymeXLAMathPass(; kwargs...)
+
+`lower-enzymexla-math`: Lower enzymexla math ops to stablehlo
+
+# Options
+- `backend::String="cpu"`: HW backend
+- `decompose_tpu_fma::Bool=true`: Always decompose stablehlo.fma to multiply and add on TPU
+"""
+@kwdef struct LowerEnzymeXLAMathPass <: Pass
+    backend::Union{Nothing,String} = nothing
+    decompose_tpu_fma::Union{Nothing,Bool} = nothing
+end
+pass_name(::LowerEnzymeXLAMathPass) = "lower-enzymexla-math"
+options(::LowerEnzymeXLAMathPass) = (; backend="backend", decompose_tpu_fma="decompose-tpu-fma", )
+
+"""
+    LowerImpulseToStableHLOPass(; kwargs...)
+
+`lower-impulse-to-stablehlo`: Lower Impulse dialect ops to StableHLO
+
+
+Lower Impulse dialect ops (loop, dot, cholesky, triangular_solve, random, etc.)
+to StableHLO dialect operations.
+
+# Options
+- `backend::String="cpu"`: HW backend
+- `debug_dump::Bool=false`: Enable debug dump
+"""
+@kwdef struct LowerImpulseToStableHLOPass <: Pass
+    backend::Union{Nothing,String} = nothing
+    debug_dump::Union{Nothing,Bool} = nothing
+end
+pass_name(::LowerImpulseToStableHLOPass) = "lower-impulse-to-stablehlo"
+options(::LowerImpulseToStableHLOPass) = (; backend="backend", debug_dump="debug-dump", )
+
+"""
+    LowerImpulseTraceOpsPass(; kwargs...)
+
+`lower-impulse-trace-ops`: Lower Impulse trace manipulation ops to JIT calls
+
+
+Lower Impulse ops that requires JIT calls
+
+# Options
+- `backend::String="cpu"`: HW backend
+"""
+@kwdef struct LowerImpulseTraceOpsPass <: Pass
+    backend::Union{Nothing,String} = nothing
+end
+pass_name(::LowerImpulseTraceOpsPass) = "lower-impulse-trace-ops"
+options(::LowerImpulseTraceOpsPass) = (; backend="backend", )
+
+"""
+    LowerJITPass(; kwargs...)
+
+`lower-jit`: Lower jit call to custom call
+
+# Options
+- `jit::Bool=true`: Whether to jit the kernel
+- `dump_final_module::Bool=false`: whether to dump the final module before jit
+"""
+@kwdef struct LowerJITPass <: Pass
+    jit::Union{Nothing,Bool} = nothing
+    dump_final_module::Union{Nothing,Bool} = nothing
+end
+pass_name(::LowerJITPass) = "lower-jit"
+options(::LowerJITPass) = (; jit="jit", dump_final_module="dump_final_module", )
+
+"""
+    LowerKernelPass(; kwargs...)
+
+`lower-kernel`: Lower kernel to custom call
+
+# Options
+- `backend::String="cuda"`: HW backend
+"""
+@kwdef struct LowerKernelPass <: Pass
+    backend::Union{Nothing,String} = nothing
+end
+pass_name(::LowerKernelPass) = "lower-kernel"
+options(::LowerKernelPass) = (; backend="backend", )
+
+"""
+    LowerKernelToPolygeistPass(; kwargs...)
+
+`lower-kernel-to-polygeist`: Expose kernel calls as differentiable parallel loops
+
+
+Replaces each kernel_call by a jit_call of a new function taking the
+kernel\'s pointer arguments, which runs the kernel body over an
+affine.parallel of its grid and blocks. With `gpu-wrapper`, the loop is
+in a gpu_wrapper so that it runs on the device; without, it runs on the
+host.
+
+# Options
+- `gpu_wrapper::Bool=true`: Run the kernel body in a gpu_wrapper, on the device, rather than on the host
+"""
+@kwdef struct LowerKernelToPolygeistPass <: Pass
+    gpu_wrapper::Union{Nothing,Bool} = nothing
+end
+pass_name(::LowerKernelToPolygeistPass) = "lower-kernel-to-polygeist"
+options(::LowerKernelToPolygeistPass) = (; gpu_wrapper="gpu-wrapper", )
+
+"""
+    LowerTritonPass(; kwargs...)
+
+`lower-triton`: Lower Triton to xla custom call
+
+# Options
+- `backend::String="cuda"`: HW backend
+"""
+@kwdef struct LowerTritonPass <: Pass
+    backend::Union{Nothing,String} = nothing
+end
+pass_name(::LowerTritonPass) = "lower-triton"
+options(::LowerTritonPass) = (; backend="backend", )
+
+"""
+    MapSymbolPass(; kwargs...)
+
+`map-symbol`: Register a symbol to address mapping
+
+
+Register a symbol to address mapping, mainly used for JIT.
+
+This pass is not thought to be used on a regular pipeline. It exists because
+some transformation passes fail to run when run through `enzymexlamlir-opt`. 
+As they rely on taking symbols from the symbol table, it fails because such
+symbols are registered on runtime initialization by a frontend (e.g.
+Reactant).
+
+This pass is a workaround to register the symbols with mock values as if you
+were calling `EnzymeJaxMapSymbol`. This pass should only be used for
+testing.
+
+# Options
+- `symbols::Vector{String}`: List of symbols to register with mock values
+"""
+@kwdef struct MapSymbolPass <: Pass
+    symbols::Union{Nothing,Vector{String}} = nothing
+end
+pass_name(::MapSymbolPass) = "map-symbol"
+options(::MapSymbolPass) = (; symbols="symbols", )
+
+"""
+    MarkFunctionMemoryEffectsPass(; kwargs...)
+
+`mark-func-memory-effects`: Attach enzymexla.memory_effects attribute summarizing memory access
+
+# Options
+- `max_iterations::Int32=8`: propgate memory effects up to this many iterations (only for call graphs with cycles)
+- `assume_no_memory_effects::Bool=false`: assume no memory effects for ops not implementing MemoryEffectOpInterface
+"""
+@kwdef struct MarkFunctionMemoryEffectsPass <: Pass
+    max_iterations::Union{Nothing,Int32} = nothing
+    assume_no_memory_effects::Union{Nothing,Bool} = nothing
+end
+pass_name(::MarkFunctionMemoryEffectsPass) = "mark-func-memory-effects"
+options(::MarkFunctionMemoryEffectsPass) = (; max_iterations="max_iterations", assume_no_memory_effects="assume_no_memory_effects", )
+
+"""
+    MergeGPUModulesPass(; kwargs...)
+
+`merge-gpu-modules`: Merge all gpu modules into one
+"""
+@kwdef struct MergeGPUModulesPass <: Pass
+end
+pass_name(::MergeGPUModulesPass) = "merge-gpu-modules"
+
+"""
+    MultiFloatConversionPass(; kwargs...)
+
+`multi-float-conversion`: Rewrite floating-point computations to use multi-float representation (tensor of 2xY).
+
+# Options
+- `source_type::String="f64"`: Source floating-point type (e.g., f64, f32)
+- `target_type::String="f32"`: Target floating-point type (e.g., f32, f16, bf16)
+- `concat_dimension::String="first"`: Dimension to concatenate ('first' or 'last')
+- `expansion_size::Int32=2`: Number of limbs for expansion (1 or 2)
+- `convert_signatures::Bool=false`: Whether to convert function signatures
+- `div_substeps::Int32=0`: Number of Newton-Raphson iterations for division (0 for Dekker's algorithm)
+- `dot_general_to_reduce::Bool=true`: Whether to rewrite dot_general to mul + reduce as preprocessing
+- `precise_reduce::Bool=false`: Whether to use precise MultiFloat reduction with custom addition in block
+"""
+@kwdef struct MultiFloatConversionPass <: Pass
+    source_type::Union{Nothing,String} = nothing
+    target_type::Union{Nothing,String} = nothing
+    concat_dimension::Union{Nothing,String} = nothing
+    expansion_size::Union{Nothing,Int32} = nothing
+    convert_signatures::Union{Nothing,Bool} = nothing
+    div_substeps::Union{Nothing,Int32} = nothing
+    dot_general_to_reduce::Union{Nothing,Bool} = nothing
+    precise_reduce::Union{Nothing,Bool} = nothing
+end
+pass_name(::MultiFloatConversionPass) = "multi-float-conversion"
+options(::MultiFloatConversionPass) = (; source_type="source-type", target_type="target-type", concat_dimension="concat-dimension", expansion_size="expansion-size", convert_signatures="convert-signatures", div_substeps="div-substeps", dot_general_to_reduce="dot-general-to-reduce", precise_reduce="precise-reduce", )
+
+"""
+    OptimizeCommunication(; kwargs...)
+
+`optimize-communication`: Optimize communication
+
+# Options
+- `periodic_concat::Int32=0`: Convert Periodic Concat to Manual Computation with CollectivePermute
+- `rotate_comm::Int32=0`: Convert Rotate to Manual Computation with CollectivePermute
+- `rotate_spmd::Int32=0`: Convert Rotate to Spmd custom call
+- `multi_buffer::Int32=0`: Force multi-X to buffer
+- `multirotate_spmd::Int32=0`: Convert MultiRotate to Manual Computation with CollectivePermute
+- `wrap_custom_call::Int32=0`: Convert Wrap to Spmd custom call
+- `multirotate_custom_call::Int32=0`: Convert MultiRotate to Spmd custom call
+- `multislice_custom_call::Int32=0`: Convert MultiSlice to Spmd custom call
+- `multipad_custom_call::Int32=0`: Convert MultiPad to Spmd custom call
+- `rotate_to_pad_comm::Int32=1`: Perform a rotate with Padding to optimize the communication
+- `wrap_comm::Int32=0`: Convert Wrap to Manual Computation with CollectivePermute
+- `extend_comm::Int32=0`: Convert Extend to Manual Computation with CollectivePermute
+- `dus_to_pad_manual_comp_comm::Int32=0`: Perform a DUS with Padding with Manual Computation to optimize the communication
+- `dus_to_pad_comm::Int32=1`: Perform a DUS with Padding to optimize the communication
+- `dus_sink_slices_comm::Int32=0`: Move the slices feeding the update of a DUS on a sharded dimension down to the DUS, recomputing the update at the full extent
+- `dus_sink_slices_max_extra_percent::Int32=100`: Largest amount of discarded work dus_sink_slices_comm may add, as a percentage of the update's size along the dimension
+- `concat_two_operands_comm::Int32=0`: Convert Concatenate two operands to Manual Computation with CollectivePermute
+- `concat_to_dus::Int32=0`: Perform a Concatenate with Padding to optimize the communication
+- `concat_to_dus_any::Int32=0`: Perform a Concatenate with Padding to optimize the communication
+- `concat_to_rotatepad::Int32=0`: Perform a Concatenate with Padding to optimize the communication
+- `concat_to_pad_comm::Int32=1`: Perform a Concatenate with Padding to optimize the communication
+- `extend_to_pad_comm::Int32=1`: Perform an Extend with Padding to optimize the communication
+- `extend_to_pad_comm2::Int32=0`: Perform an Extend with Padding to optimize the communication
+- `concat_two_dus_like::Int32=0`: Perform a two-concat with pads and a manual select
+- `extend_dus_like::Int32=0`: Perform a two-concat with pads and a manual select
+- `dus_of_concat_slices::Int32=2`: Optimize DUS of concat of slices
+- `wrap_to_pad_comm::Int32=1`: Perform a Wrap with Padding to optimize the communication
+- `wrap_to_rotate::Int32=0`: Rewrite Wrap operations in terms of Extend and Rotate
+- `updatewithoutcorners_to_select::Int32=1`: Rewrite updatewithoutcorners_to_select to a select
+- `reorder_associative::Int32=1`: Reorder associative operations to minimize communication
+"""
+@kwdef struct OptimizeCommunication <: Pass
+    periodic_concat::Union{Nothing,Int32} = nothing
+    rotate_comm::Union{Nothing,Int32} = nothing
+    rotate_spmd::Union{Nothing,Int32} = nothing
+    multi_buffer::Union{Nothing,Int32} = nothing
+    multirotate_spmd::Union{Nothing,Int32} = nothing
+    wrap_custom_call::Union{Nothing,Int32} = nothing
+    multirotate_custom_call::Union{Nothing,Int32} = nothing
+    multislice_custom_call::Union{Nothing,Int32} = nothing
+    multipad_custom_call::Union{Nothing,Int32} = nothing
+    rotate_to_pad_comm::Union{Nothing,Int32} = nothing
+    wrap_comm::Union{Nothing,Int32} = nothing
+    extend_comm::Union{Nothing,Int32} = nothing
+    dus_to_pad_manual_comp_comm::Union{Nothing,Int32} = nothing
+    dus_to_pad_comm::Union{Nothing,Int32} = nothing
+    dus_sink_slices_comm::Union{Nothing,Int32} = nothing
+    dus_sink_slices_max_extra_percent::Union{Nothing,Int32} = nothing
+    concat_two_operands_comm::Union{Nothing,Int32} = nothing
+    concat_to_dus::Union{Nothing,Int32} = nothing
+    concat_to_dus_any::Union{Nothing,Int32} = nothing
+    concat_to_rotatepad::Union{Nothing,Int32} = nothing
+    concat_to_pad_comm::Union{Nothing,Int32} = nothing
+    extend_to_pad_comm::Union{Nothing,Int32} = nothing
+    extend_to_pad_comm2::Union{Nothing,Int32} = nothing
+    concat_two_dus_like::Union{Nothing,Int32} = nothing
+    extend_dus_like::Union{Nothing,Int32} = nothing
+    dus_of_concat_slices::Union{Nothing,Int32} = nothing
+    wrap_to_pad_comm::Union{Nothing,Int32} = nothing
+    wrap_to_rotate::Union{Nothing,Int32} = nothing
+    updatewithoutcorners_to_select::Union{Nothing,Int32} = nothing
+    reorder_associative::Union{Nothing,Int32} = nothing
+end
+pass_name(::OptimizeCommunication) = "optimize-communication"
+options(::OptimizeCommunication) = (; periodic_concat="periodic_concat", rotate_comm="rotate_comm", rotate_spmd="rotate_spmd", multi_buffer="multi_buffer", multirotate_spmd="multirotate_spmd", wrap_custom_call="wrap_custom_call", multirotate_custom_call="multirotate_custom_call", multislice_custom_call="multislice_custom_call", multipad_custom_call="multipad_custom_call", rotate_to_pad_comm="rotate_to_pad_comm", wrap_comm="wrap_comm", extend_comm="extend_comm", dus_to_pad_manual_comp_comm="dus_to_pad_manual_comp_comm", dus_to_pad_comm="dus_to_pad_comm", dus_sink_slices_comm="dus_sink_slices_comm", dus_sink_slices_max_extra_percent="dus_sink_slices_max_extra_percent", concat_two_operands_comm="concat_two_operands_comm", concat_to_dus="concat_to_dus", concat_to_dus_any="concat_to_dus_any", concat_to_rotatepad="concat_to_rotatepad", concat_to_pad_comm="concat_to_pad_comm", extend_to_pad_comm="extend_to_pad_comm", extend_to_pad_comm2="extend_to_pad_comm2", concat_two_dus_like="concat_two_dus_like", extend_dus_like="extend_dus_like", dus_of_concat_slices="dus_of_concat_slices", wrap_to_pad_comm="wrap_to_pad_comm", wrap_to_rotate="wrap_to_rotate", updatewithoutcorners_to_select="updatewithoutcorners_to_select", reorder_associative="reorder_associative", )
+
+"""
+    ParallelLICM(; kwargs...)
+
+`parallel-licm`: Perform LICM on known parallel (and serial) loops
+"""
+@kwdef struct ParallelLICM <: Pass
+end
+pass_name(::ParallelLICM) = "parallel-licm"
+
+"""
+    ParallelLower(; kwargs...)
+
+`parallel-lower`: Lower gpu launch op to parallel ops
+
+# Options
+- `wrapParallelOps::Bool=false`: Whether to throw a pass error if not fully raised
+"""
+@kwdef struct ParallelLower <: Pass
+    wrapParallelOps::Union{Nothing,Bool} = nothing
+end
+pass_name(::ParallelLower) = "parallel-lower"
+options(::ParallelLower) = (; wrapParallelOps="wrapParallelOps", )
+
+"""
+    PartialSymmetryAnnotatePass(; kwargs...)
+
+`partial-symmetry-annotate`: Annotate operations using partial symmetry analysis
+"""
+@kwdef struct PartialSymmetryAnnotatePass <: Pass
+end
+pass_name(::PartialSymmetryAnnotatePass) = "partial-symmetry-annotate"
+
+"""
+    PolygeistMem2Reg(; kwargs...)
+
+`polygeist-mem2reg`: Replace scf.if and similar with affine.if
+"""
+@kwdef struct PolygeistMem2Reg <: Pass
+end
+pass_name(::PolygeistMem2Reg) = "polygeist-mem2reg"
+
+"""
+    PrintLocationPass(; kwargs...)
+
+`print-location`: Print locations of attributed operations
+
+# Options
+- `print::Bool=true`: Whether to print the location
+- `attach::Bool=true`: Whether to attach the location as attribute
+"""
+@kwdef struct PrintLocationPass <: Pass
+    print::Union{Nothing,Bool} = nothing
+    attach::Union{Nothing,Bool} = nothing
+end
+pass_name(::PrintLocationPass) = "print-location"
+options(::PrintLocationPass) = (; print="print", attach="attach", )
+
+"""
+    PrintPass(; kwargs...)
+
+`print`: Print the module
+
+# Options
+- `stdout::Bool=true`: Whether to print to stdout (vs stderr)
+- `debug::Bool=false`: Whether to print to stdout (vs stderr)
+- `generic::Bool=false`: Whether to print to generic mlir form
+- `filename::String`: If not-empty, will print the module to a file
+"""
+@kwdef struct PrintPass <: Pass
+    stdout::Union{Nothing,Bool} = nothing
+    debug::Union{Nothing,Bool} = nothing
+    generic::Union{Nothing,Bool} = nothing
+    filename::Union{Nothing,String} = nothing
+end
+pass_name(::PrintPass) = "print"
+options(::PrintPass) = (; stdout="stdout", debug="debug", generic="generic", filename="filename", )
+
+"""
+    PropagateConstantBoundsPass(; kwargs...)
+
+`propagate-constant-bounds`: Propagate constant bounds
+
+
+Propagate constant bounds information:
+1. thread index 
+2. Block dimension 
+3. Block index.
+Additionally, set all the following attributes for all kernel pointers:
+1. align 128
+2. no alias 
+3. dereferenceable = tensor.size() * sizeof(element_type)
+"""
+@kwdef struct PropagateConstantBoundsPass <: Pass
+end
+pass_name(::PropagateConstantBoundsPass) = "propagate-constant-bounds"
+
+"""
+    RaiseTritonCustomCallPass(; kwargs...)
+
+`raise-triton-custom-call`: Raise triton custom kernel call
+"""
+@kwdef struct RaiseTritonCustomCallPass <: Pass
+end
+pass_name(::RaiseTritonCustomCallPass) = "raise-triton-custom-call"
+
+"""
+    RemoveAtomicsPass(; kwargs...)
+
+`remove-atomics`: Remove unnecessary atomics
+"""
+@kwdef struct RemoveAtomicsPass <: Pass
+end
+pass_name(::RemoveAtomicsPass) = "remove-atomics"
+
+"""
+    RemoveDuplicateFuncDefPass(; kwargs...)
+
+`remove-duplicate-func-def`: Remove duplicate function definitions
+"""
+@kwdef struct RemoveDuplicateFuncDefPass <: Pass
+end
+pass_name(::RemoveDuplicateFuncDefPass) = "remove-duplicate-func-def"
+
+"""
+    RestorePreserveNVVMPass(; kwargs...)
+
+`restore-preserve-nvvm`: Undo PreserveNVVM(Begin)'s linkage and inlining fixups once the raising has consumed the calls they protected
+"""
+@kwdef struct RestorePreserveNVVMPass <: Pass
+end
+pass_name(::RestorePreserveNVVMPass) = "restore-preserve-nvvm"
+
+"""
+    SCFCPUify(; kwargs...)
+
+`cpuify`: remove barrier ig
+
+# Options
+- `method::String="distribute"`: Method of doing distribution
+"""
+@kwdef struct SCFCPUify <: Pass
+    method::Union{Nothing,String} = nothing
+end
+pass_name(::SCFCPUify) = "cpuify"
+options(::SCFCPUify) = (; method="method", )
+
+"""
+    SCFCanonicalizeFor(; kwargs...)
+
+`canonicalize-scf-for`: Run some additional canonicalization for scf::for
+"""
+@kwdef struct SCFCanonicalizeFor <: Pass
+end
+pass_name(::SCFCanonicalizeFor) = "canonicalize-scf-for"
+
+"""
+    SCFParallelLoopUnroll(; kwargs...)
+
+`scf-parallel-loop-unroll`: Unroll and interleave scf parallel loops
+
+# Options
+- `unrollFactor::Int32=2`: Unroll factor
+"""
+@kwdef struct SCFParallelLoopUnroll <: Pass
+    unrollFactor::Union{Nothing,Int32} = nothing
+end
+pass_name(::SCFParallelLoopUnroll) = "scf-parallel-loop-unroll"
+options(::SCFParallelLoopUnroll) = (; unrollFactor="unrollFactor", )
+
+"""
+    SCFParallelSerialization(; kwargs...)
+
+`parallel-serialization`: Serialize SCF parallel loops
+"""
+@kwdef struct SCFParallelSerialization <: Pass
+end
+pass_name(::SCFParallelSerialization) = "parallel-serialization"
+
+"""
+    SROAWrappersPass(; kwargs...)
+
+`sroa-wrappers`: Run LLVM SROA (Scalar Replacement of Aggregates)
+
+# Options
+- `dump_prellvm::Bool=false`: Whether to dump LLVM before optimizations
+- `dump_postllvm::Bool=false`: Whether to dump LLVM after optimizations
+- `instcombine::Bool=false`: Whether to run instcombine
+- `instsimplify::Bool=true`: Whether to run instsimplify
+- `sroa::Bool=true`: Whether to run instsimplify
+- `set_private::Bool=true`: Whether to run instsimplify
+- `attributor::Bool=true`: Whether to run instsimplify
+"""
+@kwdef struct SROAWrappersPass <: Pass
+    dump_prellvm::Union{Nothing,Bool} = nothing
+    dump_postllvm::Union{Nothing,Bool} = nothing
+    instcombine::Union{Nothing,Bool} = nothing
+    instsimplify::Union{Nothing,Bool} = nothing
+    sroa::Union{Nothing,Bool} = nothing
+    set_private::Union{Nothing,Bool} = nothing
+    attributor::Union{Nothing,Bool} = nothing
+end
+pass_name(::SROAWrappersPass) = "sroa-wrappers"
+options(::SROAWrappersPass) = (; dump_prellvm="dump_prellvm", dump_postllvm="dump_postllvm", instcombine="instcombine", instsimplify="instsimplify", sroa="sroa", set_private="set_private", attributor="attributor", )
+
+"""
+    SimplifyAffineExprsPass(; kwargs...)
+
+`simplify-affine-exprs`
+"""
+@kwdef struct SimplifyAffineExprsPass <: Pass
+end
+pass_name(::SimplifyAffineExprsPass) = "simplify-affine-exprs"
+
+"""
+    SortBlockMemoryPass(; kwargs...)
+
+`sort-block-memory`: Hoist non-overlapping loads to the start of their block and sink stores to the end
+"""
+@kwdef struct SortBlockMemoryPass <: Pass
+end
+pass_name(::SortBlockMemoryPass) = "sort-block-memory"
+
+"""
+    SortMemory(; kwargs...)
+
+`sort-memory`: Sort memory accesses
+"""
+@kwdef struct SortMemory <: Pass
+end
+pass_name(::SortMemory) = "sort-memory"
+
+"""
+    SplitBranchedAccessesPass(; kwargs...)
+
+`split-branched-accesses`: Do an access whose index a branch chose in each arm instead
+
+
+An access at an index chosen between constants by a branch names no slot
+the store forwarding can see. Doing it in each arm, at the constant that
+arm chose, gives a constant index there, and the arithmetic in between
+rides along and folds.
+"""
+@kwdef struct SplitBranchedAccessesPass <: Pass
+end
+pass_name(::SplitBranchedAccessesPass) = "split-branched-accesses"
+
+"""
+    StripDeadPersonalityPass(; kwargs...)
+
+`strip-dead-personality`: Drop the personality of functions that have no landing pad, so the inliner accepts them
+"""
+@kwdef struct StripDeadPersonalityPass <: Pass
+end
+pass_name(::StripDeadPersonalityPass) = "strip-dead-personality"
+
+"""
+    StripGPUInfo(; kwargs...)
+
+`strip-gpu-info`: Stirng GPU Debug info
+"""
+@kwdef struct StripGPUInfo <: Pass
+end
+pass_name(::StripGPUInfo) = "strip-gpu-info"
+
+"""
+    TensorEmptyOpRaisingPass(; kwargs...)
+
+`tensor-empty-raise`: Raise tensor.empty ops
+"""
+@kwdef struct TensorEmptyOpRaisingPass <: Pass
+end
+pass_name(::TensorEmptyOpRaisingPass) = "tensor-empty-raise"
+
+"""
+    TestPolymerPass(; kwargs...)
+
+`test-polymer`
+"""
+@kwdef struct TestPolymerPass <: Pass
+end
+pass_name(::TestPolymerPass) = "test-polymer"
+
+"""
+    TrimCallsites(; kwargs...)
+
+`trim-callsites`: Trim callsite debug info
+
+# Options
+- `to_trim::String=""`: ;-separated list of prefixes to trim
+"""
+@kwdef struct TrimCallsites <: Pass
+    to_trim::Union{Nothing,String} = nothing
+end
+pass_name(::TrimCallsites) = "trim-callsites"
+options(::TrimCallsites) = (; to_trim="to_trim", )
+
+"""
+    UnrollSmallLoops(; kwargs...)
+
+`unroll-small-loops`: Fully unroll scf.for and affine.for loops of few iterations
+
+
+Fully unrolls every scf.for and affine.for whose trip count is a compile
+time constant of at most max_trip_count, while the operations it leaves
+(its trip count times the operations nested in its body, inner loops
+already unrolled) number at most max_nested_ops. A loop of no iteration
+(replaced by its initial values) or of a single one (by its body) is
+always removed, whatever the limits. No loop is partially unrolled.
+
+# Options
+- `max_trip_count::Int64=0`: Unroll a loop of at most this many iterations; loops of zero or one iteration are always removed
+- `max_nested_ops::Int64=-1`: Unroll a loop of two or more iterations only while its iterations times the operations nested in its body, inner loops already unrolled, is at most this (negative: no limit)
+"""
+@kwdef struct UnrollSmallLoops <: Pass
+    max_trip_count::Union{Nothing,Int64} = nothing
+    max_nested_ops::Union{Nothing,Int64} = nothing
+end
+pass_name(::UnrollSmallLoops) = "unroll-small-loops"
+options(::UnrollSmallLoops) = (; max_trip_count="max_trip_count", max_nested_ops="max_nested_ops", )
+
+"""
+    XLAMegakernelizePass(; kwargs...)
+
+`xla-megakernelize`: Fuse XLA wrappers and move host loops into XLA
+
+
+Combine compatible sequential enzymexla.xla_wrapper calls into one call.
+Operations between the calls must have no memory effects. Use one tensor
+state for each shared buffer. Pass the updated state from the first
+computation to the second computation. Keep separate state for other
+buffers. Allow duplicate buffer inputs when each view returns its input
+unchanged. For contiguous views of equal total size, use bitcasts and
+reshapes to read the shared state with a different shape or element type.
+Get dynamic buffer sizes from the runtime. Do not combine writes through
+duplicate inputs or views with different total sizes.
+Also apply the registered XLA wrapper canonicalization patterns.
+
+All inputs to the combined call must be available before the first call.
+Put specialized scalar inputs after the buffer inputs, in call order.
+Add the specialized input counts. Do not return results for these scalars.
+Do not combine calls with argument or result metadata.
+
+Replace an scf.for or affine.for with one XLA wrapper call. Put a
+stablehlo.while in the new function to execute the loop. The host loop
+must have one body block, no results, and an unused induction variable.
+Its body must contain exactly one wrapper call. Other body operations
+must have no regions and must be pure. These operations must be safe to
+execute even when the loop has zero iterations. Move them before the
+new wrapper call. The called StableHLO function must have one body block.
+
+Pass the induction variable and updated tensors to the next iteration.
+Read the upper bound, step, and specialized scalars from the new function\'s
+entry block. Do not pass them as loop state. Put constant bounds and steps
+directly in the new function.
+
+Use module-owned device storage for each dynamic bound or step. Later
+lowering passes allocate this storage at module initialization and free
+it at module finalization. Copy the current value to this storage before
+each call. Calls to the same loop must not overlap because they share
+this storage.
+
+Keep function references in the same symbol scope. Preserve the wrapper
+and function attributes. Add empty argument and result attributes for
+new bound buffers. Keep specialized inputs and their attributes at the end
+of the input list. Do not add results for specialized inputs.
+
+Compile the new function as one XLA program. The XLA backend determines
+the number of GPU kernels.
+"""
+@kwdef struct XLAMegakernelizePass <: Pass
+end
+pass_name(::XLAMegakernelizePass) = "xla-megakernelize"
+
+end # EnzymeXLA
