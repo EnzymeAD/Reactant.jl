@@ -69,16 +69,21 @@ function promote_to(
 end
 
 function promote_to(::Type{<:TracedRArray{T,0}}, rhs::TracedRNumber{T2}) where {T,T2}
-    return TracedRArray{T,0}((), @opcall(convert(TracedRNumber{T}, rhs)).mlir_data, ())
+    return TracedRArray{T,0}(
+        (), TracedUtils.get_mlir_data(@opcall(convert(TracedRNumber{T}, rhs))), ()
+    )
 end
 function promote_to(::Type{<:TracedRNumber{T}}, rhs::TracedRArray{T2,0}) where {T,T2}
-    return TracedRNumber{T}((), @opcall(convert(TracedRArray{T,0}, rhs)).mlir_data)
+    return TracedRNumber{T}(
+        (), TracedUtils.get_mlir_data(@opcall(convert(TracedRArray{T,0}, rhs)))
+    )
 end
 
 function promote_to(::Type{<:TracedRNumber{T}}, rhs::Number) where {T<:ReactantFloat8}
     res = @opcall(fill(rhs))
     return @opcall convert(
-        TracedRNumber{T}, TracedRNumber{unwrapped_eltype(res)}((), res.mlir_data)
+        TracedRNumber{T},
+        TracedRNumber{unwrapped_eltype(res)}((), TracedUtils.get_mlir_data(res)),
     )
 end
 
@@ -88,7 +93,7 @@ end
 
 function promote_to(::Type{<:TracedRNumber{T}}, rhs::T) where {T<:ReactantPrimitive}
     res = @opcall fill(rhs)
-    return TracedRNumber{T}((), res.mlir_data)
+    return TracedRNumber{T}((), TracedUtils.get_mlir_data(res))
 end
 
 function ReactantCore.promote_to_traced(x)

@@ -1,5 +1,6 @@
 using ..Reactant: MLIR, TracedUtils, AbstractRNG, TracedRArray, to_rarray
 using ..Compiler: @compile
+using ..TracedUtils: get_mlir_data
 
 include("Utils.jl")
 
@@ -310,7 +311,7 @@ function generate(
     trace_type = MLIR.IR.TensorType([1, pos_size], MLIR.IR.Type(Float64))
     weight_type = MLIR.IR.TensorType(Int64[], MLIR.IR.Type(Float64))
 
-    constraint_mlir = TracedUtils.get_mlir_data(constraint_tensor)
+    constraint_mlir = get_mlir_data(constraint_tensor)
 
     generate_op = MLIR.Dialects.impulse.generate(
         mlir_caller_args,

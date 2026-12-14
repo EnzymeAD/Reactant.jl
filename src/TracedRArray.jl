@@ -6,7 +6,8 @@ using Base.Broadcast: Broadcasted, AbstractArrayStyle, instantiate
 using ..Reactant: Reactant, TracedRArray, TracedRNumber, AnyTracedRArray, AnyTracedRVector
 using ..Reactant: MLIR, unwrapped_eltype
 using ..Ops: @opcall
-using ..TracedUtils: TracedUtils, get_mlir_data, set_mlir_data!, materialize_traced_array
+using ..TracedUtils:
+    TracedUtils, get_mlir_data, set_mlir_data!, get_paths, materialize_traced_array
 
 using ReactantCore: ReactantCore
 using GPUArraysCore: GPUArraysCore, @allowscalar
@@ -64,7 +65,9 @@ end
 Base.collect(x::TracedRArray) = copy(x)
 Base.collect(x::SubArray{<:TracedRNumber,<:Any,<:TracedRArray}) = copy(x)
 
-Base.copy(A::TracedRArray{T,N}) where {T,N} = TracedRArray{T,N}((), A.mlir_data, size(A))
+function Base.copy(A::TracedRArray{T,N}) where {T,N}
+    return TracedRArray{T,N}((), get_mlir_data(A), size(A))
+end
 
 function Base.similar(::TracedRArray, ::Type{T}, dims::Dims{N}) where {T,N}
     return (@opcall fill(
@@ -83,7 +86,9 @@ function Base.show(io::IOty, X::AnyTracedRArray) where {IOty<:Union{IO,IOContext
 end
 
 function Base.show(io::IOty, X::TracedRArray{T,N}) where {T,N,IOty<:Union{IO,IOContext}}
-    return print(io, "TracedRArray{", T, ",", N, "N}(", X.paths, ", size=", size(X), ")")
+    return print(
+        io, "TracedRArray{", T, ",", N, "N}(", get_paths(X), ", size=", size(X), ")"
+    )
 end
 
 for (jlop, _, _, merge) in
@@ -235,11 +240,13 @@ function overloaded_mapreduce(
 
     if dims isa Colon
         @assert size(res) == () "expected size of result to be (), got $(size(res))"
-        return TracedRNumber{unwrapped_eltype(res)}((), res.mlir_data)::TracedRNumber{res_T}
+        return TracedRNumber{unwrapped_eltype(res)}(
+            (), get_mlir_data(res)
+        )::TracedRNumber{res_T}
     end
     if res isa TracedRNumber
         res = TracedRArray{unwrapped_eltype(res),0}(
-            (), res.mlir_data, ()
+            (), get_mlir_data(res), ()
         )::TracedRArray{res_T,0}
     end
     shape = [ifelse(i in normalized_dims, 1, size(A, i)) for i in 1:N]
@@ -398,11 +405,13 @@ function Base.copyto!(
 end
 
 function Base.copyto!(dest::AnyTracedRArray{T}, src::AnyTracedRArray{T}) where {T}
-    TracedUtils.set_mlir_data!(
+    set_mlir_data!(
         dest,
-        materialize_traced_array(
-            reshape(materialize_traced_array(src)[1:length(dest)], size(dest))
-        ).mlir_data,
+        get_mlir_data(
+            materialize_traced_array(
+                reshape(materialize_traced_array(src)[1:length(dest)], size(dest))
+            ),
+        ),
     )
     return dest
 end
@@ -432,7 +441,7 @@ function _copyto!(dest::AnyTracedRArray, bc::Broadcasted)
         res0 = Reactant.broadcast_to_size(res0, size(dest))
     end
     res = Reactant.promote_to(TracedRArray{unwrapped_eltype(dest),ndims(dest)}, res0)
-    TracedUtils.set_mlir_data!(dest, res.mlir_data)
+    set_mlir_data!(dest, get_mlir_data(res))
     return dest
 end
 
@@ -556,7 +565,7 @@ function Base._cat_t(dims, ::Type{T}, X::TracedRArray...) where {T}
         MLIR.IR.result(
             # TODO: maybe we should do some conversion?
             MLIR.Dialects.stablehlo.concatenate(
-                collect(TracedUtils.get_mlir_data.(X));
+                collect(get_mlir_data.(X));
                 result_0=MLIR.IR.TensorType(collect(Int, shape), MLIR.IR.Type(RT)),
                 dimension=dims - 1, # stablehlo expects this to be zero-indexed
             ),
@@ -572,7 +581,7 @@ for (minT, maxT) in Iterators.product((Number, TracedRNumber), (Number, TracedRN
         min = Reactant.promote_to(TracedRNumber{T}, min)
         max = Reactant.promote_to(TracedRNumber{T}, max)
         y = @opcall clamp(min, materialize_traced_array(x), max)
-        TracedUtils.set_mlir_data!(x, y.mlir_data)
+        set_mlir_data!(x, get_mlir_data(y))
         return x
     end
 end
@@ -663,7 +672,7 @@ end
 
 internal_stack_reshape(x, new_shape) = reshape(x, new_shape)
 function internal_stack_reshape(x::TracedRNumber{T}, new_shape) where {T}
-    return internal_stack_reshape(TracedRArray{T,0}((), x.mlir_data, ()), new_shape)
+    return internal_stack_reshape(TracedRArray{T,0}((), get_mlir_data(x), ()), new_shape)
 end
 
 # sort
@@ -883,14 +892,14 @@ Base.findlast(x::AnyTracedRArray) = findlast(identity, x)
 # FIXME(#2236): we need to conditionally return `nothing` here if idx < 0
 function Base.findfirst(f::Function, x::AnyTracedRArray)
     idx = @opcall findfirst(materialize_traced_array(vec(f.(x))))
-    return TracedRNumber{Int}((), idx.mlir_data)
+    return TracedRNumber{Int}((), get_mlir_data(idx))
 end
 
 # FIXME(#2236): we need to conditionally return `nothing` here if idx < 0
 function Base.findlast(f::Function, x::AnyTracedRArray)
     fA = @opcall reverse(materialize_traced_array(vec(f.(x))); dimensions=[1])
     idx = @opcall findfirst(fA)
-    return length(x) + 1 - TracedRNumber{Int}((), idx.mlir_data)
+    return length(x) + 1 - TracedRNumber{Int}((), get_mlir_data(idx))
 end
 
 Base.findmin(x::AnyTracedRVector) = findmin(identity, x; dims=1)
@@ -1388,14 +1397,14 @@ end
 
 function Base.permutedims!(dest::AnyTracedRArray, src::AnyTracedRArray, perm)
     result = @opcall transpose(materialize_traced_array(src), Int64[perm...])
-    TracedUtils.set_mlir_data!(dest, result.mlir_data)
+    set_mlir_data!(dest, get_mlir_data(result))
     return dest
 end
 
 function Base.push!(a::TracedRArray{T,1}, items...) where {T}
     items_cat = Reactant.promote_to(TracedRArray{T,1}, [items...])
     result = @opcall concatenate([a, items_cat], 1)
-    a.mlir_data = result.mlir_data
+    set_mlir_data!(a, get_mlir_data(result))
     a.shape = result.shape
     return a
 end
@@ -1403,7 +1412,7 @@ end
 function Base.pushfirst!(a::TracedRArray{T,1}, items...) where {T}
     items_cat = Reactant.promote_to(TracedRArray{T,1}, [items...])
     result = @opcall concatenate([items_cat, a], 1)
-    a.mlir_data = result.mlir_data
+    set_mlir_data!(a, get_mlir_data(result))
     a.shape = result.shape
     return a
 end
@@ -1412,7 +1421,7 @@ function Base.pop!(a::TracedRArray{T,1}) where {T}
     @assert length(a) > 0
     val = @allowscalar a[end]
     sliced = @opcall slice(a, [1], [length(a) - 1])
-    a.mlir_data = sliced.mlir_data
+    set_mlir_data!(a, get_mlir_data(sliced))
     a.shape = sliced.shape
     return val
 end
@@ -1421,14 +1430,14 @@ function Base.popfirst!(a::TracedRArray{T,1}) where {T}
     @assert length(a) > 0
     val = @allowscalar a[1]
     sliced = @opcall slice(a, [2], [length(a)])
-    a.mlir_data = sliced.mlir_data
+    set_mlir_data!(a, get_mlir_data(sliced))
     a.shape = sliced.shape
     return val
 end
 
 function Base.append!(a::TracedRArray{T,1}, b::TracedRArray{T,1}) where {T}
     result = @opcall concatenate(TracedRArray{T,1}[a, b], 1)
-    a.mlir_data = result.mlir_data
+    set_mlir_data!(a, get_mlir_data(result))
     a.shape = result.shape
     return a
 end

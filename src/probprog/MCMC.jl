@@ -1,5 +1,6 @@
 import ..Reactant
 using ..Reactant: TracedRArray, ReactantRNG, ConcreteRNumber
+using ..TracedUtils: get_mlir_data
 using Serialization: Serialization
 
 function mcmc(
@@ -110,9 +111,9 @@ function mcmc(
     inverse_mass_matrix_val = if isnothing(inverse_mass_matrix)
         nothing
     else
-        TracedUtils.get_mlir_data(inverse_mass_matrix)
+        get_mlir_data(inverse_mass_matrix)
     end
-    step_size_val = isnothing(step_size) ? nothing : TracedUtils.get_mlir_data(step_size)
+    step_size_val = isnothing(step_size) ? nothing : get_mlir_data(step_size)
 
     inv_mass_type = if isnothing(inverse_mass_matrix_val)
         position_type
@@ -120,7 +121,7 @@ function mcmc(
         MLIR.IR.type(inverse_mass_matrix_val)
     end
 
-    trace_val = TracedUtils.get_mlir_data(original_trace)
+    trace_val = get_mlir_data(original_trace)
 
     mcmc_op = MLIR.Dialects.impulse.infer(
         mlir_caller_args,
@@ -263,19 +264,19 @@ function _infer(
     inverse_mass_matrix_val = if isnothing(inverse_mass_matrix)
         nothing
     else
-        TracedUtils.get_mlir_data(inverse_mass_matrix)
+        get_mlir_data(inverse_mass_matrix)
     end
-    step_size_val = isnothing(step_size) ? nothing : TracedUtils.get_mlir_data(step_size)
-    initial_position_val = TracedUtils.get_mlir_data(initial_position_2d)
+    step_size_val = isnothing(step_size) ? nothing : get_mlir_data(step_size)
+    initial_position_val = get_mlir_data(initial_position_2d)
     initial_gradient_val = if isnothing(initial_gradient_2d)
         nothing
     else
-        TracedUtils.get_mlir_data(initial_gradient_2d)
+        get_mlir_data(initial_gradient_2d)
     end
     initial_pe_val = if isnothing(initial_potential_energy)
         nothing
     else
-        TracedUtils.get_mlir_data(initial_potential_energy)
+        get_mlir_data(initial_potential_energy)
     end
 
     collection_size = num_samples ÷ thinning
@@ -306,12 +307,9 @@ function _infer(
     adaptation_in_vals = if isnothing(adaptation_state)
         MLIR.IR.Value[]
     else
-        MLIR.IR.Value[
-            TracedUtils.get_mlir_data(x) for x in adaptation_operands(adaptation_state)
-        ]
+        MLIR.IR.Value[get_mlir_data(x) for x in adaptation_operands(adaptation_state)]
     end
-    warmup_offset_val =
-        isnothing(warmup_offset) ? nothing : TracedUtils.get_mlir_data(warmup_offset)
+    warmup_offset_val = isnothing(warmup_offset) ? nothing : get_mlir_data(warmup_offset)
     total_warmup_attr = isnothing(total_warmup) ? nothing : Int64(total_warmup)
     adaptation_out_types = MLIR.IR.Type[
         scalar_type,

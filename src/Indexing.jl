@@ -3,7 +3,7 @@ module TracedIndexing
 using ..Reactant: Reactant, TracedRArray, TracedRNumber, TracedStepRangeLen, TracedUnitRange
 using ..Reactant: AnyTracedRArray, ancestor, unwrapped_eltype
 using ..Ops: @opcall
-using ..TracedUtils: TracedUtils
+using ..TracedUtils: TracedUtils, get_mlir_data, set_mlir_data!
 
 using GPUArraysCore: @allowscalar, assertscalar
 using ReactantCore: materialize_traced_array
@@ -15,9 +15,9 @@ function overloaded_unsafe_getindex end
 
 ## Number Indexing
 Base.getindex(a::TracedRNumber) = a
-Base.getindex(a::TracedRArray{T,0}) where {T} = TracedRNumber{T}((), a.mlir_data)
+Base.getindex(a::TracedRArray{T,0}) where {T} = TracedRNumber{T}((), get_mlir_data(a))
 function Base.getindex(a::TracedRArray{T,0}, ::CartesianIndex{0}) where {T}
-    return TracedRNumber{T}((), a.mlir_data)
+    return TracedRNumber{T}((), get_mlir_data(a))
 end
 
 ## Array Indexing
@@ -27,7 +27,7 @@ function Base.getindex(
 ) where {T,N}
     assertscalar("getindex(::TracedRArray, ::Vararg{Int, N})")
     res = @opcall(reshape(@opcall(dynamic_slice(a, [index...], ones(Int32, N))), Int[]))
-    return TracedRNumber{unwrapped_eltype(T)}((), res.mlir_data)
+    return TracedRNumber{unwrapped_eltype(T)}((), get_mlir_data(res))
 end
 
 function Base.getindex(
@@ -365,7 +365,7 @@ function Base.setindex!(a::TracedRArray{T,N}, v, indices::Vararg{Any,N}) where {
         # ```
         # signature, which would be confused with this one for N=1.
         v = Reactant.broadcast_to_size(v, size(a))
-        TracedUtils.set_mlir_data!(a, TracedUtils.get_mlir_data(v))
+        set_mlir_data!(a, get_mlir_data(v))
         return a
     end
     maybe_assert_scalar_setindexing(a, indices...)
@@ -421,7 +421,7 @@ function Base.setindex!(a::TracedRArray{T,N}, v, indices::Vararg{Any,N}) where {
                 index_vector_dim=gather_dims.index_vector_dim,
             )
         )[1]
-        TracedUtils.set_mlir_data!(a, TracedUtils.get_mlir_data(res))
+        set_mlir_data!(a, get_mlir_data(res))
         return v
     end
 
@@ -447,11 +447,13 @@ function Base.setindex!(a::TracedRArray{T,N}, v, indices::Vararg{Any,N}) where {
         end
     end
 
-    TracedUtils.set_mlir_data!(
+    set_mlir_data!(
         a,
-        @opcall(
-            dynamic_update_slice(a, v, [i isa Colon ? 1 : first(i) for i in indices])
-        ).mlir_data,
+        get_mlir_data(
+            @opcall(
+                dynamic_update_slice(a, v, [i isa Colon ? 1 : first(i) for i in indices])
+            )
+        ),
     )
     return v
 end
@@ -500,11 +502,14 @@ function getindex_cartesian(a::TracedRArray{T,N}, index::CartesianIndex{N}) wher
     assertscalar("getindex(::TracedRArray, ::CartesianIndex{N})")
     return TracedRNumber{unwrapped_eltype(T)}(
         (),
-        @opcall(
-            reshape(
-                @opcall(dynamic_slice(a, collect(Int64, index.I), ones(Int32, N))), Int64[]
+        get_mlir_data(
+            @opcall(
+                reshape(
+                    @opcall(dynamic_slice(a, collect(Int64, index.I), ones(Int32, N))),
+                    Int64[],
+                )
             )
-        ).mlir_data,
+        ),
     )
 end
 
@@ -670,7 +675,7 @@ function _setindex_scalar!(
             collect(size(a)),
         )
     )
-    TracedUtils.set_mlir_data!(a, TracedUtils.get_mlir_data(res))
+    set_mlir_data!(a, get_mlir_data(res))
     return a
 end
 
@@ -690,7 +695,7 @@ function _setindex_scalar_cartesian!(
             collect(size(a)),
         )
     )
-    TracedUtils.set_mlir_data!(a, TracedUtils.get_mlir_data(res))
+    set_mlir_data!(a, get_mlir_data(res))
     return a
 end
 
@@ -708,7 +713,7 @@ function _setindex_linear!(a::TracedRArray{T,N}, v, indices::AbstractArray) wher
                 collect(size(a)),
             )
         )
-        TracedUtils.set_mlir_data!(a, TracedUtils.get_mlir_data(res))
+        set_mlir_data!(a, get_mlir_data(res))
         return a
     end
 
@@ -722,7 +727,7 @@ function _setindex_linear!(a::TracedRArray{T,N}, v, indices::AbstractArray) wher
         scalar_index_to_cartesian(vec(indices), size(a)),
         Reactant.promote_to(TracedRArray{T,1}, materialize_traced_array(vec(v))),
     )
-    TracedUtils.set_mlir_data!(a, TracedUtils.get_mlir_data(res))
+    set_mlir_data!(a, get_mlir_data(res))
     return a
 end
 

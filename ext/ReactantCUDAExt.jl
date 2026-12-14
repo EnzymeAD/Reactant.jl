@@ -10,6 +10,7 @@ using Reactant:
     ReactantPrecompilationException,
     call_with_native
 using Reactant.Compiler: raising, kernelad, LLVMFunc, llvm_compiler_cache
+using Reactant.TracedUtils: get_mlir_data, set_mlir_data!, get_paths
 using Reactant.Ops: @opcall
 
 using Enzyme
@@ -1516,10 +1517,8 @@ Reactant.@reactant_overlay function (func::LLVMFunc{F,tt})(
             continue
         end
 
-        paths = Reactant.TracedUtils.get_paths(arg)
-
-        arg = arg.mlir_data
-        arg = Reactant.TracedUtils.transpose_val(arg)
+        paths = get_paths(arg)
+        arg = Reactant.TracedUtils.transpose_val(get_mlir_data(arg))
         if raised_buffers
             arg = _to_kernel_buffer(arg)
         end
@@ -1609,7 +1608,10 @@ Reactant.@reactant_overlay function (func::LLVMFunc{F,tt})(
     blk_operands = MLIR.IR.Value[]
     for idx in
         (blockdim.x, blockdim.y, blockdim.z, threaddim.x, threaddim.y, threaddim.z, shmem)
-        push!(blk_operands, Reactant.promote_to(Reactant.TracedRNumber{Int}, idx).mlir_data)
+        push!(
+            blk_operands,
+            get_mlir_data(Reactant.promote_to(Reactant.TracedRNumber{Int}, idx)),
+        )
     end
 
     @assert length(restys) == length(aliases)
@@ -1643,7 +1645,7 @@ Reactant.@reactant_overlay function (func::LLVMFunc{F,tt})(
         if raised_buffers
             res = _from_kernel_buffer(res, T)
         end
-        arg.mlir_data = Reactant.TracedUtils.transpose_val(res)
+        set_mlir_data!(arg, Reactant.TracedUtils.transpose_val(res))
         argidx += 1
     end
 end
