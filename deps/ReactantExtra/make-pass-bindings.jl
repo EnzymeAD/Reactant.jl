@@ -17,7 +17,7 @@ run(
     ),
 )
 
-dst_dir = joinpath(dirname(dirname(@__DIR__)), "src", "compiler", "Passes")
+dst_dir = joinpath(dirname(dirname(@__DIR__)), "src", "mlir", "Passes")
 mkpath(dst_dir)
 for file in pass_files
     Base.Filesystem.cp(

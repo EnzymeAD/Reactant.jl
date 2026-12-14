@@ -1,5 +1,5 @@
 module Transforms
-import ..Passes: Pass, pass_name, options
+import ...IR: Pass, argument, options
 
 """
     BubbleDownMemorySpaceCasts(; kwargs...)
@@ -45,9 +45,8 @@ func.func @op_with_cast_sequence(%arg0: memref<4x4xf32, 1>, %arg1: index, %arg2:
 }
 ```
 """
-@kwdef struct BubbleDownMemorySpaceCasts <: Pass
-end
-pass_name(::BubbleDownMemorySpaceCasts) = "bubble-down-memory-space-casts"
+@kwdef struct BubbleDownMemorySpaceCasts <: Pass end
+argument(::BubbleDownMemorySpaceCasts) = "bubble-down-memory-space-casts"
 
 """
     CSEPass(; kwargs...)
@@ -61,9 +60,8 @@ elimination. This pass relies on information provided by the
 operations. See [Common subexpression elimination](https://en.wikipedia.org/wiki/Common_subexpression_elimination)
 for more general details on this optimization.
 """
-@kwdef struct CSEPass <: Pass
-end
-pass_name(::CSEPass) = "cse"
+@kwdef struct CSEPass <: Pass end
+argument(::CSEPass) = "cse"
 
 """
     CanonicalizerPass(; kwargs...)
@@ -101,8 +99,20 @@ details.
     disable_patterns::Union{Nothing,Vector{String}} = nothing
     enable_patterns::Union{Nothing,Vector{String}} = nothing
 end
-pass_name(::CanonicalizerPass) = "canonicalize"
-options(::CanonicalizerPass) = (; top_down="top-down", region_simplify="region-simplify", max_iterations="max-iterations", max_num_rewrites="max-num-rewrites", test_convergence="test-convergence", cse_between_iterations="cse-between-iterations", filter_dialects="filter-dialects", disable_patterns="disable-patterns", enable_patterns="enable-patterns", )
+argument(::CanonicalizerPass) = "canonicalize"
+function options(::CanonicalizerPass)
+    return (;
+        top_down="top-down",
+        region_simplify="region-simplify",
+        max_iterations="max-iterations",
+        max_num_rewrites="max-num-rewrites",
+        test_convergence="test-convergence",
+        cse_between_iterations="cse-between-iterations",
+        filter_dialects="filter-dialects",
+        disable_patterns="disable-patterns",
+        enable_patterns="enable-patterns",
+    )
+end
 
 """
     CompositeFixedPointPass(; kwargs...)
@@ -116,17 +126,24 @@ number of iterations reached.
 # Options
 - `name::String="CompositeFixedPointPass"`: Composite pass display name
 - `pipeline::String`: Composite pass inner pipeline
-- `max_iterations::Int32=10`: Maximum number of iterations if inner pipeline
+- `max_iterations::Cint=10`: Maximum number of iterations if inner pipeline
 - `on_convergence_failure::Any=mlir::ConvergenceFailureAction::Warn`: Action to take if the pass fails to converge within max-iterations
 """
 @kwdef struct CompositeFixedPointPass <: Pass
     name::Union{Nothing,String} = nothing
     pipeline::Union{Nothing,String} = nothing
-    max_iterations::Union{Nothing,Int32} = nothing
+    max_iterations::Union{Nothing,Cint} = nothing
     on_convergence_failure::Union{Nothing,Any} = nothing
 end
-pass_name(::CompositeFixedPointPass) = "composite-fixed-point-pass"
-options(::CompositeFixedPointPass) = (; name="name", pipeline="pipeline", max_iterations="max-iterations", on_convergence_failure="on-convergence-failure", )
+argument(::CompositeFixedPointPass) = "composite-fixed-point-pass"
+function options(::CompositeFixedPointPass)
+    return (;
+        name="name",
+        pipeline="pipeline",
+        max_iterations="max-iterations",
+        on_convergence_failure="on-convergence-failure",
+    )
+end
 
 """
     ControlFlowSinkPass(; kwargs...)
@@ -149,9 +166,8 @@ It is recommended to run canonicalization first to remove unreachable
 blocks: ops in unreachable blocks may prevent other operations from being
 sunk as they may contain uses of their results
 """
-@kwdef struct ControlFlowSinkPass <: Pass
-end
-pass_name(::ControlFlowSinkPass) = "control-flow-sink"
+@kwdef struct ControlFlowSinkPass <: Pass end
+argument(::ControlFlowSinkPass) = "control-flow-sink"
 
 """
     GenerateRuntimeVerificationPass(; kwargs...)
@@ -164,13 +180,13 @@ This pass generates op-specific runtime checks using the
 passes that are suspected to introduce faulty IR.
 
 # Options
-- `verbose_level::UInt32=1`: Verbosity level for runtime verification messages: 0 = Minimum (only source location), 1 = Detailed (include full operation details, names, types, shapes, etc.)
+- `verbose_level::Cuint=1`: Verbosity level for runtime verification messages: 0 = Minimum (only source location), 1 = Detailed (include full operation details, names, types, shapes, etc.)
 """
 @kwdef struct GenerateRuntimeVerificationPass <: Pass
-    verbose_level::Union{Nothing,UInt32} = nothing
+    verbose_level::Union{Nothing,Cuint} = nothing
 end
-pass_name(::GenerateRuntimeVerificationPass) = "generate-runtime-verification"
-options(::GenerateRuntimeVerificationPass) = (; verbose_level="verbose-level", )
+argument(::GenerateRuntimeVerificationPass) = "generate-runtime-verification"
+options(::GenerateRuntimeVerificationPass) = (; verbose_level="verbose-level",)
 
 """
     InlinerPass(; kwargs...)
@@ -180,17 +196,24 @@ options(::GenerateRuntimeVerificationPass) = (; verbose_level="verbose-level", )
 # Options
 - `default_pipeline::String="canonicalize"`: The optimizer pipeline used for callables that do not have a dedicated optimizer pipeline in opPipelineList
 - `op_pipelines::Vector{Any}`: Callable operation specific optimizer pipelines (in the form of `dialect.op(pipeline)`)
-- `max_iterations::UInt32=4`: Maximum number of iterations when inlining within an SCC
-- `inlining_threshold::UInt32=-1U`: If the ratio between the number of the operations in the callee and the number of the operations in the caller exceeds this value (in percentage), then the callee is not inlined even if it is legal to inline it
+- `max_iterations::Cuint=4`: Maximum number of iterations when inlining within an SCC
+- `inlining_threshold::Cuint=-1U`: If the ratio between the number of the operations in the callee and the number of the operations in the caller exceeds this value (in percentage), then the callee is not inlined even if it is legal to inline it
 """
 @kwdef struct InlinerPass <: Pass
     default_pipeline::Union{Nothing,String} = nothing
     op_pipelines::Union{Nothing,Vector{Any}} = nothing
-    max_iterations::Union{Nothing,UInt32} = nothing
-    inlining_threshold::Union{Nothing,UInt32} = nothing
+    max_iterations::Union{Nothing,Cuint} = nothing
+    inlining_threshold::Union{Nothing,Cuint} = nothing
 end
-pass_name(::InlinerPass) = "inline"
-options(::InlinerPass) = (; default_pipeline="default-pipeline", op_pipelines="op-pipelines", max_iterations="max-iterations", inlining_threshold="inlining-threshold", )
+argument(::InlinerPass) = "inline"
+function options(::InlinerPass)
+    return (;
+        default_pipeline="default-pipeline",
+        op_pipelines="op-pipelines",
+        max_iterations="max-iterations",
+        inlining_threshold="inlining-threshold",
+    )
+end
 
 """
     LocationSnapshot(; kwargs...)
@@ -246,26 +269,33 @@ of a [`Name Location`](Dialects/Builtin.md/#nameloc) with the specified tag.
     print_local_scope::Union{Nothing,Bool} = nothing
     pretty_debuginfo::Union{Nothing,Bool} = nothing
 end
-pass_name(::LocationSnapshot) = "snapshot-op-locations"
-options(::LocationSnapshot) = (; filename="filename", tag="tag", print_debuginfo="print-debuginfo", print_op_generic="print-op-generic", print_local_scope="print-local-scope", pretty_debuginfo="pretty-debuginfo", )
+argument(::LocationSnapshot) = "snapshot-op-locations"
+function options(::LocationSnapshot)
+    return (;
+        filename="filename",
+        tag="tag",
+        print_debuginfo="print-debuginfo",
+        print_op_generic="print-op-generic",
+        print_local_scope="print-local-scope",
+        pretty_debuginfo="pretty-debuginfo",
+    )
+end
 
 """
     LoopInvariantCodeMotionPass(; kwargs...)
 
 `loop-invariant-code-motion`: Hoist loop invariant instructions outside of the loop
 """
-@kwdef struct LoopInvariantCodeMotionPass <: Pass
-end
-pass_name(::LoopInvariantCodeMotionPass) = "loop-invariant-code-motion"
+@kwdef struct LoopInvariantCodeMotionPass <: Pass end
+argument(::LoopInvariantCodeMotionPass) = "loop-invariant-code-motion"
 
 """
     LoopInvariantSubsetHoistingPass(; kwargs...)
 
 `loop-invariant-subset-hoisting`: Hoist loop invariant subset ops outside of the loop
 """
-@kwdef struct LoopInvariantSubsetHoistingPass <: Pass
-end
-pass_name(::LoopInvariantSubsetHoistingPass) = "loop-invariant-subset-hoisting"
+@kwdef struct LoopInvariantSubsetHoistingPass <: Pass end
+argument(::LoopInvariantSubsetHoistingPass) = "loop-invariant-subset-hoisting"
 
 """
     Mem2Reg(; kwargs...)
@@ -290,8 +320,8 @@ without mutation.
 @kwdef struct Mem2Reg <: Pass
     region_simplify::Union{Nothing,Bool} = nothing
 end
-pass_name(::Mem2Reg) = "mem2reg"
-options(::Mem2Reg) = (; region_simplify="region-simplify", )
+argument(::Mem2Reg) = "mem2reg"
+options(::Mem2Reg) = (; region_simplify="region-simplify",)
 
 """
     PrintIRPass(; kwargs...)
@@ -308,8 +338,8 @@ purposes to inspect the IR at a specific point in the pipeline.
 @kwdef struct PrintIRPass <: Pass
     label::Union{Nothing,String} = nothing
 end
-pass_name(::PrintIRPass) = "print-ir"
-options(::PrintIRPass) = (; label="label", )
+argument(::PrintIRPass) = "print-ir"
+options(::PrintIRPass) = (; label="label",)
 
 """
     PrintOpStatsPass(; kwargs...)
@@ -322,8 +352,8 @@ options(::PrintIRPass) = (; label="label", )
 @kwdef struct PrintOpStatsPass <: Pass
     json::Union{Nothing,Bool} = nothing
 end
-pass_name(::PrintOpStatsPass) = "print-op-stats"
-options(::PrintOpStatsPass) = (; json="json", )
+argument(::PrintOpStatsPass) = "print-op-stats"
+options(::PrintOpStatsPass) = (; json="json",)
 
 """
     RemoveDeadValuesPass(; kwargs...)
@@ -491,8 +521,8 @@ RegionBranchOpInterface. Instead, it just sets dead operands to
 @kwdef struct RemoveDeadValuesPass <: Pass
     canonicalize::Union{Nothing,Bool} = nothing
 end
-pass_name(::RemoveDeadValuesPass) = "remove-dead-values"
-options(::RemoveDeadValuesPass) = (; canonicalize="canonicalize", )
+argument(::RemoveDeadValuesPass) = "remove-dead-values"
+options(::RemoveDeadValuesPass) = (; canonicalize="canonicalize",)
 
 """
     SCCPPass(; kwargs...)
@@ -508,9 +538,8 @@ constant are replaced, and removed if possible.
 This implementation is based on the algorithm described by Wegman and Zadeck
 in [“Constant Propagation with Conditional Branches”](https://dl.acm.org/doi/10.1145/103135.103136) (1991).
 """
-@kwdef struct SCCPPass <: Pass
-end
-pass_name(::SCCPPass) = "sccp"
+@kwdef struct SCCPPass <: Pass end
+argument(::SCCPPass) = "sccp"
 
 """
     SROA(; kwargs...)
@@ -529,9 +558,8 @@ the `DestructurableAccessorOpInterface`. If the accessors provide a view
 into the struct, users of the view must ensure it is used in a type-safe
 manner and within bounds by implementing `TypeSafeOpInterface`.
 """
-@kwdef struct SROA <: Pass
-end
-pass_name(::SROA) = "sroa"
+@kwdef struct SROA <: Pass end
+argument(::SROA) = "sroa"
 
 """
     StripDebugInfoPass(; kwargs...)
@@ -542,9 +570,8 @@ pass_name(::SROA) = "sroa"
 This pass strips the IR of any location information, by replacing all
 operation locations with [`unknown`](Dialects/Builtin.md/#unknownloc).
 """
-@kwdef struct StripDebugInfoPass <: Pass
-end
-pass_name(::StripDebugInfoPass) = "strip-debuginfo"
+@kwdef struct StripDebugInfoPass <: Pass end
+argument(::StripDebugInfoPass) = "strip-debuginfo"
 
 """
     SymbolDCEPass(; kwargs...)
@@ -589,9 +616,8 @@ func.func public @public_function() {
 See [Symbols and SymbolTables](SymbolsAndSymbolTables.md) for more
 information on `Symbols`.
 """
-@kwdef struct SymbolDCEPass <: Pass
-end
-pass_name(::SymbolDCEPass) = "symbol-dce"
+@kwdef struct SymbolDCEPass <: Pass end
+argument(::SymbolDCEPass) = "symbol-dce"
 
 """
     SymbolPrivatizePass(; kwargs...)
@@ -608,8 +634,8 @@ except if listed in `exclude` pass option.
 @kwdef struct SymbolPrivatizePass <: Pass
     exclude::Union{Nothing,Vector{String}} = nothing
 end
-pass_name(::SymbolPrivatizePass) = "symbol-privatize"
-options(::SymbolPrivatizePass) = (; exclude="exclude", )
+argument(::SymbolPrivatizePass) = "symbol-privatize"
+options(::SymbolPrivatizePass) = (; exclude="exclude",)
 
 """
     TopologicalSortPass(; kwargs...)
@@ -627,9 +653,8 @@ This sort is stable. If the block is already topologically sorted, the IR
 is not changed. Operations that form a cycle are moved to the end of the
 regions in a stable order.
 """
-@kwdef struct TopologicalSortPass <: Pass
-end
-pass_name(::TopologicalSortPass) = "topological-sort"
+@kwdef struct TopologicalSortPass <: Pass end
+argument(::TopologicalSortPass) = "topological-sort"
 
 """
     TrivialDeadCodeEliminationPass(; kwargs...)
@@ -658,8 +683,10 @@ nested under the current operation.
     recursive::Union{Nothing,Bool} = nothing
     remove_blocks::Union{Nothing,Bool} = nothing
 end
-pass_name(::TrivialDeadCodeEliminationPass) = "trivial-dce"
-options(::TrivialDeadCodeEliminationPass) = (; recursive="recursive", remove_blocks="remove-blocks", )
+argument(::TrivialDeadCodeEliminationPass) = "trivial-dce"
+function options(::TrivialDeadCodeEliminationPass)
+    return (; recursive="recursive", remove_blocks="remove-blocks")
+end
 
 """
     ViewOpGraphPass(; kwargs...)
@@ -680,20 +707,28 @@ Note: See https://www.graphviz.org/doc/info/lang.html for more information
 about the Graphviz DOT language.
 
 # Options
-- `max_label_len::UInt32=20`: Limit attribute/type length to number of chars
+- `max_label_len::Cuint=20`: Limit attribute/type length to number of chars
 - `print_attrs::Bool=true`: Print attributes of operations
 - `print_control_flow_edges::Bool=false`: Print control flow edges
 - `print_data_flow_edges::Bool=true`: Print data flow edges
 - `print_result_types::Bool=true`: Print result types of operations
 """
 @kwdef struct ViewOpGraphPass <: Pass
-    max_label_len::Union{Nothing,UInt32} = nothing
+    max_label_len::Union{Nothing,Cuint} = nothing
     print_attrs::Union{Nothing,Bool} = nothing
     print_control_flow_edges::Union{Nothing,Bool} = nothing
     print_data_flow_edges::Union{Nothing,Bool} = nothing
     print_result_types::Union{Nothing,Bool} = nothing
 end
-pass_name(::ViewOpGraphPass) = "view-op-graph"
-options(::ViewOpGraphPass) = (; max_label_len="max-label-len", print_attrs="print-attrs", print_control_flow_edges="print-control-flow-edges", print_data_flow_edges="print-data-flow-edges", print_result_types="print-result-types", )
+argument(::ViewOpGraphPass) = "view-op-graph"
+function options(::ViewOpGraphPass)
+    return (;
+        max_label_len="max-label-len",
+        print_attrs="print-attrs",
+        print_control_flow_edges="print-control-flow-edges",
+        print_data_flow_edges="print-data-flow-edges",
+        print_result_types="print-result-types",
+    )
+end
 
 end # Transforms

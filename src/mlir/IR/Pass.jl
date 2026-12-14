@@ -1,6 +1,37 @@
-abstract type AbstractPass end
+"""
+    Pass
 
-function pass_run(::Context, ::P, _) where {P<:AbstractPass}
+Supertype of MLIR passes. `print` and `string` give the textual form of a pass in a pass
+pipeline (e.g. `"enzyme-hlo-opt{max_iterations=10}"`).
+"""
+abstract type Pass end
+
+"""
+    argument(pass::Pass)
+
+Registered argument name of `pass` in a textual pass pipeline (e.g. `"enzyme-hlo-opt"`).
+"""
+function argument end
+
+# maps the option fields of a pass to their names in the textual pass pipeline
+options(::Pass) = (;)
+
+# options left as `nothing` are omitted, so that the pass takes their default value
+function Base.print(io::IO, pass::Pass)
+    print(io, argument(pass))
+    first = true
+    for (field, name) in pairs(options(pass))
+        value = getfield(pass, field)
+        isnothing(value) && continue
+        print(io, first ? "{" : " ", name, "=")
+        value isa AbstractVector ? join(io, value, ",") : print(io, value)
+        first = false
+    end
+    first || print(io, "}")
+    return nothing
+end
+
+function pass_run(::Context, ::P, _) where {P<:Pass}
     return error("pass $P does not implement `MLIR.pass_run`")
 end
 

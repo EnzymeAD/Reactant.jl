@@ -519,7 +519,7 @@ bool emitPassDefs(const llvm::RecordKeeper &recordKeeper,
 """
 @kwdef struct {0} <: Pass
 {2}end
-pass_name(::{0}) = "{3}"
+argument(::{0}) = "{3}"
 )";
 
   std::string contents = "";
@@ -569,7 +569,7 @@ pass_name(::{0}) = "{3}"
     os << contents;
   } else {
     os << llvm::formatv(R"(module {0}
-import ..Passes: Pass, pass_name, options
+import ...IR: Pass, argument, options
 {1}
 end # {0}
 )",

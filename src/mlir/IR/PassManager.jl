@@ -2,7 +2,7 @@ using StableRNGs: StableRNG
 
 mutable struct ExternalPassHandle
     ctx::Union{Nothing,Context}
-    pass::AbstractPass
+    pass::Pass
 end
 
 @checked struct PassManager
