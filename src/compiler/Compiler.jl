@@ -252,6 +252,111 @@ function kernelad()
     return !Base.isempty(stack) && last(stack)
 end
 
+"""
+    platform_pass_strings(backend, client, compile_options; is_raising)
+
+The backend-dependent pass strings of `compile_mlir!`. CUDA and ROCm also read the default
+device of `client`.
+
+  - `kern`: lowers `enzymexla.kernel_call` ops
+  - `jit`: lowers `enzymexla.jit_call` ops, GPU modules and LLVM functions
+  - `lower_enzymexla_passes`: lowers `enzymexla` linalg, BLAS, LAPACK, math and `comm` ops
+"""
+function platform_pass_strings(
+    backend::String, client, compile_options::CompileOptions; is_raising::Bool
+)
+    toolkit = XLA.CUDA_DATA_DIR[]
+    cuda_sm_major = 0
+    cuda_sm_minor = 0
+
+    if backend == "cpu" ||
+        backend == "tpu" ||
+        backend == "neuron" ||
+        backend == "trainium" ||
+        backend == "julia-cpu"
+        kern = "lower-kernel{backend=cpu},canonicalize"
+        if backend == "tpu" || backend == "neuron" || backend == "trainium"
+            jit = "lower-affine,$(OpenMP[] ? "convert-scf-to-openmp" : "convert-scf-to-cf"),convert-polygeist-to-llvm{backend=cpu preserve-xla-funcs=true},lower-jit,symbol-dce,strip-debuginfo"
+        else
+            jit = "lower-affine,$(OpenMP[] ? "convert-scf-to-openmp" : "convert-scf-to-cf"),convert-polygeist-to-llvm{backend=cpu preserve-xla-funcs=true},lower-jit,symbol-dce"
+        end
+    elseif backend == "rocm"
+        kern = if is_raising
+            "lower-kernel{backend=cpu},symbol-dce,canonicalize"
+        else
+            "lower-kernel,canonicalize"
+        end
+
+        arch = XLA.rocm_gcn_arch_name(XLA.default_device(client))
+        isempty(arch) && error("Could not determine the gfx target of the ROCm device")
+        toolkit_option = isempty(XLA.ROCM_PATH[]) ? "" : " toolkit=$(XLA.ROCM_PATH[])"
+
+        jit = "convert-polygeist-to-llvm{backend=rocm preserve-xla-funcs=true},strip-gpu-info,rocdl-attach-target{arch=$(arch) O=$(cuOptLevel[])},enzymexla-gpu-module-to-binary{format=fatbin$(toolkit_option) parallel=true},lower-jit,symbol-dce"
+    else
+        kern = if is_raising
+            "lower-kernel{backend=cpu},symbol-dce,canonicalize"
+        else
+            "lower-kernel,canonicalize"
+        end
+
+        device_properties = XLA.device_properties(XLA.default_device(client))
+        cuda_sm_major = device_properties.major
+        cuda_sm_minor = device_properties.minor
+        cubinChip = "sm_$(cuda_sm_major)$(cuda_sm_minor)"
+        cuda_get_kernel = div(MLIR.API.ReactantHermeticCudaGetVersion(), 1000) == 12
+
+        # `deduplicate-gpu-modules` merges structurally identical kernels before they are compiled to
+        # binaries; the host wrappers that launch them then differ only in name, so
+        # `remove-duplicate-func-def` merges those before `lower-jit` compiles each one.
+        jit = "strip-gpu-info,deduplicate-gpu-modules,convert-polygeist-to-llvm{backend=cuda preserve-xla-funcs=true cuda-get-kernel=$(cuda_get_kernel)},nvvm-attach-target{chip=$(cubinChip) features=$(cubinFeatures()) O=$(cuOptLevel[])},enzymexla-gpu-module-to-binary{format=$(cubinFormat[]) toolkit=$toolkit parallel=true},remove-duplicate-func-def,lower-jit,symbol-dce"
+    end
+
+    blas_int_width = sizeof(BlasInt) * 8
+    lower_enzymexla_linalg_pass = let backend = backend == "julia-cpu" ? "cpu" : backend
+        join(
+            [
+                "lower-enzymexla-linalg{backend=$backend blas_int_width=$blas_int_width}",
+                "lower-enzymexla-blas{backend=$backend blas_int_width=$blas_int_width}",
+                "lower-enzymexla-lapack{backend=$backend blas_int_width=$blas_int_width}",
+            ],
+            ",",
+        )
+    end
+    # cuDNN fused SDPA (__cudnn$fmha*) requires SM80 (Ampere) or newer; fall back
+    # to StableHLO decomposition on older CUDA architectures (e.g. V100/T4).
+    math_backend = if backend == "cuda" && cuda_sm_major < 8
+        "cuda_sm$(cuda_sm_major)$(cuda_sm_minor)"
+    elseif backend == "julia-cpu"
+        "cpu"
+    else
+        backend
+    end
+    lower_enzymexla_math_pass = "lower-enzymexla-math{backend=$math_backend}"
+    lower_comm_pass = if compile_options.comm_options.lowering_target === :jit
+        if backend == "cuda"
+            "legalize-mpi-to-nccl,lower-comm-to-jit{mpi_request_width=$(MPI_REQUEST_WIDTH[])},reconcile-unrealized-casts"
+        else
+            "lower-comm-to-jit{mpi_request_width=$(MPI_REQUEST_WIDTH[])},reconcile-unrealized-casts"
+        end
+    elseif compile_options.comm_options.lowering_target === :ffi
+        "lower-comm-to-stablehlo"
+    else
+        error("Unknown comm lowering target: $(compile_options.comm_options.lowering_target)")
+    end
+    lower_enzymexla_passes = join(
+        [lower_enzymexla_linalg_pass, lower_enzymexla_math_pass, lower_comm_pass], ","
+    )
+
+    return (; kern, jit, lower_enzymexla_passes)
+end
+
+# Profiler, dump and error key of the `:all`, `:kernelad` and `:after_enzyme` pipeline.
+function _main_pipeline_key(compile_options::CompileOptions)
+    compile_options.optimization_passes === :after_enzyme && return "after_enzyme"
+    compile_options.optimization_passes === :kernelad && return "kernelad"
+    return "all"
+end
+
 # The pass pipeline is independent of the model's Julia function and argument types.
 Base.@nospecializeinfer function compile_mlir!(
     mod,
@@ -345,51 +450,9 @@ Base.@nospecializeinfer function compile_mlir!(
         raise isa Bool && (raise = true)
     end
 
-    toolkit = XLA.CUDA_DATA_DIR[]
-    cuda_sm_major = 0
-    cuda_sm_minor = 0
-
-    if backend == "cpu" ||
-        backend == "tpu" ||
-        backend == "neuron" ||
-        backend == "trainium" ||
-        backend == "julia-cpu"
-        kern = "lower-kernel{backend=cpu},canonicalize"
-        if backend == "tpu" || backend == "neuron" || backend == "trainium"
-            jit = "lower-affine,$(OpenMP[] ? "convert-scf-to-openmp" : "convert-scf-to-cf"),convert-polygeist-to-llvm{backend=cpu preserve-xla-funcs=true},lower-jit,symbol-dce,strip-debuginfo"
-        else
-            jit = "lower-affine,$(OpenMP[] ? "convert-scf-to-openmp" : "convert-scf-to-cf"),convert-polygeist-to-llvm{backend=cpu preserve-xla-funcs=true},lower-jit,symbol-dce"
-        end
-    elseif backend == "rocm"
-        kern = if is_raising
-            "lower-kernel{backend=cpu},symbol-dce,canonicalize"
-        else
-            "lower-kernel,canonicalize"
-        end
-
-        arch = XLA.rocm_gcn_arch_name(XLA.default_device(client))
-        isempty(arch) && error("Could not determine the gfx target of the ROCm device")
-        toolkit_option = isempty(XLA.ROCM_PATH[]) ? "" : " toolkit=$(XLA.ROCM_PATH[])"
-
-        jit = "convert-polygeist-to-llvm{backend=rocm preserve-xla-funcs=true},strip-gpu-info,rocdl-attach-target{arch=$(arch) O=$(cuOptLevel[])},enzymexla-gpu-module-to-binary{format=fatbin$(toolkit_option) parallel=true},lower-jit,symbol-dce"
-    else
-        kern = if is_raising
-            "lower-kernel{backend=cpu},symbol-dce,canonicalize"
-        else
-            "lower-kernel,canonicalize"
-        end
-
-        device_properties = XLA.device_properties(XLA.default_device(client))
-        cuda_sm_major = device_properties.major
-        cuda_sm_minor = device_properties.minor
-        cubinChip = "sm_$(cuda_sm_major)$(cuda_sm_minor)"
-        cuda_get_kernel = div(MLIR.API.ReactantHermeticCudaGetVersion(), 1000) == 12
-
-        # `deduplicate-gpu-modules` merges structurally identical kernels before they are compiled to
-        # binaries; the host wrappers that launch them then differ only in name, so
-        # `remove-duplicate-func-def` merges those before `lower-jit` compiles each one.
-        jit = "strip-gpu-info,deduplicate-gpu-modules,convert-polygeist-to-llvm{backend=cuda preserve-xla-funcs=true cuda-get-kernel=$(cuda_get_kernel)},nvvm-attach-target{chip=$(cubinChip) features=$(cubinFeatures()) O=$(cuOptLevel[])},enzymexla-gpu-module-to-binary{format=$(cubinFormat[]) toolkit=$toolkit parallel=true},remove-duplicate-func-def,lower-jit,symbol-dce"
-    end
+    (; kern, jit, lower_enzymexla_passes) = platform_pass_strings(
+        backend, client, compile_options; is_raising
+    )
 
     recognize_comms = true
     lower_comms = true
@@ -445,42 +508,6 @@ Base.@nospecializeinfer function compile_mlir!(
         "canonicalize"
     end
 
-    blas_int_width = sizeof(BlasInt) * 8
-    lower_enzymexla_linalg_pass = let backend = backend == "julia-cpu" ? "cpu" : backend
-        join(
-            [
-                "lower-enzymexla-linalg{backend=$backend blas_int_width=$blas_int_width}",
-                "lower-enzymexla-blas{backend=$backend blas_int_width=$blas_int_width}",
-                "lower-enzymexla-lapack{backend=$backend blas_int_width=$blas_int_width}",
-            ],
-            ",",
-        )
-    end
-    # cuDNN fused SDPA (__cudnn$fmha*) requires SM80 (Ampere) or newer; fall back
-    # to StableHLO decomposition on older CUDA architectures (e.g. V100/T4).
-    math_backend = if backend == "cuda" && cuda_sm_major < 8
-        "cuda_sm$(cuda_sm_major)$(cuda_sm_minor)"
-    elseif backend == "julia-cpu"
-        "cpu"
-    else
-        backend
-    end
-    lower_enzymexla_math_pass = "lower-enzymexla-math{backend=$math_backend}"
-    lower_comm_pass = if compile_options.comm_options.lowering_target === :jit
-        if backend == "cuda"
-            "legalize-mpi-to-nccl,lower-comm-to-jit{mpi_request_width=$(MPI_REQUEST_WIDTH[])},reconcile-unrealized-casts"
-        else
-            "lower-comm-to-jit{mpi_request_width=$(MPI_REQUEST_WIDTH[])},reconcile-unrealized-casts"
-        end
-    elseif compile_options.comm_options.lowering_target === :ffi
-        "lower-comm-to-stablehlo"
-    else
-        error("Unknown comm lowering target: $(compile_options.comm_options.lowering_target)")
-    end
-    lower_enzymexla_passes = join(
-        [lower_enzymexla_linalg_pass, lower_enzymexla_math_pass, lower_comm_pass], ","
-    )
-
     # Expose kernel_call bodies to Enzyme as affine.parallel loops, wrapped in gpu_wrapper
     # regions on GPU backends and run on the host otherwise. Each kernel_call becomes a
     # jit_call running the kernel body, fuse-jit merges dependent jit_calls (symbol-dce
@@ -510,8 +537,6 @@ Base.@nospecializeinfer function compile_mlir!(
     # `:kernelad` is `:all` with extra passes to differentiate through kernel calls
     is_all = compile_options.optimization_passes === :all || is_kernelad
 
-    legal_to_run_shardy_passes = is_all
-
     # Raise any triton kernel that might exist as a custom call
     # We will lower them back later on, but having the full triton IR enables
     # optimizations / differentiation, so we unconditionally do it
@@ -519,6 +544,7 @@ Base.@nospecializeinfer function compile_mlir!(
         run_pass_pipeline!(mod, "raise-triton-custom-call", "raise_triton_custom_call")
     end
 
+    platform_lowering_pending = false
     if is_all || compile_options.optimization_passes === :after_enzyme
         raise_pass_list = String[kern, raise_passes]
         run_pass_pipeline!(
@@ -545,18 +571,14 @@ Base.@nospecializeinfer function compile_mlir!(
                         "enzyme-simplify-math", legalize_chlo_to_stablehlo..., opt_passes2
                     ],
                     compile_options.raise_first ? String[] : raise_pass_list,
-                    String[lower_enzymexla_passes, jit],
                 ),
                 ",",
             ),
-            if compile_options.optimization_passes === :after_enzyme
-                "after_enzyme"
-            elseif is_kernelad
-                "kernelad"
-            else
-                "all"
-            end,
+            _main_pipeline_key(compile_options),
         )
+        # The platform lowering that ends this pipeline runs below as its own pipeline.
+        # Its first pass is module-level, so the split leaves the pass order unchanged.
+        platform_lowering_pending = true
     elseif compile_options.optimization_passes === :before_kernel
         run_pass_pipeline!(
             mod,
@@ -810,6 +832,109 @@ Base.@nospecializeinfer function compile_mlir!(
         run_pass_pipeline!(mod, "enzyme-batch", "enzyme-batch")
     elseif compile_options.optimization_passes isa String
         run_pass_pipeline!(mod, compile_options.optimization_passes, "custom_pass")
+    end
+
+    # Stage 1 ends here: `f` is traced and optimized up to the platform lowering.
+    result_may_be_preserved = Bool[
+        Reactant.TracedUtils.has_idx(res, :args) for res in linear_results
+    ]
+    result_aliases = Int[
+        something(findfirst(Base.Fix1(===, res), linear_args), 0) for res in linear_results
+    ]
+    stage2_inputs = CompileMlirStage2Inputs(
+        f,
+        fnname,
+        mlir_fn_res,
+        runtime,
+        backend,
+        recognize_comms,
+        lower_comms,
+        opt_passes,
+        opt_passes2,
+        lower_enzymexla_passes,
+        jit,
+        platform_lowering_pending,
+        result_may_be_preserved,
+        result_aliases,
+    )
+    return compile_mlir_stage2!(mod, compile_options, stage2_inputs)
+end
+
+"""
+    CompileMlirStage2Inputs
+
+The locals of `compile_mlir!` that `compile_mlir_stage2!` reads, under the same names.
+"""
+struct CompileMlirStage2Inputs
+    f::Any
+    fnname::String
+    mlir_fn_res::Reactant.TracedUtils.CompiledMlirFnResult
+    runtime::Union{Val{:PJRT},Val{:IFRT}}
+    backend::String
+    recognize_comms::Bool
+    lower_comms::Bool
+    opt_passes::String
+    opt_passes2::String
+    lower_enzymexla_passes::String
+    jit::String
+    # stage 1 skipped the platform lowering at the end of its pipeline
+    platform_lowering_pending::Bool
+    # per traced result: it has an `:args` path, so `main` may drop it
+    result_may_be_preserved::Vector{Bool}
+    # per traced result: the index of the argument it is `===` to, or 0
+    result_aliases::Vector{Int}
+end
+
+"""
+    compile_mlir_stage2!(mod, compile_options, inputs::CompileMlirStage2Inputs)
+
+Stage 2 of `compile_mlir!`: the pending platform lowering, the passes after it, padding,
+Shardy propagation and building `main`.
+"""
+Base.@nospecializeinfer function compile_mlir_stage2!(
+    mod, compile_options::CompileOptions, inputs::CompileMlirStage2Inputs
+)
+    (;
+        f,
+        fnname,
+        mlir_fn_res,
+        runtime,
+        backend,
+        recognize_comms,
+        lower_comms,
+        opt_passes,
+        opt_passes2,
+        lower_enzymexla_passes,
+        jit,
+        platform_lowering_pending,
+        result_may_be_preserved,
+        result_aliases,
+    ) = inputs
+    (;
+        fnwrapped,
+        traced_result,
+        seen_args,
+        linear_args,
+        skipped_args,
+        in_tys,
+        linear_results,
+        skipped_results,
+        is_sharded,
+    ) = mlir_fn_res
+    compiled_f = mlir_fn_res.f
+
+    is_kernelad = compile_options.optimization_passes === :kernelad
+    # `:kernelad` is `:all` with extra passes to differentiate through kernel calls
+    is_all = compile_options.optimization_passes === :all || is_kernelad
+
+    legal_to_run_shardy_passes = is_all
+
+    if platform_lowering_pending
+        run_pass_pipeline!(
+            mod,
+            join([lower_enzymexla_passes, jit], ","),
+            _main_pipeline_key(compile_options),
+        )
     end
 
     if is_all && (
@@ -1122,22 +1247,20 @@ Base.@nospecializeinfer function compile_mlir!(
     fnbody = MLIR.IR.first_block(MLIR.IR.region(func_op, 1))::MLIR.IR.Block
     ret = MLIR.IR.terminator(fnbody)::MLIR.IR.Operation
 
-    preserved_args = Tuple{TracedType,Int}[]
     results = [MLIR.IR.operand(ret, i) for i in 1:MLIR.IR.noperands(ret)]
     nresults = MLIR.IR.Value[]
-    linear_results2 = TracedType[]
     results_mask = falses(length(results))
+    # for each result, the 0-based number of the argument it returns unchanged, or -1
+    preserved_results = fill(-1, length(results))
 
     for (i, op) in enumerate(results)
-        if !MLIR.IR.is_block_arg(op) ||
-            !Reactant.TracedUtils.has_idx(linear_results[i], :args) # new buffer
+        if !MLIR.IR.is_block_arg(op) || !result_may_be_preserved[i] # new buffer
             push!(nresults, op)
-            push!(linear_results2, linear_results[i])
             results_mask[i] = true
             continue
         end
 
-        push!(preserved_args, (linear_results[i], MLIR.IR.block_arg_num(op)))
+        preserved_results[i] = MLIR.IR.block_arg_num(op)
     end
 
     MLIR.IR.dispose(ret)
@@ -1187,14 +1310,15 @@ Base.@nospecializeinfer function compile_mlir!(
 
     # Add a `donated` attr to the function arguments. This doesn't affect XLA, but lets us
     # check which arguments were donated.
-    preserved_args_idx = last.(preserved_args)
+    preserved_args_idx = filter(>=(0), preserved_results)
+    remaining_result_aliases = result_aliases[results_mask]
     donated_args_mask = Vector{Bool}(undef, length(linear_args))
-    for (i, arg) in enumerate(linear_args)
+    for i in eachindex(linear_args)
         if compile_options.donated_args == :auto
             if (i - 1) ∉ preserved_args_idx
                 donated_args_mask[i] = true
 
-                residx = findfirst(Base.Fix1(===, arg), linear_results2)
+                residx = findfirst(==(i), remaining_result_aliases)
                 if residx !== nothing && in_tys[i] == out_tys2[residx]
                     MLIR.API.mlirFuncSetArgAttr(
                         func3,
@@ -1240,6 +1364,14 @@ Base.@nospecializeinfer function compile_mlir!(
             )
         end
     end
+
+    linear_results2 = TracedType[
+        linear_results[i] for (i, present) in enumerate(results_mask) if present
+    ]
+    preserved_args = Tuple{TracedType,Int}[
+        (linear_results[i], argnum) for
+        (i, argnum) in enumerate(preserved_results) if argnum >= 0
+    ]
 
     concrete_result = make_tracer(
         OrderedIdDict(), traced_result, ("result",), TracedToConcrete; runtime
