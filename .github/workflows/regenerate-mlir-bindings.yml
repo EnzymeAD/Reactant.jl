@@ -52,6 +52,11 @@ jobs:
         working-directory: ./deps/ReactantExtra
         env:
           JULIA_DEPOT_PATH: "${{ runner.temp }}/julia_depot:"
+      - name: Generate MLIR Pass Bindings
+        run: julia --project=. --color=yes --threads=auto make-pass-bindings.jl
+        working-directory: ./deps/ReactantExtra
+        env:
+          JULIA_DEPOT_PATH: "${{ runner.temp }}/julia_depot:"
       - name: Generate Proto Bindings
         run: julia --project=. --color=yes --threads=auto make-proto-bindings.jl
         working-directory: ./deps/ReactantExtra
@@ -64,7 +69,7 @@ jobs:
           JULIA_DEPOT_PATH: "${{ runner.temp }}/julia_depot:"
       - name: Make generated files writable
         run: |
-          chmod -R u+rw ./src/mlir/Dialects/ ./src/proto/
+          chmod -R u+rw ./src/mlir/Dialects/ ./src/compiler/Passes/ ./src/proto/
           chmod u+rw ./src/mlir/libMLIR_h.jl
           git config core.fileMode false
       - name: Format code
@@ -74,6 +79,7 @@ jobs:
           targets = [
               "./src/mlir/Dialects/",
               "./src/mlir/libMLIR_h.jl",
+              "./src/compiler/Passes/",
               "./src/proto/",
               "./src/xla/CAPI/",
           ]
