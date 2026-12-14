@@ -1610,7 +1610,7 @@ gentbl_cc_library(
         (
             [
                 "--generator=jl-pass-defs",
-                "--dialect-name=Transforms",
+                "--disable-module-wrap=1",
             ],
             "Passes/Transforms.jl",
         ),
@@ -1629,7 +1629,7 @@ gentbl_cc_library(
         (
             [
                 "--generator=jl-pass-defs",
-                "--dialect-name=Enzyme",
+                "--disable-module-wrap=1",
             ],
             "Passes/Enzyme.jl",
         ),
@@ -1647,7 +1647,7 @@ gentbl_cc_library(
         (
             [
                 "--generator=jl-pass-defs",
-                "--dialect-name=EnzymeXLA",
+                "--disable-module-wrap=1",
             ],
             "Passes/EnzymeXLA.jl",
         ),
@@ -1665,7 +1665,7 @@ gentbl_cc_library(
         (
             [
                 "--generator=jl-pass-defs",
-                "--dialect-name=Comm",
+                "--disable-module-wrap=1",
             ],
             "Passes/Comm.jl",
         ),

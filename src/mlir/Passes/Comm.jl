@@ -1,5 +1,3 @@
-module Comm
-import ...IR: Pass, argument, options
 
 """
     LegalizeMpiToNcclPass(; kwargs...)
@@ -8,6 +6,7 @@ import ...IR: Pass, argument, options
 """
 @kwdef struct LegalizeMpiToNcclPass <: Pass end
 argument(::LegalizeMpiToNcclPass) = "legalize-mpi-to-nccl"
+export LegalizeMpiToNcclPass
 
 """
     LowerCommToJITPass(; kwargs...)
@@ -21,6 +20,7 @@ argument(::LegalizeMpiToNcclPass) = "legalize-mpi-to-nccl"
     mpi_request_width::Union{Nothing,Cuint} = nothing
 end
 argument(::LowerCommToJITPass) = "lower-comm-to-jit"
+export LowerCommToJITPass
 options(::LowerCommToJITPass) = (; mpi_request_width="mpi_request_width",)
 
 """
@@ -30,5 +30,4 @@ options(::LowerCommToJITPass) = (; mpi_request_width="mpi_request_width",)
 """
 @kwdef struct LowerCommToStablehloPass <: Pass end
 argument(::LowerCommToStablehloPass) = "lower-comm-to-stablehlo"
-
-end # Comm
+export LowerCommToStablehloPass

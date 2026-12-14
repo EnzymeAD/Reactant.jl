@@ -1,5 +1,3 @@
-module Enzyme
-import ...IR: Pass, argument, options
 
 """
     AddToOpToIndexAndLoadPass(; kwargs...)
@@ -8,6 +6,7 @@ import ...IR: Pass, argument, options
 """
 @kwdef struct AddToOpToIndexAndLoadPass <: Pass end
 argument(::AddToOpToIndexAndLoadPass) = "add-to-op-to-index-and-load"
+export AddToOpToIndexAndLoadPass
 
 """
     AddToOpToSplitPass(; kwargs...)
@@ -16,6 +15,7 @@ argument(::AddToOpToIndexAndLoadPass) = "add-to-op-to-index-and-load"
 """
 @kwdef struct AddToOpToSplitPass <: Pass end
 argument(::AddToOpToSplitPass) = "add-to-op-to-split"
+export AddToOpToSplitPass
 
 """
     BatchDiffPass(; kwargs...)
@@ -24,6 +24,7 @@ argument(::AddToOpToSplitPass) = "add-to-op-to-split"
 """
 @kwdef struct BatchDiffPass <: Pass end
 argument(::BatchDiffPass) = "enzyme-diff-batch"
+export BatchDiffPass
 
 """
     BatchPass(; kwargs...)
@@ -32,6 +33,7 @@ argument(::BatchDiffPass) = "enzyme-diff-batch"
 """
 @kwdef struct BatchPass <: Pass end
 argument(::BatchPass) = "enzyme-batch"
+export BatchPass
 
 """
     DifferentiatePass(; kwargs...)
@@ -51,6 +53,7 @@ argument(::BatchPass) = "enzyme-batch"
     markReadonly::Union{Nothing,Bool} = nothing
 end
 argument(::DifferentiatePass) = "enzyme"
+export DifferentiatePass
 function options(::DifferentiatePass)
     return (;
         postpasses="postpasses",
@@ -88,6 +91,7 @@ end
     markReadonly::Union{Nothing,Bool} = nothing
 end
 argument(::DifferentiateWrapperPass) = "enzyme-wrap"
+export DifferentiateWrapperPass
 function options(::DifferentiateWrapperPass)
     return (;
         infn="infn",
@@ -116,6 +120,7 @@ end
     print::Union{Nothing,Bool} = nothing
 end
 argument(::EnzymeActivityOpt) = "enzyme-activity-opt"
+export EnzymeActivityOpt
 options(::EnzymeActivityOpt) = (; dataflow="dataflow", print="print")
 
 """
@@ -125,6 +130,7 @@ options(::EnzymeActivityOpt) = (; dataflow="dataflow", print="print")
 """
 @kwdef struct EnzymeBatchToTensorPass <: Pass end
 argument(::EnzymeBatchToTensorPass) = "enzyme-batch-to-tensor"
+export EnzymeBatchToTensorPass
 
 """
     EnzymeOpsToMemRefPass(; kwargs...)
@@ -133,6 +139,7 @@ argument(::EnzymeBatchToTensorPass) = "enzyme-batch-to-tensor"
 """
 @kwdef struct EnzymeOpsToMemRefPass <: Pass end
 argument(::EnzymeOpsToMemRefPass) = "convert-enzyme-to-memref"
+export EnzymeOpsToMemRefPass
 
 """
     ExpandImpulsePass(; kwargs...)
@@ -148,6 +155,7 @@ argument(::EnzymeOpsToMemRefPass) = "convert-enzyme-to-memref"
     debug_dump::Union{Nothing,Bool} = nothing
 end
 argument(::ExpandImpulsePass) = "expand-impulse"
+export ExpandImpulsePass
 options(::ExpandImpulsePass) = (; postpasses="postpasses", debug_dump="debug-dump")
 
 """
@@ -157,6 +165,7 @@ options(::ExpandImpulsePass) = (; postpasses="postpasses", debug_dump="debug-dum
 """
 @kwdef struct FlattenEnzymeCachesPass <: Pass end
 argument(::FlattenEnzymeCachesPass) = "flatten-enzyme-caches"
+export FlattenEnzymeCachesPass
 
 """
     HoistEnzymeFromRegionPass(; kwargs...)
@@ -165,6 +174,7 @@ argument(::FlattenEnzymeCachesPass) = "flatten-enzyme-caches"
 """
 @kwdef struct HoistEnzymeFromRegionPass <: Pass end
 argument(::HoistEnzymeFromRegionPass) = "hoist-enzyme-regions"
+export HoistEnzymeFromRegionPass
 
 """
     HoistLoopAllocationsPass(; kwargs...)
@@ -200,6 +210,7 @@ now allocates; `max-hoisted-bytes` bounds how much memory that can cost.
     max_hoisted_bytes::Union{Nothing,UInt64} = nothing
 end
 argument(::HoistLoopAllocationsPass) = "hoist-loop-allocations"
+export HoistLoopAllocationsPass
 options(::HoistLoopAllocationsPass) = (; max_hoisted_bytes="max-hoisted-bytes",)
 
 """
@@ -209,6 +220,7 @@ options(::HoistLoopAllocationsPass) = (; max_hoisted_bytes="max-hoisted-bytes",)
 """
 @kwdef struct InlineEnzymeIntoRegionPass <: Pass end
 argument(::InlineEnzymeIntoRegionPass) = "inline-enzyme-regions"
+export InlineEnzymeIntoRegionPass
 
 """
     LowerAffineAtomicRmwPass(; kwargs...)
@@ -217,6 +229,7 @@ argument(::InlineEnzymeIntoRegionPass) = "inline-enzyme-regions"
 """
 @kwdef struct LowerAffineAtomicRmwPass <: Pass end
 argument(::LowerAffineAtomicRmwPass) = "lower-affine-atomic-rmw"
+export LowerAffineAtomicRmwPass
 
 """
     LowerBinomialProgressPass(; kwargs...)
@@ -225,6 +238,7 @@ argument(::LowerAffineAtomicRmwPass) = "lower-affine-atomic-rmw"
 """
 @kwdef struct LowerBinomialProgressPass <: Pass end
 argument(::LowerBinomialProgressPass) = "lower-enzyme-binomial-progress"
+export LowerBinomialProgressPass
 
 """
     LowerLLVMExtPass(; kwargs...)
@@ -238,6 +252,7 @@ argument(::LowerBinomialProgressPass) = "lower-enzyme-binomial-progress"
     lower_to_alloca_threshold::Union{Nothing,UInt64} = nothing
 end
 argument(::LowerLLVMExtPass) = "lower-llvm-ext"
+export LowerLLVMExtPass
 options(::LowerLLVMExtPass) = (; lower_to_alloca_threshold="lower-to-alloca-threshold",)
 
 """
@@ -247,6 +262,7 @@ options(::LowerLLVMExtPass) = (; lower_to_alloca_threshold="lower-to-alloca-thre
 """
 @kwdef struct MathematicSimplificationPass <: Pass end
 argument(::MathematicSimplificationPass) = "enzyme-simplify-math"
+export MathematicSimplificationPass
 
 """
     OutlineEnzymeFromRegionPass(; kwargs...)
@@ -255,6 +271,7 @@ argument(::MathematicSimplificationPass) = "enzyme-simplify-math"
 """
 @kwdef struct OutlineEnzymeFromRegionPass <: Pass end
 argument(::OutlineEnzymeFromRegionPass) = "outline-enzyme-regions"
+export OutlineEnzymeFromRegionPass
 
 """
     PrintActivityAnalysisPass(; kwargs...)
@@ -282,6 +299,7 @@ argument(::OutlineEnzymeFromRegionPass) = "outline-enzyme-regions"
     duplicated_ret::Union{Nothing,Bool} = nothing
 end
 argument(::PrintActivityAnalysisPass) = "print-activity-analysis"
+export PrintActivityAnalysisPass
 function options(::PrintActivityAnalysisPass)
     return (;
         funcs="funcs",
@@ -302,6 +320,7 @@ end
 """
 @kwdef struct PrintAliasAnalysisPass <: Pass end
 argument(::PrintAliasAnalysisPass) = "test-print-alias-analysis"
+export PrintAliasAnalysisPass
 
 """
     PrintBaseObjectPass(; kwargs...)
@@ -315,6 +334,7 @@ argument(::PrintAliasAnalysisPass) = "test-print-alias-analysis"
     offset_allowed::Union{Nothing,Bool} = nothing
 end
 argument(::PrintBaseObjectPass) = "test-print-base-object"
+export PrintBaseObjectPass
 options(::PrintBaseObjectPass) = (; offset_allowed="offset-allowed",)
 
 """
@@ -324,6 +344,7 @@ options(::PrintBaseObjectPass) = (; offset_allowed="offset-allowed",)
 """
 @kwdef struct RaiseLLVMExtPass <: Pass end
 argument(::RaiseLLVMExtPass) = "raise-llvm-ext"
+export RaiseLLVMExtPass
 
 """
     RemoveUnusedEnzymeOpsPass(; kwargs...)
@@ -332,6 +353,7 @@ argument(::RaiseLLVMExtPass) = "raise-llvm-ext"
 """
 @kwdef struct RemoveUnusedEnzymeOpsPass <: Pass end
 argument(::RemoveUnusedEnzymeOpsPass) = "remove-unnecessary-enzyme-ops"
+export RemoveUnusedEnzymeOpsPass
 
 """
     SimplifyMemrefCachePass(; kwargs...)
@@ -340,6 +362,7 @@ argument(::RemoveUnusedEnzymeOpsPass) = "remove-unnecessary-enzyme-ops"
 """
 @kwdef struct SimplifyMemrefCachePass <: Pass end
 argument(::SimplifyMemrefCachePass) = "simplify-memref-cache"
+export SimplifyMemrefCachePass
 
 """
     SinkCheckpointViewsPass(; kwargs...)
@@ -357,6 +380,7 @@ Must run before `enzyme`, which is what reads the captures.
 """
 @kwdef struct SinkCheckpointViewsPass <: Pass end
 argument(::SinkCheckpointViewsPass) = "sink-checkpoint-views"
+export SinkCheckpointViewsPass
 
 """
     SplitMultiResultsPass(; kwargs...)
@@ -365,5 +389,4 @@ argument(::SinkCheckpointViewsPass) = "sink-checkpoint-views"
 """
 @kwdef struct SplitMultiResultsPass <: Pass end
 argument(::SplitMultiResultsPass) = "split-multi-results"
-
-end # Enzyme
+export SplitMultiResultsPass

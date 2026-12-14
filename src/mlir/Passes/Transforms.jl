@@ -1,5 +1,3 @@
-module Transforms
-import ...IR: Pass, argument, options
 
 """
     BubbleDownMemorySpaceCasts(; kwargs...)
@@ -47,6 +45,7 @@ func.func @op_with_cast_sequence(%arg0: memref<4x4xf32, 1>, %arg1: index, %arg2:
 """
 @kwdef struct BubbleDownMemorySpaceCasts <: Pass end
 argument(::BubbleDownMemorySpaceCasts) = "bubble-down-memory-space-casts"
+export BubbleDownMemorySpaceCasts
 
 """
     CSEPass(; kwargs...)
@@ -62,6 +61,7 @@ for more general details on this optimization.
 """
 @kwdef struct CSEPass <: Pass end
 argument(::CSEPass) = "cse"
+export CSEPass
 
 """
     CanonicalizerPass(; kwargs...)
@@ -100,6 +100,7 @@ details.
     enable_patterns::Union{Nothing,Vector{String}} = nothing
 end
 argument(::CanonicalizerPass) = "canonicalize"
+export CanonicalizerPass
 function options(::CanonicalizerPass)
     return (;
         top_down="top-down",
@@ -136,6 +137,7 @@ number of iterations reached.
     on_convergence_failure::Union{Nothing,Any} = nothing
 end
 argument(::CompositeFixedPointPass) = "composite-fixed-point-pass"
+export CompositeFixedPointPass
 function options(::CompositeFixedPointPass)
     return (;
         name="name",
@@ -168,6 +170,7 @@ sunk as they may contain uses of their results
 """
 @kwdef struct ControlFlowSinkPass <: Pass end
 argument(::ControlFlowSinkPass) = "control-flow-sink"
+export ControlFlowSinkPass
 
 """
     GenerateRuntimeVerificationPass(; kwargs...)
@@ -186,6 +189,7 @@ passes that are suspected to introduce faulty IR.
     verbose_level::Union{Nothing,Cuint} = nothing
 end
 argument(::GenerateRuntimeVerificationPass) = "generate-runtime-verification"
+export GenerateRuntimeVerificationPass
 options(::GenerateRuntimeVerificationPass) = (; verbose_level="verbose-level",)
 
 """
@@ -206,6 +210,7 @@ options(::GenerateRuntimeVerificationPass) = (; verbose_level="verbose-level",)
     inlining_threshold::Union{Nothing,Cuint} = nothing
 end
 argument(::InlinerPass) = "inline"
+export InlinerPass
 function options(::InlinerPass)
     return (;
         default_pipeline="default-pipeline",
@@ -270,6 +275,7 @@ of a [`Name Location`](Dialects/Builtin.md/#nameloc) with the specified tag.
     pretty_debuginfo::Union{Nothing,Bool} = nothing
 end
 argument(::LocationSnapshot) = "snapshot-op-locations"
+export LocationSnapshot
 function options(::LocationSnapshot)
     return (;
         filename="filename",
@@ -288,6 +294,7 @@ end
 """
 @kwdef struct LoopInvariantCodeMotionPass <: Pass end
 argument(::LoopInvariantCodeMotionPass) = "loop-invariant-code-motion"
+export LoopInvariantCodeMotionPass
 
 """
     LoopInvariantSubsetHoistingPass(; kwargs...)
@@ -296,6 +303,7 @@ argument(::LoopInvariantCodeMotionPass) = "loop-invariant-code-motion"
 """
 @kwdef struct LoopInvariantSubsetHoistingPass <: Pass end
 argument(::LoopInvariantSubsetHoistingPass) = "loop-invariant-subset-hoisting"
+export LoopInvariantSubsetHoistingPass
 
 """
     Mem2Reg(; kwargs...)
@@ -321,6 +329,7 @@ without mutation.
     region_simplify::Union{Nothing,Bool} = nothing
 end
 argument(::Mem2Reg) = "mem2reg"
+export Mem2Reg
 options(::Mem2Reg) = (; region_simplify="region-simplify",)
 
 """
@@ -339,6 +348,7 @@ purposes to inspect the IR at a specific point in the pipeline.
     label::Union{Nothing,String} = nothing
 end
 argument(::PrintIRPass) = "print-ir"
+export PrintIRPass
 options(::PrintIRPass) = (; label="label",)
 
 """
@@ -353,6 +363,7 @@ options(::PrintIRPass) = (; label="label",)
     json::Union{Nothing,Bool} = nothing
 end
 argument(::PrintOpStatsPass) = "print-op-stats"
+export PrintOpStatsPass
 options(::PrintOpStatsPass) = (; json="json",)
 
 """
@@ -522,6 +533,7 @@ RegionBranchOpInterface. Instead, it just sets dead operands to
     canonicalize::Union{Nothing,Bool} = nothing
 end
 argument(::RemoveDeadValuesPass) = "remove-dead-values"
+export RemoveDeadValuesPass
 options(::RemoveDeadValuesPass) = (; canonicalize="canonicalize",)
 
 """
@@ -540,6 +552,7 @@ in [“Constant Propagation with Conditional Branches”](https://dl.acm.org/doi
 """
 @kwdef struct SCCPPass <: Pass end
 argument(::SCCPPass) = "sccp"
+export SCCPPass
 
 """
     SROA(; kwargs...)
@@ -560,6 +573,7 @@ manner and within bounds by implementing `TypeSafeOpInterface`.
 """
 @kwdef struct SROA <: Pass end
 argument(::SROA) = "sroa"
+export SROA
 
 """
     StripDebugInfoPass(; kwargs...)
@@ -572,6 +586,7 @@ operation locations with [`unknown`](Dialects/Builtin.md/#unknownloc).
 """
 @kwdef struct StripDebugInfoPass <: Pass end
 argument(::StripDebugInfoPass) = "strip-debuginfo"
+export StripDebugInfoPass
 
 """
     SymbolDCEPass(; kwargs...)
@@ -618,6 +633,7 @@ information on `Symbols`.
 """
 @kwdef struct SymbolDCEPass <: Pass end
 argument(::SymbolDCEPass) = "symbol-dce"
+export SymbolDCEPass
 
 """
     SymbolPrivatizePass(; kwargs...)
@@ -635,6 +651,7 @@ except if listed in `exclude` pass option.
     exclude::Union{Nothing,Vector{String}} = nothing
 end
 argument(::SymbolPrivatizePass) = "symbol-privatize"
+export SymbolPrivatizePass
 options(::SymbolPrivatizePass) = (; exclude="exclude",)
 
 """
@@ -655,6 +672,7 @@ regions in a stable order.
 """
 @kwdef struct TopologicalSortPass <: Pass end
 argument(::TopologicalSortPass) = "topological-sort"
+export TopologicalSortPass
 
 """
     TrivialDeadCodeEliminationPass(; kwargs...)
@@ -684,6 +702,7 @@ nested under the current operation.
     remove_blocks::Union{Nothing,Bool} = nothing
 end
 argument(::TrivialDeadCodeEliminationPass) = "trivial-dce"
+export TrivialDeadCodeEliminationPass
 function options(::TrivialDeadCodeEliminationPass)
     return (; recursive="recursive", remove_blocks="remove-blocks")
 end
@@ -721,6 +740,7 @@ about the Graphviz DOT language.
     print_result_types::Union{Nothing,Bool} = nothing
 end
 argument(::ViewOpGraphPass) = "view-op-graph"
+export ViewOpGraphPass
 function options(::ViewOpGraphPass)
     return (;
         max_label_len="max-label-len",
@@ -730,5 +750,3 @@ function options(::ViewOpGraphPass)
         print_result_types="print-result-types",
     )
 end
-
-end # Transforms

@@ -1,5 +1,7 @@
 module Passes
 
+import ..IR: Pass, argument, options
+
 #! explicit-imports: off
 for file in readdir(joinpath(@__DIR__, "Passes"))
     endswith(file, ".jl") || continue

@@ -1,5 +1,3 @@
-module EnzymeXLA
-import ...IR: Pass, argument, options
 
 """
     AffineCFG(; kwargs...)
@@ -13,6 +11,7 @@ import ...IR: Pass, argument, options
     enable_split_on_affine_if_constants::Union{Nothing,Bool} = nothing
 end
 argument(::AffineCFG) = "affine-cfg"
+export AffineCFG
 function options(::AffineCFG)
     return (; enable_split_on_affine_if_constants="enable_split_on_affine_if_constants",)
 end
@@ -45,6 +44,7 @@ end
     specialize_int_scalars::Union{Nothing,Bool} = nothing
 end
 argument(::AffineToStableHLORaising) = "raise-affine-to-stablehlo"
+export AffineToStableHLORaising
 function options(::AffineToStableHLORaising)
     return (;
         err_if_not_fully_raised="err_if_not_fully_raised",
@@ -71,6 +71,7 @@ end
     stablehlo::Union{Nothing,Bool} = nothing
 end
 argument(::ArithRaisingPass) = "arith-raise"
+export ArithRaisingPass
 options(::ArithRaisingPass) = (; stablehlo="stablehlo",)
 
 """
@@ -106,6 +107,7 @@ options(::ArithRaisingPass) = (; stablehlo="stablehlo",)
     top_down::Union{Nothing,Bool} = nothing
 end
 argument(::AutoBatchingPass) = "auto-batching"
+export AutoBatchingPass
 function options(::AutoBatchingPass)
     return (;
         concat_insert_dim_passes="concat_insert_dim_passes",
@@ -151,6 +153,7 @@ count, and does not duplicate arithmetic.
 """
 @kwdef struct CanonicalizeElementwiseShapesPass <: Pass end
 argument(::CanonicalizeElementwiseShapesPass) = "canonicalize-elementwise-shapes"
+export CanonicalizeElementwiseShapesPass
 
 """
     CanonicalizeLoopsPass(; kwargs...)
@@ -166,6 +169,7 @@ argument(::CanonicalizeElementwiseShapesPass) = "canonicalize-elementwise-shapes
     speculate_partial_if::Union{Nothing,Bool} = nothing
 end
 argument(::CanonicalizeLoopsPass) = "canonicalize-loops"
+export CanonicalizeLoopsPass
 function options(::CanonicalizeLoopsPass)
     return (; speculate_if="speculate_if", speculate_partial_if="speculate_partial_if")
 end
@@ -182,6 +186,7 @@ end
     parallel::Union{Nothing,Bool} = nothing
 end
 argument(::CanonicalizeParallelPass) = "canonicalize-parallel"
+export CanonicalizeParallelPass
 options(::CanonicalizeParallelPass) = (; parallel="parallel",)
 
 """
@@ -195,6 +200,7 @@ This pass isolates the transform script in a separate module,
 """
 @kwdef struct ConsumingInterpreterPass <: Pass end
 argument(::ConsumingInterpreterPass) = "enzyme-consuming-transform-interpreter"
+export ConsumingInterpreterPass
 
 """
     ConvertAllConstantsToSplattedConstantPass(; kwargs...)
@@ -205,6 +211,7 @@ argument(::ConsumingInterpreterPass) = "enzyme-consuming-transform-interpreter"
 function argument(::ConvertAllConstantsToSplattedConstantPass)
     return "convert-all-constants-to-splatted-constant"
 end
+export ConvertAllConstantsToSplattedConstantPass
 
 """
     ConvertCudaRTtoHipRT(; kwargs...)
@@ -213,6 +220,7 @@ end
 """
 @kwdef struct ConvertCudaRTtoHipRT <: Pass end
 argument(::ConvertCudaRTtoHipRT) = "convert-cudart-to-hiprt"
+export ConvertCudaRTtoHipRT
 
 """
     ConvertLLVMToControlFlowPass(; kwargs...)
@@ -221,6 +229,7 @@ argument(::ConvertCudaRTtoHipRT) = "convert-cudart-to-hiprt"
 """
 @kwdef struct ConvertLLVMToControlFlowPass <: Pass end
 argument(::ConvertLLVMToControlFlowPass) = "convert-llvm-to-cf"
+export ConvertLLVMToControlFlowPass
 
 """
     ConvertParallelToGPU1(; kwargs...)
@@ -238,6 +247,7 @@ argument(::ConvertLLVMToControlFlowPass) = "convert-llvm-to-cf"
     block_size::Union{Nothing,Cuint} = nothing
 end
 argument(::ConvertParallelToGPU1) = "convert-parallel-to-gpu1"
+export ConvertParallelToGPU1
 function options(::ConvertParallelToGPU1)
     return (; arch="arch", emit_alternatives="emit-alternatives", block_size="block-size")
 end
@@ -258,6 +268,7 @@ end
     index_bitwidth::Union{Nothing,Cuint} = nothing
 end
 argument(::ConvertParallelToGPU2) = "convert-parallel-to-gpu2"
+export ConvertParallelToGPU2
 function options(::ConvertParallelToGPU2)
     return (;
         emitGPUKernelLaunchBounds="emitGPUKernelLaunchBounds",
@@ -321,6 +332,7 @@ If other operations are present and their results are required by the LLVM
     backend::Union{Nothing,String} = nothing
 end
 argument(::ConvertPolygeistToLLVM) = "convert-polygeist-to-llvm"
+export ConvertPolygeistToLLVM
 function options(::ConvertPolygeistToLLVM)
     return (;
         use_bare_ptr_memref_call_conv="use-bare-ptr-memref-call-conv",
@@ -348,6 +360,7 @@ end
 function argument(::ConvertTritonToTritonGPUPreservingModuleAttributesPass)
     return "convert-triton-to-triton-gpu-preserving-module-attributes"
 end
+export ConvertTritonToTritonGPUPreservingModuleAttributesPass
 options(::ConvertTritonToTritonGPUPreservingModuleAttributesPass) = (; target="target",)
 
 """
@@ -357,6 +370,7 @@ options(::ConvertTritonToTritonGPUPreservingModuleAttributesPass) = (; target="t
 """
 @kwdef struct CuDNNHLOOpt <: Pass end
 argument(::CuDNNHLOOpt) = "enzymexla-cudnn-hlo-opt"
+export CuDNNHLOOpt
 
 """
     DeduplicateGPUModulesPass(; kwargs...)
@@ -365,6 +379,7 @@ argument(::CuDNNHLOOpt) = "enzymexla-cudnn-hlo-opt"
 """
 @kwdef struct DeduplicateGPUModulesPass <: Pass end
 argument(::DeduplicateGPUModulesPass) = "deduplicate-gpu-modules"
+export DeduplicateGPUModulesPass
 
 """
     DelinearizeIndexingPass(; kwargs...)
@@ -373,6 +388,7 @@ argument(::DeduplicateGPUModulesPass) = "deduplicate-gpu-modules"
 """
 @kwdef struct DelinearizeIndexingPass <: Pass end
 argument(::DelinearizeIndexingPass) = "delinearize-indexing"
+export DelinearizeIndexingPass
 
 """
     DialectCanonicalize(; kwargs...)
@@ -394,6 +410,7 @@ argument(::DelinearizeIndexingPass) = "delinearize-indexing"
     enable_constant_cse::Union{Nothing,Bool} = nothing
 end
 argument(::DialectCanonicalize) = "dialect-canonicalize"
+export DialectCanonicalize
 function options(::DialectCanonicalize)
     return (;
         dialects="dialects",
@@ -411,6 +428,7 @@ end
 """
 @kwdef struct DiscardUnreferencedLinkoncePass <: Pass end
 argument(::DiscardUnreferencedLinkoncePass) = "discard-unreferenced-linkonce"
+export DiscardUnreferencedLinkoncePass
 
 """
     DropUnsupportedAttributesPass(; kwargs...)
@@ -426,6 +444,7 @@ argument(::DiscardUnreferencedLinkoncePass) = "discard-unreferenced-linkonce"
     enzymexla_analysis_result::Union{Nothing,Bool} = nothing
 end
 argument(::DropUnsupportedAttributesPass) = "drop-unsupported-attributes"
+export DropUnsupportedAttributesPass
 function options(::DropUnsupportedAttributesPass)
     return (;
         enzymexla_memory_effects="enzymexla-memory-effects",
@@ -440,6 +459,7 @@ end
 """
 @kwdef struct EnzymeBatchToStableHLOPass <: Pass end
 argument(::EnzymeBatchToStableHLOPass) = "enzyme-batch-to-stablehlo"
+export EnzymeBatchToStableHLOPass
 
 """
     EnzymeHLOOptPass(; kwargs...)
@@ -473,6 +493,7 @@ argument(::EnzymeBatchToStableHLOPass) = "enzyme-batch-to-stablehlo"
     structured_tensors_detection::Union{Nothing,Bool} = nothing
 end
 argument(::EnzymeHLOOptPass) = "enzyme-hlo-opt"
+export EnzymeHLOOptPass
 function options(::EnzymeHLOOptPass)
     return (;
         all_finite="all_finite",
@@ -507,6 +528,7 @@ end
     bounded_guard_if::Union{Nothing,Bool} = nothing
 end
 argument(::EnzymeHLOUnrollPass) = "enzyme-hlo-unroll"
+export EnzymeHLOUnrollPass
 function options(::EnzymeHLOUnrollPass)
     return (;
         max_num_iterations="max-num-iterations",
@@ -544,6 +566,7 @@ consider using `transformCFGToSCF` function directly with corresponding
     rewrite_index_switch::Union{Nothing,Bool} = nothing
 end
 argument(::EnzymeLiftControlFlowToSCFPass) = "enzyme-lift-cf-to-scf"
+export EnzymeLiftControlFlowToSCFPass
 options(::EnzymeLiftControlFlowToSCFPass) = (; rewrite_index_switch="rewrite_index_switch",)
 
 """
@@ -558,6 +581,7 @@ options(::EnzymeLiftControlFlowToSCFPass) = (; rewrite_index_switch="rewrite_ind
     refined_types::Union{Nothing,Vector{String}} = nothing
 end
 argument(::EnzymeRefineArgumentsPass) = "enzyme-refine-arguments"
+export EnzymeRefineArgumentsPass
 options(::EnzymeRefineArgumentsPass) = (; refined_types="refined-types",)
 
 """
@@ -567,6 +591,7 @@ options(::EnzymeRefineArgumentsPass) = (; refined_types="refined-types",)
 """
 @kwdef struct FixGPUFunc <: Pass end
 argument(::FixGPUFunc) = "fix-gpu-func"
+export FixGPUFunc
 
 """
     FuseJITPass(; kwargs...)
@@ -584,6 +609,7 @@ argument(::FixGPUFunc) = "fix-gpu-func"
     adjacent::Union{Nothing,Bool} = nothing
 end
 argument(::FuseJITPass) = "fuse-jit"
+export FuseJITPass
 options(::FuseJITPass) = (; top_down="top_down", dag="dag", adjacent="adjacent")
 
 """
@@ -602,6 +628,7 @@ options(::FuseJITPass) = (; top_down="top_down", dag="dag", adjacent="adjacent")
     index_bitwidth::Union{Nothing,Cuint} = nothing
 end
 argument(::GPULaunchRecognition) = "gpu-launch-recognition"
+export GPULaunchRecognition
 function options(::GPULaunchRecognition)
     return (;
         use_launch_func="use_launch_func",
@@ -651,6 +678,7 @@ via `llvm-opts`.
     parallel::Union{Nothing,Bool} = nothing
 end
 argument(::GpuModuleToBinarySink) = "enzymexla-gpu-module-to-binary"
+export GpuModuleToBinarySink
 function options(::GpuModuleToBinarySink)
     return (;
         toolkit="toolkit",
@@ -672,6 +700,7 @@ end
 """
 @kwdef struct HoistAllocasPass <: Pass end
 argument(::HoistAllocasPass) = "hoist-allocas"
+export HoistAllocasPass
 
 """
     InvokeToCallPass(; kwargs...)
@@ -680,6 +709,7 @@ argument(::HoistAllocasPass) = "hoist-allocas"
 """
 @kwdef struct InvokeToCallPass <: Pass end
 argument(::InvokeToCallPass) = "invoke-to-call"
+export InvokeToCallPass
 
 """
     JITCallToJITRegionPass(; kwargs...)
@@ -696,6 +726,7 @@ erased.
 """
 @kwdef struct JITCallToJITRegionPass <: Pass end
 argument(::JITCallToJITRegionPass) = "jit-call-to-jit-region"
+export JITCallToJITRegionPass
 
 """
     JITRegionToJITCallPass(; kwargs...)
@@ -713,6 +744,7 @@ the kernels it launches.
 """
 @kwdef struct JITRegionToJITCallPass <: Pass end
 argument(::JITRegionToJITCallPass) = "jit-region-to-jit-call"
+export JITRegionToJITCallPass
 
 """
     KernelCastPass(; kwargs...)
@@ -721,6 +753,7 @@ argument(::JITRegionToJITCallPass) = "jit-region-to-jit-call"
 """
 @kwdef struct KernelCastPass <: Pass end
 argument(::KernelCastPass) = "kernelcast"
+export KernelCastPass
 
 """
     LLVMToAffineAccessPass(; kwargs...)
@@ -729,6 +762,7 @@ argument(::KernelCastPass) = "kernelcast"
 """
 @kwdef struct LLVMToAffineAccessPass <: Pass end
 argument(::LLVMToAffineAccessPass) = "llvm-to-affine-access"
+export LLVMToAffineAccessPass
 
 """
     LLVMToMemrefAccessPass(; kwargs...)
@@ -737,6 +771,7 @@ argument(::LLVMToAffineAccessPass) = "llvm-to-affine-access"
 """
 @kwdef struct LLVMToMemrefAccessPass <: Pass end
 argument(::LLVMToMemrefAccessPass) = "llvm-to-memref-access"
+export LLVMToMemrefAccessPass
 
 """
     LibDeviceFuncsRaisingPass(; kwargs...)
@@ -750,6 +785,7 @@ argument(::LLVMToMemrefAccessPass) = "llvm-to-memref-access"
     remove_freeze::Union{Nothing,Bool} = nothing
 end
 argument(::LibDeviceFuncsRaisingPass) = "libdevice-funcs-raise"
+export LibDeviceFuncsRaisingPass
 options(::LibDeviceFuncsRaisingPass) = (; remove_freeze="remove_freeze",)
 
 """
@@ -771,6 +807,7 @@ affine.apply this leaves behind, and everything else, as before.
 """
 @kwdef struct LowerAlignedAffineAccessesPass <: Pass end
 argument(::LowerAlignedAffineAccessesPass) = "lower-aligned-affine-accesses"
+export LowerAlignedAffineAccessesPass
 
 """
     LowerComplexOperationsPass(; kwargs...)
@@ -784,6 +821,7 @@ argument(::LowerAlignedAffineAccessesPass) = "lower-aligned-affine-accesses"
     concat_dimension::Union{Nothing,String} = nothing
 end
 argument(::LowerComplexOperationsPass) = "lower-complex-operations"
+export LowerComplexOperationsPass
 options(::LowerComplexOperationsPass) = (; concat_dimension="concat-dimension",)
 
 """
@@ -793,6 +831,7 @@ options(::LowerComplexOperationsPass) = (; concat_dimension="concat-dimension",)
 """
 @kwdef struct LowerEnzymeJacobianStableHLO <: Pass end
 argument(::LowerEnzymeJacobianStableHLO) = "lower-enzyme-jacobian-stablehlo"
+export LowerEnzymeJacobianStableHLO
 
 """
     LowerEnzymeXLABLASPass(; kwargs...)
@@ -808,6 +847,7 @@ argument(::LowerEnzymeJacobianStableHLO) = "lower-enzyme-jacobian-stablehlo"
     blas_int_width::Union{Nothing,Cint} = nothing
 end
 argument(::LowerEnzymeXLABLASPass) = "lower-enzymexla-blas"
+export LowerEnzymeXLABLASPass
 options(::LowerEnzymeXLABLASPass) = (; backend="backend", blas_int_width="blas_int_width")
 
 """
@@ -824,6 +864,7 @@ options(::LowerEnzymeXLABLASPass) = (; backend="backend", blas_int_width="blas_i
     blas_int_width::Union{Nothing,Cint} = nothing
 end
 argument(::LowerEnzymeXLALapackPass) = "lower-enzymexla-lapack"
+export LowerEnzymeXLALapackPass
 options(::LowerEnzymeXLALapackPass) = (; backend="backend", blas_int_width="blas_int_width")
 
 """
@@ -840,6 +881,7 @@ options(::LowerEnzymeXLALapackPass) = (; backend="backend", blas_int_width="blas
     blas_int_width::Union{Nothing,Cint} = nothing
 end
 argument(::LowerEnzymeXLALinalgPass) = "lower-enzymexla-linalg"
+export LowerEnzymeXLALinalgPass
 options(::LowerEnzymeXLALinalgPass) = (; backend="backend", blas_int_width="blas_int_width")
 
 """
@@ -856,6 +898,7 @@ options(::LowerEnzymeXLALinalgPass) = (; backend="backend", blas_int_width="blas
     decompose_tpu_fma::Union{Nothing,Bool} = nothing
 end
 argument(::LowerEnzymeXLAMLPass) = "lower-enzymexla-ml"
+export LowerEnzymeXLAMLPass
 function options(::LowerEnzymeXLAMLPass)
     return (; backend="backend", decompose_tpu_fma="decompose-tpu-fma")
 end
@@ -874,6 +917,7 @@ end
     ncclCommPtr::Union{Nothing,UInt64} = nothing
 end
 argument(::LowerEnzymeXLAMPIPass) = "lower-enzymexla-mpi"
+export LowerEnzymeXLAMPIPass
 options(::LowerEnzymeXLAMPIPass) = (; backend="backend", ncclCommPtr="ncclCommPtr")
 
 """
@@ -890,6 +934,7 @@ options(::LowerEnzymeXLAMPIPass) = (; backend="backend", ncclCommPtr="ncclCommPt
     decompose_tpu_fma::Union{Nothing,Bool} = nothing
 end
 argument(::LowerEnzymeXLAMathPass) = "lower-enzymexla-math"
+export LowerEnzymeXLAMathPass
 function options(::LowerEnzymeXLAMathPass)
     return (; backend="backend", decompose_tpu_fma="decompose-tpu-fma")
 end
@@ -912,6 +957,7 @@ to StableHLO dialect operations.
     debug_dump::Union{Nothing,Bool} = nothing
 end
 argument(::LowerImpulseToStableHLOPass) = "lower-impulse-to-stablehlo"
+export LowerImpulseToStableHLOPass
 options(::LowerImpulseToStableHLOPass) = (; backend="backend", debug_dump="debug-dump")
 
 """
@@ -929,6 +975,7 @@ Lower Impulse ops that requires JIT calls
     backend::Union{Nothing,String} = nothing
 end
 argument(::LowerImpulseTraceOpsPass) = "lower-impulse-trace-ops"
+export LowerImpulseTraceOpsPass
 options(::LowerImpulseTraceOpsPass) = (; backend="backend",)
 
 """
@@ -945,6 +992,7 @@ options(::LowerImpulseTraceOpsPass) = (; backend="backend",)
     dump_final_module::Union{Nothing,Bool} = nothing
 end
 argument(::LowerJITPass) = "lower-jit"
+export LowerJITPass
 options(::LowerJITPass) = (; jit="jit", dump_final_module="dump_final_module")
 
 """
@@ -959,6 +1007,7 @@ options(::LowerJITPass) = (; jit="jit", dump_final_module="dump_final_module")
     backend::Union{Nothing,String} = nothing
 end
 argument(::LowerKernelPass) = "lower-kernel"
+export LowerKernelPass
 options(::LowerKernelPass) = (; backend="backend",)
 
 """
@@ -980,6 +1029,7 @@ host.
     gpu_wrapper::Union{Nothing,Bool} = nothing
 end
 argument(::LowerKernelToPolygeistPass) = "lower-kernel-to-polygeist"
+export LowerKernelToPolygeistPass
 options(::LowerKernelToPolygeistPass) = (; gpu_wrapper="gpu-wrapper",)
 
 """
@@ -994,6 +1044,7 @@ options(::LowerKernelToPolygeistPass) = (; gpu_wrapper="gpu-wrapper",)
     backend::Union{Nothing,String} = nothing
 end
 argument(::LowerTritonPass) = "lower-triton"
+export LowerTritonPass
 options(::LowerTritonPass) = (; backend="backend",)
 
 """
@@ -1021,6 +1072,7 @@ testing.
     symbols::Union{Nothing,Vector{String}} = nothing
 end
 argument(::MapSymbolPass) = "map-symbol"
+export MapSymbolPass
 options(::MapSymbolPass) = (; symbols="symbols",)
 
 """
@@ -1037,6 +1089,7 @@ options(::MapSymbolPass) = (; symbols="symbols",)
     assume_no_memory_effects::Union{Nothing,Bool} = nothing
 end
 argument(::MarkFunctionMemoryEffectsPass) = "mark-func-memory-effects"
+export MarkFunctionMemoryEffectsPass
 function options(::MarkFunctionMemoryEffectsPass)
     return (;
         max_iterations="max_iterations", assume_no_memory_effects="assume_no_memory_effects"
@@ -1050,6 +1103,7 @@ end
 """
 @kwdef struct MergeGPUModulesPass <: Pass end
 argument(::MergeGPUModulesPass) = "merge-gpu-modules"
+export MergeGPUModulesPass
 
 """
     MultiFloatConversionPass(; kwargs...)
@@ -1077,6 +1131,7 @@ argument(::MergeGPUModulesPass) = "merge-gpu-modules"
     precise_reduce::Union{Nothing,Bool} = nothing
 end
 argument(::MultiFloatConversionPass) = "multi-float-conversion"
+export MultiFloatConversionPass
 function options(::MultiFloatConversionPass)
     return (;
         source_type="source-type",
@@ -1160,6 +1215,7 @@ end
     reorder_associative::Union{Nothing,Cint} = nothing
 end
 argument(::OptimizeCommunication) = "optimize-communication"
+export OptimizeCommunication
 function options(::OptimizeCommunication)
     return (;
         periodic_concat="periodic_concat",
@@ -1202,6 +1258,7 @@ end
 """
 @kwdef struct ParallelLICM <: Pass end
 argument(::ParallelLICM) = "parallel-licm"
+export ParallelLICM
 
 """
     ParallelLower(; kwargs...)
@@ -1215,6 +1272,7 @@ argument(::ParallelLICM) = "parallel-licm"
     wrapParallelOps::Union{Nothing,Bool} = nothing
 end
 argument(::ParallelLower) = "parallel-lower"
+export ParallelLower
 options(::ParallelLower) = (; wrapParallelOps="wrapParallelOps",)
 
 """
@@ -1224,6 +1282,7 @@ options(::ParallelLower) = (; wrapParallelOps="wrapParallelOps",)
 """
 @kwdef struct PartialSymmetryAnnotatePass <: Pass end
 argument(::PartialSymmetryAnnotatePass) = "partial-symmetry-annotate"
+export PartialSymmetryAnnotatePass
 
 """
     PolygeistMem2Reg(; kwargs...)
@@ -1232,6 +1291,7 @@ argument(::PartialSymmetryAnnotatePass) = "partial-symmetry-annotate"
 """
 @kwdef struct PolygeistMem2Reg <: Pass end
 argument(::PolygeistMem2Reg) = "polygeist-mem2reg"
+export PolygeistMem2Reg
 
 """
     PrintLocationPass(; kwargs...)
@@ -1247,6 +1307,7 @@ argument(::PolygeistMem2Reg) = "polygeist-mem2reg"
     attach::Union{Nothing,Bool} = nothing
 end
 argument(::PrintLocationPass) = "print-location"
+export PrintLocationPass
 options(::PrintLocationPass) = (; print="print", attach="attach")
 
 """
@@ -1267,6 +1328,7 @@ options(::PrintLocationPass) = (; print="print", attach="attach")
     filename::Union{Nothing,String} = nothing
 end
 argument(::PrintPass) = "print"
+export PrintPass
 function options(::PrintPass)
     return (; stdout="stdout", debug="debug", generic="generic", filename="filename")
 end
@@ -1288,6 +1350,7 @@ Additionally, set all the following attributes for all kernel pointers:
 """
 @kwdef struct PropagateConstantBoundsPass <: Pass end
 argument(::PropagateConstantBoundsPass) = "propagate-constant-bounds"
+export PropagateConstantBoundsPass
 
 """
     RaiseTritonCustomCallPass(; kwargs...)
@@ -1296,6 +1359,7 @@ argument(::PropagateConstantBoundsPass) = "propagate-constant-bounds"
 """
 @kwdef struct RaiseTritonCustomCallPass <: Pass end
 argument(::RaiseTritonCustomCallPass) = "raise-triton-custom-call"
+export RaiseTritonCustomCallPass
 
 """
     RemoveAtomicsPass(; kwargs...)
@@ -1304,6 +1368,7 @@ argument(::RaiseTritonCustomCallPass) = "raise-triton-custom-call"
 """
 @kwdef struct RemoveAtomicsPass <: Pass end
 argument(::RemoveAtomicsPass) = "remove-atomics"
+export RemoveAtomicsPass
 
 """
     RemoveDuplicateFuncDefPass(; kwargs...)
@@ -1312,6 +1377,7 @@ argument(::RemoveAtomicsPass) = "remove-atomics"
 """
 @kwdef struct RemoveDuplicateFuncDefPass <: Pass end
 argument(::RemoveDuplicateFuncDefPass) = "remove-duplicate-func-def"
+export RemoveDuplicateFuncDefPass
 
 """
     RestorePreserveNVVMPass(; kwargs...)
@@ -1320,6 +1386,7 @@ argument(::RemoveDuplicateFuncDefPass) = "remove-duplicate-func-def"
 """
 @kwdef struct RestorePreserveNVVMPass <: Pass end
 argument(::RestorePreserveNVVMPass) = "restore-preserve-nvvm"
+export RestorePreserveNVVMPass
 
 """
     SCFCPUify(; kwargs...)
@@ -1333,6 +1400,7 @@ argument(::RestorePreserveNVVMPass) = "restore-preserve-nvvm"
     method::Union{Nothing,String} = nothing
 end
 argument(::SCFCPUify) = "cpuify"
+export SCFCPUify
 options(::SCFCPUify) = (; method="method",)
 
 """
@@ -1342,6 +1410,7 @@ options(::SCFCPUify) = (; method="method",)
 """
 @kwdef struct SCFCanonicalizeFor <: Pass end
 argument(::SCFCanonicalizeFor) = "canonicalize-scf-for"
+export SCFCanonicalizeFor
 
 """
     SCFParallelLoopUnroll(; kwargs...)
@@ -1355,6 +1424,7 @@ argument(::SCFCanonicalizeFor) = "canonicalize-scf-for"
     unrollFactor::Union{Nothing,Cint} = nothing
 end
 argument(::SCFParallelLoopUnroll) = "scf-parallel-loop-unroll"
+export SCFParallelLoopUnroll
 options(::SCFParallelLoopUnroll) = (; unrollFactor="unrollFactor",)
 
 """
@@ -1364,6 +1434,7 @@ options(::SCFParallelLoopUnroll) = (; unrollFactor="unrollFactor",)
 """
 @kwdef struct SCFParallelSerialization <: Pass end
 argument(::SCFParallelSerialization) = "parallel-serialization"
+export SCFParallelSerialization
 
 """
     SROAWrappersPass(; kwargs...)
@@ -1389,6 +1460,7 @@ argument(::SCFParallelSerialization) = "parallel-serialization"
     attributor::Union{Nothing,Bool} = nothing
 end
 argument(::SROAWrappersPass) = "sroa-wrappers"
+export SROAWrappersPass
 function options(::SROAWrappersPass)
     return (;
         dump_prellvm="dump_prellvm",
@@ -1408,6 +1480,7 @@ end
 """
 @kwdef struct SimplifyAffineExprsPass <: Pass end
 argument(::SimplifyAffineExprsPass) = "simplify-affine-exprs"
+export SimplifyAffineExprsPass
 
 """
     SortBlockMemoryPass(; kwargs...)
@@ -1416,6 +1489,7 @@ argument(::SimplifyAffineExprsPass) = "simplify-affine-exprs"
 """
 @kwdef struct SortBlockMemoryPass <: Pass end
 argument(::SortBlockMemoryPass) = "sort-block-memory"
+export SortBlockMemoryPass
 
 """
     SortMemory(; kwargs...)
@@ -1424,6 +1498,7 @@ argument(::SortBlockMemoryPass) = "sort-block-memory"
 """
 @kwdef struct SortMemory <: Pass end
 argument(::SortMemory) = "sort-memory"
+export SortMemory
 
 """
     SplitBranchedAccessesPass(; kwargs...)
@@ -1438,6 +1513,7 @@ rides along and folds.
 """
 @kwdef struct SplitBranchedAccessesPass <: Pass end
 argument(::SplitBranchedAccessesPass) = "split-branched-accesses"
+export SplitBranchedAccessesPass
 
 """
     StripDeadPersonalityPass(; kwargs...)
@@ -1446,6 +1522,7 @@ argument(::SplitBranchedAccessesPass) = "split-branched-accesses"
 """
 @kwdef struct StripDeadPersonalityPass <: Pass end
 argument(::StripDeadPersonalityPass) = "strip-dead-personality"
+export StripDeadPersonalityPass
 
 """
     StripGPUInfo(; kwargs...)
@@ -1454,6 +1531,7 @@ argument(::StripDeadPersonalityPass) = "strip-dead-personality"
 """
 @kwdef struct StripGPUInfo <: Pass end
 argument(::StripGPUInfo) = "strip-gpu-info"
+export StripGPUInfo
 
 """
     TensorEmptyOpRaisingPass(; kwargs...)
@@ -1462,6 +1540,7 @@ argument(::StripGPUInfo) = "strip-gpu-info"
 """
 @kwdef struct TensorEmptyOpRaisingPass <: Pass end
 argument(::TensorEmptyOpRaisingPass) = "tensor-empty-raise"
+export TensorEmptyOpRaisingPass
 
 """
     TestPolymerPass(; kwargs...)
@@ -1470,6 +1549,7 @@ argument(::TensorEmptyOpRaisingPass) = "tensor-empty-raise"
 """
 @kwdef struct TestPolymerPass <: Pass end
 argument(::TestPolymerPass) = "test-polymer"
+export TestPolymerPass
 
 """
     TrimCallsites(; kwargs...)
@@ -1483,6 +1563,7 @@ argument(::TestPolymerPass) = "test-polymer"
     to_trim::Union{Nothing,String} = nothing
 end
 argument(::TrimCallsites) = "trim-callsites"
+export TrimCallsites
 options(::TrimCallsites) = (; to_trim="to_trim",)
 
 """
@@ -1507,6 +1588,7 @@ always removed, whatever the limits. No loop is partially unrolled.
     max_nested_ops::Union{Nothing,Int64} = nothing
 end
 argument(::UnrollSmallLoops) = "unroll-small-loops"
+export UnrollSmallLoops
 function options(::UnrollSmallLoops)
     return (; max_trip_count="max_trip_count", max_nested_ops="max_nested_ops")
 end
@@ -1562,5 +1644,4 @@ the number of GPU kernels.
 """
 @kwdef struct XLAMegakernelizePass <: Pass end
 argument(::XLAMegakernelizePass) = "xla-megakernelize"
-
-end # EnzymeXLA
+export XLAMegakernelizePass

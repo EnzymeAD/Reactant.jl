@@ -520,6 +520,7 @@ bool emitPassDefs(const llvm::RecordKeeper &recordKeeper,
 @kwdef struct {0} <: Pass
 {2}end
 argument(::{0}) = "{3}"
+export {0}
 )";
 
   std::string contents = "";
