@@ -37,4 +37,11 @@ function pass_pipeline(pass::Pass)
     return isempty(opts) ? pass_name(pass) : "$(pass_name(pass)){$(join(opts, " "))}"
 end
 
+#! explicit-imports: off
+for file in readdir(@__DIR__)
+    (endswith(file, ".jl") && file != "Passes.jl") || continue
+    include(joinpath(@__DIR__, file))
+end
+#! explicit-imports: on
+
 end
