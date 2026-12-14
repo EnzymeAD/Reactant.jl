@@ -6,7 +6,22 @@ else
     error("Could not find `bazel` or `bazelisk` in PATH!")
 end
 
-pass_files = ["Transforms.jl", "Enzyme.jl", "EnzymeXLA.jl", "Comm.jl"]
+pass_files = [
+    "Transforms.jl",
+    "Enzyme.jl",
+    "EnzymeXLA.jl",
+    "Comm.jl",
+    "Conversion.jl",
+    "Affine.jl",
+    "GPU.jl",
+    "GPUNVVM.jl",
+    "GPUROCDL.jl",
+    "Transform.jl",
+    "Mhlo.jl",
+    "StablehloExt.jl",
+    "Stablehlo.jl",
+    "SdyExport.jl",
+]
 bazel_targets = ["//:Passes/$f" for f in pass_files]
 
 # Same flags as `make-bindings.jl`, so that its Bazel cache is reused
