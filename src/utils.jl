@@ -949,7 +949,11 @@ function call_llvm_generator(
 
     mi = if widened_sig !== nothing
         ti, env = ccall(
-            :jl_type_intersection_with_env, Any, (Any, Any), widened_sig, match.method.sig
+            :jl_type_intersection_with_env,
+            Any,
+            (Any, Any),
+            widened_sig,
+            match.method.sig,
         )::Core.SimpleVector
         ccall(
             :jl_specializations_get_linfo,
