@@ -573,6 +573,7 @@ export {0}
 import ...IR: Pass, argument, options
 {1}
 end # {0}
+export {0}
 )",
                         DialectName.getValue(), contents);
   }
