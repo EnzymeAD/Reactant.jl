@@ -585,7 +585,8 @@ end
     b = Reactant.to_rarray(Float32[3, 4])
     @test @jit(call_nospecialize(a, b)) ≈ [25.0, 29.0]
 
-    # Each is called with two different argument types
-    @test modules_compiled_for(nospecialize_vararg) == 1
+    # Each is called with two different argument types. Julia 1.10 compiles a widened
+    # `Vararg` per concrete signature (see `call_llvm_generator`).
+    @test modules_compiled_for(nospecialize_vararg) == (VERSION >= v"1.11-" ? 1 : 2)
     @test modules_compiled_for(nospecialize_single) == 1
 end

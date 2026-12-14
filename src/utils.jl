@@ -791,13 +791,16 @@ function Base.showerror(io::IO, ece::ReactantPrecompilationException)
 end
 
 function traced_mi(mi)
-    spec = mi.specTypes.parameters
+    # A `@nospecialize`-widened signature can be a `UnionAll`; its free type variables print
+    # as their names.
+    spec = Base.unwrap_unionall(mi.specTypes).parameters
     ft = spec[1]
     arg_types_param = spec[2:end]
     f_is_function = false
     kwargs = []
     if ft === typeof(Core.kwcall) &&
         length(arg_types_param) >= 2 &&
+        arg_types_param[1] isa DataType &&
         arg_types_param[1] <: NamedTuple
         ft = arg_types_param[2]
         kwt = arg_types_param[1]
@@ -924,22 +927,29 @@ function call_llvm_generator(
 
     match = lookup_result::Core.MethodMatch
 
-    mi = if invoke_sig === nothing && honors_nospecialize(match.method)
-        # Honor `@nospecialize` the way native dispatch does: compile one instance for the
-        # widened signature, instead of one per concrete argument type. This keeps large
-        # arguments boxed through the call, rather than unboxed field by field and reboxed
-        # at every inner `call_with_reactant`.
-        sig = ccall(
-            :jl_normalize_to_compilable_sig,
-            Any,
-            (Any, Any, Any, Cint),
-            match.spec_types,
-            match.sparams,
-            match.method,
-            0,
+    # Honor `@nospecialize` the way native dispatch does: compile one instance for the
+    # widened signature, instead of one per concrete argument type. This keeps large
+    # arguments boxed through the call, rather than unboxed field by field and reboxed at
+    # every inner `call_with_reactant`.
+    widened_sig = nothing
+    if invoke_sig === nothing && honors_nospecialize(match.method)
+        # The compiler's wrapper around `jl_normalize_to_compilable_sig`, whose C signature
+        # changed in Julia 1.12.
+        sig = Core.Compiler.get_nospecializeinfer_sig(
+            match.method, match.spec_types, match.sparams
         )
+        # On Julia 1.10, codegen gives a jlcall-ABI function no `func` index, and
+        # GPUCompiler then drops it from the compiled method instances: keep compiling a
+        # widened `Vararg` signature for the concrete types there.
+        if VERSION >= v"1.11-" ||
+            !Base.isvarargtype(Base.unwrap_unionall(sig).parameters[end])
+            widened_sig = sig
+        end
+    end
+
+    mi = if widened_sig !== nothing
         ti, env = ccall(
-            :jl_type_intersection_with_env, Any, (Any, Any), sig, match.method.sig
+            :jl_type_intersection_with_env, Any, (Any, Any), widened_sig, match.method.sig
         )::Core.SimpleVector
         ccall(
             :jl_specializations_get_linfo,
