@@ -481,21 +481,10 @@ Base.@nospecializeinfer function compile_mlir!(
         [lower_enzymexla_linalg_pass, lower_enzymexla_math_pass, lower_comm_pass], ","
     )
 
-    # Expose kernel_call bodies to Enzyme as affine.parallel loops, wrapped in gpu_wrapper
-    # regions on GPU backends and run on the host otherwise. Each kernel_call becomes a
-    # jit_call running the kernel body, fuse-jit merges dependent jit_calls (symbol-dce
-    # erasing the functions it leaves uncalled), and each one is then inlined into a
-    # jit_region so that no jit_call reaches Enzyme. This mirrors the default raising
-    # sequence, stopping short of raise-affine-to-stablehlo so that the IR stays in
-    # affine/memref form.
     kernelad_gpu = backend == "cuda" || backend == "rocm"
     kernelad_pre_enzyme_passes = "mark-func-memory-effects,canonicalize,lower-kernel-to-polygeist{gpu-wrapper=$(kernelad_gpu)},fuse-jit,symbol-dce,jit-call-to-jit-region,llvm-to-memref-access,canonicalize,convert-llvm-to-cf,canonicalize,enzyme-lift-cf-to-scf,canonicalize,func.func(canonicalize-loops{speculate_partial_if=$(compile_options.speculate_partial_ifs)}),canonicalize-scf-for,canonicalize,libdevice-funcs-raise{remove_freeze=true},canonicalize,affine-cfg,canonicalize,func.func(canonicalize-loops{speculate_partial_if=$(compile_options.speculate_partial_ifs)}),canonicalize,llvm-to-affine-access,canonicalize,delinearize-indexing,canonicalize,simplify-affine-exprs,affine-cfg,canonicalize,func.func(affine-loop-invariant-code-motion),canonicalize,sort-memory,func.func(kernelcast),canonicalize,inline{default-pipeline=canonicalize inlining-threshold=4294967295 max-iterations=4},canonicalize,cse"
-    # Lower the affine atomics the reverse kernels accumulate with to enzyme atomics and
-    # outline each (differentiated) jit_region into a jit_call. On GPU backends, its
-    # gpu_wrappers run on XLA's stream and are lowered to kernel launches; on the host, the
-    # jit lowering compiles its parallel loops directly.
     kernelad_post_enzyme_passes = if kernelad_gpu
-        "lower-affine-atomic-rmw,canonicalize,jit-region-to-jit-call,lower-affine,convert-parallel-to-gpu1{block-size=256},symbol-dce,gpu-kernel-outlining,canonicalize,symbol-dce,convert-parallel-to-gpu2,lower-aligned-affine-accesses,lower-affine,parallel-serialization,symbol-dce,canonicalize,symbol-dce,arith-raise"
+        "lower-affine-atomic-rmw,canonicalize,jit-region-to-jit-call,lower-affine,convert-parallel-to-gpu1{block-size=256},symbol-dce,gpu-kernel-outlining,canonicalize,symbol-dce,convert-parallel-to-gpu2,lower-aligned-affine-accesses,lower-affine,parallel-serialization,symbol-dce,canonicalize,symbol-dce,arith-raise,gpu.module(demote-gpu-index-bitwidth)"
     else
         "lower-affine-atomic-rmw,canonicalize,jit-region-to-jit-call,symbol-dce,canonicalize,arith-raise"
     end
