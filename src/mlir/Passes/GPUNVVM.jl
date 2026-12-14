@@ -48,18 +48,18 @@ gpu.module @rocdl_module_1 {...}
 end
 argument(::GpuNVVMAttachTarget) = "nvvm-attach-target"
 export GpuNVVMAttachTarget
-function options(::GpuNVVMAttachTarget)
-    return (;
-        module_="module",
-        triple="triple",
-        chip="chip",
-        features="features",
-        O="O",
-        fast="fast",
-        ftz="ftz",
-        collect_compiler_diagnostics="collect-compiler-diagnostics",
-        l="l",
-        ptxas_cmd_options="ptxas-cmd-options",
-        verify_target_arch="verify-target-arch",
+function options(pass::GpuNVVMAttachTarget)
+    return (
+        "module" => pass.module_,
+        "triple" => pass.triple,
+        "chip" => pass.chip,
+        "features" => pass.features,
+        "O" => pass.O,
+        "fast" => pass.fast,
+        "ftz" => pass.ftz,
+        "collect-compiler-diagnostics" => pass.collect_compiler_diagnostics,
+        "l" => pass.l,
+        "ptxas-cmd-options" => pass.ptxas_cmd_options,
+        "verify-target-arch" => pass.verify_target_arch,
     )
 end

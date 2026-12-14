@@ -33,7 +33,9 @@ any other offloading handler, are left unchanged.
 end
 argument(::GpuAttachSelectObjectPass) = "gpu-attach-select-object"
 export GpuAttachSelectObjectPass
-options(::GpuAttachSelectObjectPass) = (; module_="module", priority="priority")
+function options(pass::GpuAttachSelectObjectPass)
+    return ("module" => pass.module_, "priority" => pass.priority)
+end
 
 """
     GpuDecomposeMemrefsPass(; kwargs...)
@@ -83,7 +85,7 @@ export GpuEliminateBarriers
 end
 argument(::GpuKernelOutliningPass) = "gpu-kernel-outlining"
 export GpuKernelOutliningPass
-options(::GpuKernelOutliningPass) = (; data_layout_str="data-layout-str",)
+options(pass::GpuKernelOutliningPass) = ("data-layout-str" => pass.data_layout_str,)
 
 """
     GpuLaunchSinkIndexComputationsPass(; kwargs...)
@@ -121,7 +123,7 @@ Two policies are supported:
 end
 argument(::GpuMapParallelLoopsPass) = "gpu-map-parallel-loops"
 export GpuMapParallelLoopsPass
-options(::GpuMapParallelLoopsPass) = (; mapping_policy="mapping-policy",)
+options(pass::GpuMapParallelLoopsPass) = ("mapping-policy" => pass.mapping_policy,)
 
 """
     GpuModuleToBinaryPass(; kwargs...)
@@ -155,6 +157,12 @@ The `format` argument can have the following values:
 end
 argument(::GpuModuleToBinaryPass) = "gpu-module-to-binary"
 export GpuModuleToBinaryPass
-function options(::GpuModuleToBinaryPass)
-    return (; toolkit="toolkit", l="l", opts="opts", format="format", section="section")
+function options(pass::GpuModuleToBinaryPass)
+    return (
+        "toolkit" => pass.toolkit,
+        "l" => pass.l,
+        "opts" => pass.opts,
+        "format" => pass.format,
+        "section" => pass.section,
+    )
 end

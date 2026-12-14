@@ -24,15 +24,15 @@
 end
 argument(::AffineDataCopyGeneration) = "affine-data-copy-generate"
 export AffineDataCopyGeneration
-function options(::AffineDataCopyGeneration)
-    return (;
-        fast_mem_capacity="fast-mem-capacity",
-        fast_mem_space="fast-mem-space",
-        generate_dma="generate-dma",
-        min_dma_transfer="min-dma-transfer",
-        slow_mem_space="slow-mem-space",
-        skip_non_unit_stride_loops="skip-non-unit-stride-loops",
-        tag_mem_space="tag-mem-space",
+function options(pass::AffineDataCopyGeneration)
+    return (
+        "fast-mem-capacity" => pass.fast_mem_capacity,
+        "fast-mem-space" => pass.fast_mem_space,
+        "generate-dma" => pass.generate_dma,
+        "min-dma-transfer" => pass.min_dma_transfer,
+        "slow-mem-space" => pass.slow_mem_space,
+        "skip-non-unit-stride-loops" => pass.skip_non_unit_stride_loops,
+        "tag-mem-space" => pass.tag_mem_space,
     )
 end
 
@@ -197,13 +197,13 @@ func.func @sibling_fusion(%arg0: memref<10x10xf32>, %arg1: memref<10x10xf32>,
 end
 argument(::AffineLoopFusion) = "affine-loop-fusion"
 export AffineLoopFusion
-function options(::AffineLoopFusion)
-    return (;
-        compute_tolerance="compute-tolerance",
-        fast_mem_space="fast-mem-space",
-        local_buf_threshold="local-buf-threshold",
-        maximal="maximal",
-        mode="mode",
+function options(pass::AffineLoopFusion)
+    return (
+        "compute-tolerance" => pass.compute_tolerance,
+        "fast-mem-space" => pass.fast_mem_space,
+        "local-buf-threshold" => pass.local_buf_threshold,
+        "maximal" => pass.maximal,
+        "mode" => pass.mode,
     )
 end
 
@@ -231,9 +231,10 @@ export AffineLoopInvariantCodeMotion
 end
 argument(::AffineLoopNormalize) = "affine-loop-normalize"
 export AffineLoopNormalize
-function options(::AffineLoopNormalize)
-    return (;
-        promote_single_iter="promote-single-iter", use_expensive_math="use-expensive-math"
+function options(pass::AffineLoopNormalize)
+    return (
+        "promote-single-iter" => pass.promote_single_iter,
+        "use-expensive-math" => pass.use_expensive_math,
     )
 end
 
@@ -256,12 +257,12 @@ end
 end
 argument(::AffineLoopTiling) = "affine-loop-tile"
 export AffineLoopTiling
-function options(::AffineLoopTiling)
-    return (;
-        cache_size="cache-size",
-        separate="separate",
-        tile_size="tile-size",
-        tile_sizes="tile-sizes",
+function options(pass::AffineLoopTiling)
+    return (
+        "cache-size" => pass.cache_size,
+        "separate" => pass.separate,
+        "tile-size" => pass.tile_size,
+        "tile-sizes" => pass.tile_sizes,
     )
 end
 
@@ -286,13 +287,13 @@ end
 end
 argument(::AffineLoopUnroll) = "affine-loop-unroll"
 export AffineLoopUnroll
-function options(::AffineLoopUnroll)
-    return (;
-        unroll_factor="unroll-factor",
-        unroll_up_to_factor="unroll-up-to-factor",
-        unroll_num_reps="unroll-num-reps",
-        unroll_full_threshold="unroll-full-threshold",
-        cleanup_unroll="cleanup-unroll",
+function options(pass::AffineLoopUnroll)
+    return (
+        "unroll-factor" => pass.unroll_factor,
+        "unroll-up-to-factor" => pass.unroll_up_to_factor,
+        "unroll-num-reps" => pass.unroll_num_reps,
+        "unroll-full-threshold" => pass.unroll_full_threshold,
+        "cleanup-unroll" => pass.cleanup_unroll,
     )
 end
 
@@ -309,7 +310,7 @@ end
 end
 argument(::AffineLoopUnrollAndJam) = "affine-loop-unroll-jam"
 export AffineLoopUnrollAndJam
-options(::AffineLoopUnrollAndJam) = (; unroll_jam_factor="unroll-jam-factor",)
+options(pass::AffineLoopUnrollAndJam) = ("unroll-jam-factor" => pass.unroll_jam_factor,)
 
 """
     AffineParallelize(; kwargs...)
@@ -326,8 +327,10 @@ options(::AffineLoopUnrollAndJam) = (; unroll_jam_factor="unroll-jam-factor",)
 end
 argument(::AffineParallelize) = "affine-parallelize"
 export AffineParallelize
-function options(::AffineParallelize)
-    return (; max_nested="max-nested", parallel_reductions="parallel-reductions")
+function options(pass::AffineParallelize)
+    return (
+        "max-nested" => pass.max_nested, "parallel-reductions" => pass.parallel_reductions
+    )
 end
 
 """
@@ -467,11 +470,11 @@ export AffineScalarReplacement
 end
 argument(::AffineVectorize) = "affine-super-vectorize"
 export AffineVectorize
-function options(::AffineVectorize)
-    return (;
-        virtual_vector_size="virtual-vector-size",
-        test_fastest_varying="test-fastest-varying",
-        vectorize_reductions="vectorize-reductions",
+function options(pass::AffineVectorize)
+    return (
+        "virtual-vector-size" => pass.virtual_vector_size,
+        "test-fastest-varying" => pass.test_fastest_varying,
+        "vectorize-reductions" => pass.vectorize_reductions,
     )
 end
 

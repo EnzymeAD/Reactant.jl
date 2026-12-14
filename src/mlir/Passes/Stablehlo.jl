@@ -78,8 +78,8 @@ will be removed.
 end
 argument(::StablehloCheckShapeAssertionsPass) = "stablehlo-check-shape-assertions"
 export StablehloCheckShapeAssertionsPass
-function options(::StablehloCheckShapeAssertionsPass)
-    return (; enable_shape_assertions="enable-shape-assertions",)
+function options(pass::StablehloCheckShapeAssertionsPass)
+    return ("enable-shape-assertions" => pass.enable_shape_assertions,)
 end
 
 """
@@ -129,7 +129,7 @@ func.func @tan_op_non_complex(%arg0: tensor<4xf64>) -> tensor<4xf64> {
 end
 argument(::StablehloCompatibilityExpanderPass) = "stablehlo-compatibility-expander"
 export StablehloCompatibilityExpanderPass
-options(::StablehloCompatibilityExpanderPass) = (; target="target",)
+options(pass::StablehloCompatibilityExpanderPass) = ("target" => pass.target,)
 
 """
     StablehloComplexMathExpanderPass(; kwargs...)
@@ -213,7 +213,7 @@ stablehlo-opt --stablehlo-legalize-composite-to-call=except=\'foo.baz,foo.qux\'
 end
 argument(::StablehloLegalizeCompositeToCallPass) = "stablehlo-legalize-composite-to-call"
 export StablehloLegalizeCompositeToCallPass
-options(::StablehloLegalizeCompositeToCallPass) = (; except="except",)
+options(pass::StablehloLegalizeCompositeToCallPass) = ("except" => pass.except,)
 
 """
     StablehloLegalizeDeprecatedOpsPass(; kwargs...)
@@ -234,7 +234,9 @@ long-term supported counterparts.
 end
 argument(::StablehloLegalizeDeprecatedOpsPass) = "stablehlo-legalize-deprecated-ops"
 export StablehloLegalizeDeprecatedOpsPass
-options(::StablehloLegalizeDeprecatedOpsPass) = (; fail_on_unused="fail-on-unused",)
+function options(pass::StablehloLegalizeDeprecatedOpsPass)
+    return ("fail-on-unused" => pass.fail_on_unused,)
+end
 
 """
     StablehloLegalizeQDQToQuantizedOpPass(; kwargs...)
@@ -380,7 +382,9 @@ compatibility.
 end
 argument(::StablehloLegalizeToVhloPass) = "stablehlo-legalize-to-vhlo"
 export StablehloLegalizeToVhloPass
-options(::StablehloLegalizeToVhloPass) = (; allow_other_dialects="allow-other-dialects",)
+function options(pass::StablehloLegalizeToVhloPass)
+    return ("allow-other-dialects" => pass.allow_other_dialects,)
+end
 
 """
     StablehloRefineArgumentsPass(; kwargs...)
@@ -420,7 +424,7 @@ type of every argument to the `main` method being refined.
 end
 argument(::StablehloRefineArgumentsPass) = "stablehlo-refine-arguments"
 export StablehloRefineArgumentsPass
-options(::StablehloRefineArgumentsPass) = (; types="types",)
+options(pass::StablehloRefineArgumentsPass) = ("types" => pass.types,)
 
 """
     StablehloRefineShapesPass(; kwargs...)
@@ -594,7 +598,9 @@ if (mlir::failed(pm.run(module))) {
 end
 argument(::StablehloWrapInCompositePass) = "stablehlo-wrap-in-composite"
 export StablehloWrapInCompositePass
-options(::StablehloWrapInCompositePass) = (; op_names="op-names", version="version")
+function options(pass::StablehloWrapInCompositePass)
+    return ("op-names" => pass.op_names, "version" => pass.version)
+end
 
 """
     VhloLegalizeToStablehloPass(; kwargs...)
@@ -634,4 +640,4 @@ compatibility.
 end
 argument(::VhloToVersionPass) = "vhlo-to-version"
 export VhloToVersionPass
-options(::VhloToVersionPass) = (; target="target",)
+options(pass::VhloToVersionPass) = ("target" => pass.target,)

@@ -54,21 +54,21 @@ gpu.module @rocdl_module_1 [#rocdl.target<chip = \"gfx90a\">] {...}
 end
 argument(::GpuROCDLAttachTarget) = "rocdl-attach-target"
 export GpuROCDLAttachTarget
-function options(::GpuROCDLAttachTarget)
-    return (;
-        module_="module",
-        arch="arch",
-        triple="triple",
-        chip="chip",
-        features="features",
-        abi="abi",
-        O="O",
-        wavesize="wavesize",
-        fast="fast",
-        daz="daz",
-        finite_only="finite-only",
-        unsafe_math="unsafe-math",
-        correct_sqrt="correct-sqrt",
-        l="l",
+function options(pass::GpuROCDLAttachTarget)
+    return (
+        "module" => pass.module_,
+        "arch" => pass.arch,
+        "triple" => pass.triple,
+        "chip" => pass.chip,
+        "features" => pass.features,
+        "abi" => pass.abi,
+        "O" => pass.O,
+        "wavesize" => pass.wavesize,
+        "fast" => pass.fast,
+        "daz" => pass.daz,
+        "finite-only" => pass.finite_only,
+        "unsafe-math" => pass.unsafe_math,
+        "correct-sqrt" => pass.correct_sqrt,
+        "l" => pass.l,
     )
 end

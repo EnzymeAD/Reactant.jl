@@ -21,7 +21,7 @@ export LegalizeMpiToNcclPass
 end
 argument(::LowerCommToJITPass) = "lower-comm-to-jit"
 export LowerCommToJITPass
-options(::LowerCommToJITPass) = (; mpi_request_width="mpi_request_width",)
+options(pass::LowerCommToJITPass) = ("mpi_request_width" => pass.mpi_request_width,)
 
 """
     LowerCommToStablehloPass(; kwargs...)

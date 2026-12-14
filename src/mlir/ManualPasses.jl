@@ -24,14 +24,14 @@
 end
 argument(::GenerateApplyPatternsPass) = "enzyme-hlo-generate-td"
 export GenerateApplyPatternsPass
-function options(::GenerateApplyPatternsPass)
-    return (;
-        flags="flags",
-        radix="radix",
-        patterns="patterns",
-        create_module="create-module",
-        max_num_rewrites="max-num-rewrites",
-        max_iterations="max-iterations",
+function options(pass::GenerateApplyPatternsPass)
+    return (
+        "flags" => pass.flags,
+        "radix" => pass.radix,
+        "patterns" => pass.patterns,
+        "create-module" => pass.create_module,
+        "max-num-rewrites" => pass.max_num_rewrites,
+        "max-iterations" => pass.max_iterations,
     )
 end
 

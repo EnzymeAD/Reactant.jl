@@ -54,12 +54,12 @@ export BatchPass
 end
 argument(::DifferentiatePass) = "enzyme"
 export DifferentiatePass
-function options(::DifferentiatePass)
-    return (;
-        postpasses="postpasses",
-        verifyPostPasses="verifyPostPasses",
-        dataflow="dataflow",
-        markReadonly="markReadonly",
+function options(pass::DifferentiatePass)
+    return (
+        "postpasses" => pass.postpasses,
+        "verifyPostPasses" => pass.verifyPostPasses,
+        "dataflow" => pass.dataflow,
+        "markReadonly" => pass.markReadonly,
     )
 end
 
@@ -92,17 +92,17 @@ end
 end
 argument(::DifferentiateWrapperPass) = "enzyme-wrap"
 export DifferentiateWrapperPass
-function options(::DifferentiateWrapperPass)
-    return (;
-        infn="infn",
-        outfn="outfn",
-        mode="mode",
-        retTys="retTys",
-        argTys="argTys",
-        dataflow="dataflow",
-        strongZero="strongZero",
-        atomicAdd="atomicAdd",
-        markReadonly="markReadonly",
+function options(pass::DifferentiateWrapperPass)
+    return (
+        "infn" => pass.infn,
+        "outfn" => pass.outfn,
+        "mode" => pass.mode,
+        "retTys" => pass.retTys,
+        "argTys" => pass.argTys,
+        "dataflow" => pass.dataflow,
+        "strongZero" => pass.strongZero,
+        "atomicAdd" => pass.atomicAdd,
+        "markReadonly" => pass.markReadonly,
     )
 end
 
@@ -121,7 +121,7 @@ end
 end
 argument(::EnzymeActivityOpt) = "enzyme-activity-opt"
 export EnzymeActivityOpt
-options(::EnzymeActivityOpt) = (; dataflow="dataflow", print="print")
+options(pass::EnzymeActivityOpt) = ("dataflow" => pass.dataflow, "print" => pass.print)
 
 """
     EnzymeBatchToTensorPass(; kwargs...)
@@ -156,7 +156,9 @@ export EnzymeOpsToMemRefPass
 end
 argument(::ExpandImpulsePass) = "expand-impulse"
 export ExpandImpulsePass
-options(::ExpandImpulsePass) = (; postpasses="postpasses", debug_dump="debug-dump")
+function options(pass::ExpandImpulsePass)
+    return ("postpasses" => pass.postpasses, "debug-dump" => pass.debug_dump)
+end
 
 """
     FlattenEnzymeCachesPass(; kwargs...)
@@ -211,7 +213,7 @@ now allocates; `max-hoisted-bytes` bounds how much memory that can cost.
 end
 argument(::HoistLoopAllocationsPass) = "hoist-loop-allocations"
 export HoistLoopAllocationsPass
-options(::HoistLoopAllocationsPass) = (; max_hoisted_bytes="max-hoisted-bytes",)
+options(pass::HoistLoopAllocationsPass) = ("max-hoisted-bytes" => pass.max_hoisted_bytes,)
 
 """
     InlineEnzymeIntoRegionPass(; kwargs...)
@@ -253,7 +255,9 @@ export LowerBinomialProgressPass
 end
 argument(::LowerLLVMExtPass) = "lower-llvm-ext"
 export LowerLLVMExtPass
-options(::LowerLLVMExtPass) = (; lower_to_alloca_threshold="lower-to-alloca-threshold",)
+function options(pass::LowerLLVMExtPass)
+    return ("lower-to-alloca-threshold" => pass.lower_to_alloca_threshold,)
+end
 
 """
     MathematicSimplificationPass(; kwargs...)
@@ -300,16 +304,16 @@ export OutlineEnzymeFromRegionPass
 end
 argument(::PrintActivityAnalysisPass) = "print-activity-analysis"
 export PrintActivityAnalysisPass
-function options(::PrintActivityAnalysisPass)
-    return (;
-        funcs="funcs",
-        verbose="verbose",
-        annotate="annotate",
-        infer="infer",
-        dataflow="dataflow",
-        relative="relative",
-        inactive_args="inactive-args",
-        duplicated_ret="duplicated-ret",
+function options(pass::PrintActivityAnalysisPass)
+    return (
+        "funcs" => pass.funcs,
+        "verbose" => pass.verbose,
+        "annotate" => pass.annotate,
+        "infer" => pass.infer,
+        "dataflow" => pass.dataflow,
+        "relative" => pass.relative,
+        "inactive-args" => pass.inactive_args,
+        "duplicated-ret" => pass.duplicated_ret,
     )
 end
 
@@ -335,7 +339,7 @@ export PrintAliasAnalysisPass
 end
 argument(::PrintBaseObjectPass) = "test-print-base-object"
 export PrintBaseObjectPass
-options(::PrintBaseObjectPass) = (; offset_allowed="offset-allowed",)
+options(pass::PrintBaseObjectPass) = ("offset-allowed" => pass.offset_allowed,)
 
 """
     RaiseLLVMExtPass(; kwargs...)

@@ -142,7 +142,9 @@ function argument(::StablehloCanonicalizeFromHloImportPass)
     return "stablehlo-ext-canonicalize-from-hlo-import"
 end
 export StablehloCanonicalizeFromHloImportPass
-options(::StablehloCanonicalizeFromHloImportPass) = (; entry_function="entry-function",)
+function options(pass::StablehloCanonicalizeFromHloImportPass)
+    return ("entry-function" => pass.entry_function,)
+end
 
 """
     StablehloLegalizeQuantCompositePass(; kwargs...)

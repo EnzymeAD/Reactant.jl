@@ -84,12 +84,12 @@ debugging purposes:
 end
 argument(::InterpreterPass) = "transform-interpreter"
 export InterpreterPass
-function options(::InterpreterPass)
-    return (;
-        debug_payload_root_tag="debug-payload-root-tag",
-        debug_bind_trailing_args="debug-bind-trailing-args",
-        disable_expensive_checks="disable-expensive-checks",
-        entry_point="entry-point",
+function options(pass::InterpreterPass)
+    return (
+        "debug-payload-root-tag" => pass.debug_payload_root_tag,
+        "debug-bind-trailing-args" => pass.debug_bind_trailing_args,
+        "disable-expensive-checks" => pass.disable_expensive_checks,
+        "entry-point" => pass.entry_point,
     )
 end
 
@@ -114,4 +114,6 @@ This is a temporary solution until a resource-based solution is available.
 end
 argument(::PreloadLibraryPass) = "transform-preload-library"
 export PreloadLibraryPass
-options(::PreloadLibraryPass) = (; transform_library_paths="transform-library-paths",)
+function options(pass::PreloadLibraryPass)
+    return ("transform-library-paths" => pass.transform_library_paths,)
+end

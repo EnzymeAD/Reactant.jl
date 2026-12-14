@@ -12,8 +12,10 @@
 end
 argument(::AffineCFG) = "affine-cfg"
 export AffineCFG
-function options(::AffineCFG)
-    return (; enable_split_on_affine_if_constants="enable_split_on_affine_if_constants",)
+function options(pass::AffineCFG)
+    return (
+        "enable_split_on_affine_if_constants" => pass.enable_split_on_affine_if_constants,
+    )
 end
 
 """
@@ -45,17 +47,17 @@ end
 end
 argument(::AffineToStableHLORaising) = "raise-affine-to-stablehlo"
 export AffineToStableHLORaising
-function options(::AffineToStableHLORaising)
-    return (;
-        err_if_not_fully_raised="err_if_not_fully_raised",
-        enable_lockstep_for="enable_lockstep_for",
-        dump_failed_lockstep="dump_failed_lockstep",
-        strip_llvm_debuginfo="strip_llvm_debuginfo",
-        prefer_while_raising="prefer_while_raising",
-        unroll_budget="unroll_budget",
-        specialize_loop_bounds="specialize_loop_bounds",
-        specialize_index_strides="specialize_index_strides",
-        specialize_int_scalars="specialize_int_scalars",
+function options(pass::AffineToStableHLORaising)
+    return (
+        "err_if_not_fully_raised" => pass.err_if_not_fully_raised,
+        "enable_lockstep_for" => pass.enable_lockstep_for,
+        "dump_failed_lockstep" => pass.dump_failed_lockstep,
+        "strip_llvm_debuginfo" => pass.strip_llvm_debuginfo,
+        "prefer_while_raising" => pass.prefer_while_raising,
+        "unroll_budget" => pass.unroll_budget,
+        "specialize_loop_bounds" => pass.specialize_loop_bounds,
+        "specialize_index_strides" => pass.specialize_index_strides,
+        "specialize_int_scalars" => pass.specialize_int_scalars,
     )
 end
 
@@ -72,7 +74,7 @@ end
 end
 argument(::ArithRaisingPass) = "arith-raise"
 export ArithRaisingPass
-options(::ArithRaisingPass) = (; stablehlo="stablehlo",)
+options(pass::ArithRaisingPass) = ("stablehlo" => pass.stablehlo,)
 
 """
     AutoBatchingPass(; kwargs...)
@@ -108,19 +110,22 @@ options(::ArithRaisingPass) = (; stablehlo="stablehlo",)
 end
 argument(::AutoBatchingPass) = "auto-batching"
 export AutoBatchingPass
-function options(::AutoBatchingPass)
-    return (;
-        concat_insert_dim_passes="concat_insert_dim_passes",
-        slice_to_batch_passes="slice_to_batch_passes",
-        while_loop_batching_mode="while_loop_batching_mode",
-        while_elementwise_reduction_to_reduce_passes="while_elementwise_reduction_to_reduce_passes",
-        while_is_copy_simplify_passes="while_is_copy_simplify_passes",
-        while_remove_loop_carried_dependencies_from_load_operations="while_remove_loop_carried_dependencies_from_load_operations",
-        parallel_while_to_batched_scatter_passes="parallel_while_to_batched_scatter_passes",
-        parallel_while_max_nested_batch_size="parallel_while_max_nested_batch_size",
-        parallel_while_min_chunk_size="parallel_while_min_chunk_size",
-        max_iterations="max_iterations",
-        top_down="top_down",
+function options(pass::AutoBatchingPass)
+    return (
+        "concat_insert_dim_passes" => pass.concat_insert_dim_passes,
+        "slice_to_batch_passes" => pass.slice_to_batch_passes,
+        "while_loop_batching_mode" => pass.while_loop_batching_mode,
+        "while_elementwise_reduction_to_reduce_passes" =>
+            pass.while_elementwise_reduction_to_reduce_passes,
+        "while_is_copy_simplify_passes" => pass.while_is_copy_simplify_passes,
+        "while_remove_loop_carried_dependencies_from_load_operations" =>
+            pass.while_remove_loop_carried_dependencies_from_load_operations,
+        "parallel_while_to_batched_scatter_passes" =>
+            pass.parallel_while_to_batched_scatter_passes,
+        "parallel_while_max_nested_batch_size" => pass.parallel_while_max_nested_batch_size,
+        "parallel_while_min_chunk_size" => pass.parallel_while_min_chunk_size,
+        "max_iterations" => pass.max_iterations,
+        "top_down" => pass.top_down,
     )
 end
 
@@ -170,8 +175,11 @@ export CanonicalizeElementwiseShapesPass
 end
 argument(::CanonicalizeLoopsPass) = "canonicalize-loops"
 export CanonicalizeLoopsPass
-function options(::CanonicalizeLoopsPass)
-    return (; speculate_if="speculate_if", speculate_partial_if="speculate_partial_if")
+function options(pass::CanonicalizeLoopsPass)
+    return (
+        "speculate_if" => pass.speculate_if,
+        "speculate_partial_if" => pass.speculate_partial_if,
+    )
 end
 
 """
@@ -187,7 +195,7 @@ end
 end
 argument(::CanonicalizeParallelPass) = "canonicalize-parallel"
 export CanonicalizeParallelPass
-options(::CanonicalizeParallelPass) = (; parallel="parallel",)
+options(pass::CanonicalizeParallelPass) = ("parallel" => pass.parallel,)
 
 """
     ConsumingInterpreterPass(; kwargs...)
@@ -248,8 +256,12 @@ export ConvertLLVMToControlFlowPass
 end
 argument(::ConvertParallelToGPU1) = "convert-parallel-to-gpu1"
 export ConvertParallelToGPU1
-function options(::ConvertParallelToGPU1)
-    return (; arch="arch", emit_alternatives="emit-alternatives", block_size="block-size")
+function options(pass::ConvertParallelToGPU1)
+    return (
+        "arch" => pass.arch,
+        "emit-alternatives" => pass.emit_alternatives,
+        "block-size" => pass.block_size,
+    )
 end
 
 """
@@ -269,11 +281,11 @@ end
 end
 argument(::ConvertParallelToGPU2) = "convert-parallel-to-gpu2"
 export ConvertParallelToGPU2
-function options(::ConvertParallelToGPU2)
-    return (;
-        emitGPUKernelLaunchBounds="emitGPUKernelLaunchBounds",
-        backend="backend",
-        index_bitwidth="index-bitwidth",
+function options(pass::ConvertParallelToGPU2)
+    return (
+        "emitGPUKernelLaunchBounds" => pass.emitGPUKernelLaunchBounds,
+        "backend" => pass.backend,
+        "index-bitwidth" => pass.index_bitwidth,
     )
 end
 
@@ -333,16 +345,16 @@ If other operations are present and their results are required by the LLVM
 end
 argument(::ConvertPolygeistToLLVM) = "convert-polygeist-to-llvm"
 export ConvertPolygeistToLLVM
-function options(::ConvertPolygeistToLLVM)
-    return (;
-        use_bare_ptr_memref_call_conv="use-bare-ptr-memref-call-conv",
-        index_bitwidth="index-bitwidth",
-        data_layout="data-layout",
-        use_c_style_memref="use-c-style-memref",
-        use_async="use_async",
-        preserve_xla_funcs="preserve-xla-funcs",
-        cuda_get_kernel="cuda-get-kernel",
-        backend="backend",
+function options(pass::ConvertPolygeistToLLVM)
+    return (
+        "use-bare-ptr-memref-call-conv" => pass.use_bare_ptr_memref_call_conv,
+        "index-bitwidth" => pass.index_bitwidth,
+        "data-layout" => pass.data_layout,
+        "use-c-style-memref" => pass.use_c_style_memref,
+        "use_async" => pass.use_async,
+        "preserve-xla-funcs" => pass.preserve_xla_funcs,
+        "cuda-get-kernel" => pass.cuda_get_kernel,
+        "backend" => pass.backend,
     )
 end
 
@@ -361,7 +373,9 @@ function argument(::ConvertTritonToTritonGPUPreservingModuleAttributesPass)
     return "convert-triton-to-triton-gpu-preserving-module-attributes"
 end
 export ConvertTritonToTritonGPUPreservingModuleAttributesPass
-options(::ConvertTritonToTritonGPUPreservingModuleAttributesPass) = (; target="target",)
+function options(pass::ConvertTritonToTritonGPUPreservingModuleAttributesPass)
+    return ("target" => pass.target,)
+end
 
 """
     CuDNNHLOOpt(; kwargs...)
@@ -411,13 +425,13 @@ export DelinearizeIndexingPass
 end
 argument(::DialectCanonicalize) = "dialect-canonicalize"
 export DialectCanonicalize
-function options(::DialectCanonicalize)
-    return (;
-        dialects="dialects",
-        max_num_rewrites="max-num-rewrites",
-        max_iterations="max-iterations",
-        enable_folding="enable-folding",
-        enable_constant_cse="enable-constant-cse",
+function options(pass::DialectCanonicalize)
+    return (
+        "dialects" => pass.dialects,
+        "max-num-rewrites" => pass.max_num_rewrites,
+        "max-iterations" => pass.max_iterations,
+        "enable-folding" => pass.enable_folding,
+        "enable-constant-cse" => pass.enable_constant_cse,
     )
 end
 
@@ -445,10 +459,10 @@ export DiscardUnreferencedLinkoncePass
 end
 argument(::DropUnsupportedAttributesPass) = "drop-unsupported-attributes"
 export DropUnsupportedAttributesPass
-function options(::DropUnsupportedAttributesPass)
-    return (;
-        enzymexla_memory_effects="enzymexla-memory-effects",
-        enzymexla_analysis_result="enzymexla-analysis-result",
+function options(pass::DropUnsupportedAttributesPass)
+    return (
+        "enzymexla-memory-effects" => pass.enzymexla_memory_effects,
+        "enzymexla-analysis-result" => pass.enzymexla_analysis_result,
     )
 end
 
@@ -494,19 +508,19 @@ export EnzymeBatchToStableHLOPass
 end
 argument(::EnzymeHLOOptPass) = "enzyme-hlo-opt"
 export EnzymeHLOOptPass
-function options(::EnzymeHLOOptPass)
-    return (;
-        all_finite="all_finite",
-        licm_passes="licm_passes",
-        no_nan="no_nan",
-        max_constant_expansion="max_constant_expansion",
-        max_iterations="max_iterations",
-        top_down="top_down",
-        cse="cse",
-        passses="passses",
-        enable_convert_to_convolution="enable_convert_to_convolution",
-        enable_auto_batching_passes="enable_auto_batching_passes",
-        structured_tensors_detection="structured_tensors_detection",
+function options(pass::EnzymeHLOOptPass)
+    return (
+        "all_finite" => pass.all_finite,
+        "licm_passes" => pass.licm_passes,
+        "no_nan" => pass.no_nan,
+        "max_constant_expansion" => pass.max_constant_expansion,
+        "max_iterations" => pass.max_iterations,
+        "top_down" => pass.top_down,
+        "cse" => pass.cse,
+        "passses" => pass.passses,
+        "enable_convert_to_convolution" => pass.enable_convert_to_convolution,
+        "enable_auto_batching_passes" => pass.enable_auto_batching_passes,
+        "structured_tensors_detection" => pass.structured_tensors_detection,
     )
 end
 
@@ -529,12 +543,12 @@ end
 end
 argument(::EnzymeHLOUnrollPass) = "enzyme-hlo-unroll"
 export EnzymeHLOUnrollPass
-function options(::EnzymeHLOUnrollPass)
-    return (;
-        max_num_iterations="max-num-iterations",
-        max_operation_threshold="max-operation-threshold",
-        max_bounded_iterations="max-bounded-iterations",
-        bounded_guard_if="bounded-guard-if",
+function options(pass::EnzymeHLOUnrollPass)
+    return (
+        "max-num-iterations" => pass.max_num_iterations,
+        "max-operation-threshold" => pass.max_operation_threshold,
+        "max-bounded-iterations" => pass.max_bounded_iterations,
+        "bounded-guard-if" => pass.bounded_guard_if,
     )
 end
 
@@ -567,7 +581,9 @@ consider using `transformCFGToSCF` function directly with corresponding
 end
 argument(::EnzymeLiftControlFlowToSCFPass) = "enzyme-lift-cf-to-scf"
 export EnzymeLiftControlFlowToSCFPass
-options(::EnzymeLiftControlFlowToSCFPass) = (; rewrite_index_switch="rewrite_index_switch",)
+function options(pass::EnzymeLiftControlFlowToSCFPass)
+    return ("rewrite_index_switch" => pass.rewrite_index_switch,)
+end
 
 """
     EnzymeRefineArgumentsPass(; kwargs...)
@@ -582,7 +598,7 @@ options(::EnzymeLiftControlFlowToSCFPass) = (; rewrite_index_switch="rewrite_ind
 end
 argument(::EnzymeRefineArgumentsPass) = "enzyme-refine-arguments"
 export EnzymeRefineArgumentsPass
-options(::EnzymeRefineArgumentsPass) = (; refined_types="refined-types",)
+options(pass::EnzymeRefineArgumentsPass) = ("refined-types" => pass.refined_types,)
 
 """
     FixGPUFunc(; kwargs...)
@@ -610,7 +626,9 @@ export FixGPUFunc
 end
 argument(::FuseJITPass) = "fuse-jit"
 export FuseJITPass
-options(::FuseJITPass) = (; top_down="top_down", dag="dag", adjacent="adjacent")
+function options(pass::FuseJITPass)
+    return ("top_down" => pass.top_down, "dag" => pass.dag, "adjacent" => pass.adjacent)
+end
 
 """
     GPULaunchRecognition(; kwargs...)
@@ -629,11 +647,11 @@ options(::FuseJITPass) = (; top_down="top_down", dag="dag", adjacent="adjacent")
 end
 argument(::GPULaunchRecognition) = "gpu-launch-recognition"
 export GPULaunchRecognition
-function options(::GPULaunchRecognition)
-    return (;
-        use_launch_func="use_launch_func",
-        backend="backend",
-        index_bitwidth="index-bitwidth",
+function options(pass::GPULaunchRecognition)
+    return (
+        "use_launch_func" => pass.use_launch_func,
+        "backend" => pass.backend,
+        "index-bitwidth" => pass.index_bitwidth,
     )
 end
 
@@ -679,17 +697,17 @@ via `llvm-opts`.
 end
 argument(::GpuModuleToBinarySink) = "enzymexla-gpu-module-to-binary"
 export GpuModuleToBinarySink
-function options(::GpuModuleToBinarySink)
-    return (;
-        toolkit="toolkit",
-        l="l",
-        opts="opts",
-        llvm_opts="llvm-opts",
-        format="format",
-        section="section",
-        sink="sink",
-        dump="dump",
-        parallel="parallel",
+function options(pass::GpuModuleToBinarySink)
+    return (
+        "toolkit" => pass.toolkit,
+        "l" => pass.l,
+        "opts" => pass.opts,
+        "llvm-opts" => pass.llvm_opts,
+        "format" => pass.format,
+        "section" => pass.section,
+        "sink" => pass.sink,
+        "dump" => pass.dump,
+        "parallel" => pass.parallel,
     )
 end
 
@@ -786,7 +804,7 @@ export LLVMToMemrefAccessPass
 end
 argument(::LibDeviceFuncsRaisingPass) = "libdevice-funcs-raise"
 export LibDeviceFuncsRaisingPass
-options(::LibDeviceFuncsRaisingPass) = (; remove_freeze="remove_freeze",)
+options(pass::LibDeviceFuncsRaisingPass) = ("remove_freeze" => pass.remove_freeze,)
 
 """
     LowerAlignedAffineAccessesPass(; kwargs...)
@@ -822,7 +840,7 @@ export LowerAlignedAffineAccessesPass
 end
 argument(::LowerComplexOperationsPass) = "lower-complex-operations"
 export LowerComplexOperationsPass
-options(::LowerComplexOperationsPass) = (; concat_dimension="concat-dimension",)
+options(pass::LowerComplexOperationsPass) = ("concat-dimension" => pass.concat_dimension,)
 
 """
     LowerEnzymeJacobianStableHLO(; kwargs...)
@@ -848,7 +866,9 @@ export LowerEnzymeJacobianStableHLO
 end
 argument(::LowerEnzymeXLABLASPass) = "lower-enzymexla-blas"
 export LowerEnzymeXLABLASPass
-options(::LowerEnzymeXLABLASPass) = (; backend="backend", blas_int_width="blas_int_width")
+function options(pass::LowerEnzymeXLABLASPass)
+    return ("backend" => pass.backend, "blas_int_width" => pass.blas_int_width)
+end
 
 """
     LowerEnzymeXLALapackPass(; kwargs...)
@@ -865,7 +885,9 @@ options(::LowerEnzymeXLABLASPass) = (; backend="backend", blas_int_width="blas_i
 end
 argument(::LowerEnzymeXLALapackPass) = "lower-enzymexla-lapack"
 export LowerEnzymeXLALapackPass
-options(::LowerEnzymeXLALapackPass) = (; backend="backend", blas_int_width="blas_int_width")
+function options(pass::LowerEnzymeXLALapackPass)
+    return ("backend" => pass.backend, "blas_int_width" => pass.blas_int_width)
+end
 
 """
     LowerEnzymeXLALinalgPass(; kwargs...)
@@ -882,7 +904,9 @@ options(::LowerEnzymeXLALapackPass) = (; backend="backend", blas_int_width="blas
 end
 argument(::LowerEnzymeXLALinalgPass) = "lower-enzymexla-linalg"
 export LowerEnzymeXLALinalgPass
-options(::LowerEnzymeXLALinalgPass) = (; backend="backend", blas_int_width="blas_int_width")
+function options(pass::LowerEnzymeXLALinalgPass)
+    return ("backend" => pass.backend, "blas_int_width" => pass.blas_int_width)
+end
 
 """
     LowerEnzymeXLAMLPass(; kwargs...)
@@ -899,8 +923,8 @@ options(::LowerEnzymeXLALinalgPass) = (; backend="backend", blas_int_width="blas
 end
 argument(::LowerEnzymeXLAMLPass) = "lower-enzymexla-ml"
 export LowerEnzymeXLAMLPass
-function options(::LowerEnzymeXLAMLPass)
-    return (; backend="backend", decompose_tpu_fma="decompose-tpu-fma")
+function options(pass::LowerEnzymeXLAMLPass)
+    return ("backend" => pass.backend, "decompose-tpu-fma" => pass.decompose_tpu_fma)
 end
 
 """
@@ -918,7 +942,9 @@ end
 end
 argument(::LowerEnzymeXLAMPIPass) = "lower-enzymexla-mpi"
 export LowerEnzymeXLAMPIPass
-options(::LowerEnzymeXLAMPIPass) = (; backend="backend", ncclCommPtr="ncclCommPtr")
+function options(pass::LowerEnzymeXLAMPIPass)
+    return ("backend" => pass.backend, "ncclCommPtr" => pass.ncclCommPtr)
+end
 
 """
     LowerEnzymeXLAMathPass(; kwargs...)
@@ -935,8 +961,8 @@ options(::LowerEnzymeXLAMPIPass) = (; backend="backend", ncclCommPtr="ncclCommPt
 end
 argument(::LowerEnzymeXLAMathPass) = "lower-enzymexla-math"
 export LowerEnzymeXLAMathPass
-function options(::LowerEnzymeXLAMathPass)
-    return (; backend="backend", decompose_tpu_fma="decompose-tpu-fma")
+function options(pass::LowerEnzymeXLAMathPass)
+    return ("backend" => pass.backend, "decompose-tpu-fma" => pass.decompose_tpu_fma)
 end
 
 """
@@ -958,7 +984,9 @@ to StableHLO dialect operations.
 end
 argument(::LowerImpulseToStableHLOPass) = "lower-impulse-to-stablehlo"
 export LowerImpulseToStableHLOPass
-options(::LowerImpulseToStableHLOPass) = (; backend="backend", debug_dump="debug-dump")
+function options(pass::LowerImpulseToStableHLOPass)
+    return ("backend" => pass.backend, "debug-dump" => pass.debug_dump)
+end
 
 """
     LowerImpulseTraceOpsPass(; kwargs...)
@@ -976,7 +1004,7 @@ Lower Impulse ops that requires JIT calls
 end
 argument(::LowerImpulseTraceOpsPass) = "lower-impulse-trace-ops"
 export LowerImpulseTraceOpsPass
-options(::LowerImpulseTraceOpsPass) = (; backend="backend",)
+options(pass::LowerImpulseTraceOpsPass) = ("backend" => pass.backend,)
 
 """
     LowerJITPass(; kwargs...)
@@ -993,7 +1021,9 @@ options(::LowerImpulseTraceOpsPass) = (; backend="backend",)
 end
 argument(::LowerJITPass) = "lower-jit"
 export LowerJITPass
-options(::LowerJITPass) = (; jit="jit", dump_final_module="dump_final_module")
+function options(pass::LowerJITPass)
+    return ("jit" => pass.jit, "dump_final_module" => pass.dump_final_module)
+end
 
 """
     LowerKernelPass(; kwargs...)
@@ -1008,7 +1038,7 @@ options(::LowerJITPass) = (; jit="jit", dump_final_module="dump_final_module")
 end
 argument(::LowerKernelPass) = "lower-kernel"
 export LowerKernelPass
-options(::LowerKernelPass) = (; backend="backend",)
+options(pass::LowerKernelPass) = ("backend" => pass.backend,)
 
 """
     LowerKernelToPolygeistPass(; kwargs...)
@@ -1030,7 +1060,7 @@ host.
 end
 argument(::LowerKernelToPolygeistPass) = "lower-kernel-to-polygeist"
 export LowerKernelToPolygeistPass
-options(::LowerKernelToPolygeistPass) = (; gpu_wrapper="gpu-wrapper",)
+options(pass::LowerKernelToPolygeistPass) = ("gpu-wrapper" => pass.gpu_wrapper,)
 
 """
     LowerTritonPass(; kwargs...)
@@ -1045,7 +1075,7 @@ options(::LowerKernelToPolygeistPass) = (; gpu_wrapper="gpu-wrapper",)
 end
 argument(::LowerTritonPass) = "lower-triton"
 export LowerTritonPass
-options(::LowerTritonPass) = (; backend="backend",)
+options(pass::LowerTritonPass) = ("backend" => pass.backend,)
 
 """
     MapSymbolPass(; kwargs...)
@@ -1073,7 +1103,7 @@ testing.
 end
 argument(::MapSymbolPass) = "map-symbol"
 export MapSymbolPass
-options(::MapSymbolPass) = (; symbols="symbols",)
+options(pass::MapSymbolPass) = ("symbols" => pass.symbols,)
 
 """
     MarkFunctionMemoryEffectsPass(; kwargs...)
@@ -1090,9 +1120,10 @@ options(::MapSymbolPass) = (; symbols="symbols",)
 end
 argument(::MarkFunctionMemoryEffectsPass) = "mark-func-memory-effects"
 export MarkFunctionMemoryEffectsPass
-function options(::MarkFunctionMemoryEffectsPass)
-    return (;
-        max_iterations="max_iterations", assume_no_memory_effects="assume_no_memory_effects"
+function options(pass::MarkFunctionMemoryEffectsPass)
+    return (
+        "max_iterations" => pass.max_iterations,
+        "assume_no_memory_effects" => pass.assume_no_memory_effects,
     )
 end
 
@@ -1132,16 +1163,16 @@ export MergeGPUModulesPass
 end
 argument(::MultiFloatConversionPass) = "multi-float-conversion"
 export MultiFloatConversionPass
-function options(::MultiFloatConversionPass)
-    return (;
-        source_type="source-type",
-        target_type="target-type",
-        concat_dimension="concat-dimension",
-        expansion_size="expansion-size",
-        convert_signatures="convert-signatures",
-        div_substeps="div-substeps",
-        dot_general_to_reduce="dot-general-to-reduce",
-        precise_reduce="precise-reduce",
+function options(pass::MultiFloatConversionPass)
+    return (
+        "source-type" => pass.source_type,
+        "target-type" => pass.target_type,
+        "concat-dimension" => pass.concat_dimension,
+        "expansion-size" => pass.expansion_size,
+        "convert-signatures" => pass.convert_signatures,
+        "div-substeps" => pass.div_substeps,
+        "dot-general-to-reduce" => pass.dot_general_to_reduce,
+        "precise-reduce" => pass.precise_reduce,
     )
 end
 
@@ -1216,38 +1247,38 @@ end
 end
 argument(::OptimizeCommunication) = "optimize-communication"
 export OptimizeCommunication
-function options(::OptimizeCommunication)
-    return (;
-        periodic_concat="periodic_concat",
-        rotate_comm="rotate_comm",
-        rotate_spmd="rotate_spmd",
-        multi_buffer="multi_buffer",
-        multirotate_spmd="multirotate_spmd",
-        wrap_custom_call="wrap_custom_call",
-        multirotate_custom_call="multirotate_custom_call",
-        multislice_custom_call="multislice_custom_call",
-        multipad_custom_call="multipad_custom_call",
-        rotate_to_pad_comm="rotate_to_pad_comm",
-        wrap_comm="wrap_comm",
-        extend_comm="extend_comm",
-        dus_to_pad_manual_comp_comm="dus_to_pad_manual_comp_comm",
-        dus_to_pad_comm="dus_to_pad_comm",
-        dus_sink_slices_comm="dus_sink_slices_comm",
-        dus_sink_slices_max_extra_percent="dus_sink_slices_max_extra_percent",
-        concat_two_operands_comm="concat_two_operands_comm",
-        concat_to_dus="concat_to_dus",
-        concat_to_dus_any="concat_to_dus_any",
-        concat_to_rotatepad="concat_to_rotatepad",
-        concat_to_pad_comm="concat_to_pad_comm",
-        extend_to_pad_comm="extend_to_pad_comm",
-        extend_to_pad_comm2="extend_to_pad_comm2",
-        concat_two_dus_like="concat_two_dus_like",
-        extend_dus_like="extend_dus_like",
-        dus_of_concat_slices="dus_of_concat_slices",
-        wrap_to_pad_comm="wrap_to_pad_comm",
-        wrap_to_rotate="wrap_to_rotate",
-        updatewithoutcorners_to_select="updatewithoutcorners_to_select",
-        reorder_associative="reorder_associative",
+function options(pass::OptimizeCommunication)
+    return (
+        "periodic_concat" => pass.periodic_concat,
+        "rotate_comm" => pass.rotate_comm,
+        "rotate_spmd" => pass.rotate_spmd,
+        "multi_buffer" => pass.multi_buffer,
+        "multirotate_spmd" => pass.multirotate_spmd,
+        "wrap_custom_call" => pass.wrap_custom_call,
+        "multirotate_custom_call" => pass.multirotate_custom_call,
+        "multislice_custom_call" => pass.multislice_custom_call,
+        "multipad_custom_call" => pass.multipad_custom_call,
+        "rotate_to_pad_comm" => pass.rotate_to_pad_comm,
+        "wrap_comm" => pass.wrap_comm,
+        "extend_comm" => pass.extend_comm,
+        "dus_to_pad_manual_comp_comm" => pass.dus_to_pad_manual_comp_comm,
+        "dus_to_pad_comm" => pass.dus_to_pad_comm,
+        "dus_sink_slices_comm" => pass.dus_sink_slices_comm,
+        "dus_sink_slices_max_extra_percent" => pass.dus_sink_slices_max_extra_percent,
+        "concat_two_operands_comm" => pass.concat_two_operands_comm,
+        "concat_to_dus" => pass.concat_to_dus,
+        "concat_to_dus_any" => pass.concat_to_dus_any,
+        "concat_to_rotatepad" => pass.concat_to_rotatepad,
+        "concat_to_pad_comm" => pass.concat_to_pad_comm,
+        "extend_to_pad_comm" => pass.extend_to_pad_comm,
+        "extend_to_pad_comm2" => pass.extend_to_pad_comm2,
+        "concat_two_dus_like" => pass.concat_two_dus_like,
+        "extend_dus_like" => pass.extend_dus_like,
+        "dus_of_concat_slices" => pass.dus_of_concat_slices,
+        "wrap_to_pad_comm" => pass.wrap_to_pad_comm,
+        "wrap_to_rotate" => pass.wrap_to_rotate,
+        "updatewithoutcorners_to_select" => pass.updatewithoutcorners_to_select,
+        "reorder_associative" => pass.reorder_associative,
     )
 end
 
@@ -1273,7 +1304,7 @@ export ParallelLICM
 end
 argument(::ParallelLower) = "parallel-lower"
 export ParallelLower
-options(::ParallelLower) = (; wrapParallelOps="wrapParallelOps",)
+options(pass::ParallelLower) = ("wrapParallelOps" => pass.wrapParallelOps,)
 
 """
     PartialSymmetryAnnotatePass(; kwargs...)
@@ -1308,7 +1339,7 @@ export PolygeistMem2Reg
 end
 argument(::PrintLocationPass) = "print-location"
 export PrintLocationPass
-options(::PrintLocationPass) = (; print="print", attach="attach")
+options(pass::PrintLocationPass) = ("print" => pass.print, "attach" => pass.attach)
 
 """
     PrintPass(; kwargs...)
@@ -1329,8 +1360,13 @@ options(::PrintLocationPass) = (; print="print", attach="attach")
 end
 argument(::PrintPass) = "print"
 export PrintPass
-function options(::PrintPass)
-    return (; stdout="stdout", debug="debug", generic="generic", filename="filename")
+function options(pass::PrintPass)
+    return (
+        "stdout" => pass.stdout,
+        "debug" => pass.debug,
+        "generic" => pass.generic,
+        "filename" => pass.filename,
+    )
 end
 
 """
@@ -1401,7 +1437,7 @@ export RestorePreserveNVVMPass
 end
 argument(::SCFCPUify) = "cpuify"
 export SCFCPUify
-options(::SCFCPUify) = (; method="method",)
+options(pass::SCFCPUify) = ("method" => pass.method,)
 
 """
     SCFCanonicalizeFor(; kwargs...)
@@ -1425,7 +1461,7 @@ export SCFCanonicalizeFor
 end
 argument(::SCFParallelLoopUnroll) = "scf-parallel-loop-unroll"
 export SCFParallelLoopUnroll
-options(::SCFParallelLoopUnroll) = (; unrollFactor="unrollFactor",)
+options(pass::SCFParallelLoopUnroll) = ("unrollFactor" => pass.unrollFactor,)
 
 """
     SCFParallelSerialization(; kwargs...)
@@ -1461,15 +1497,15 @@ export SCFParallelSerialization
 end
 argument(::SROAWrappersPass) = "sroa-wrappers"
 export SROAWrappersPass
-function options(::SROAWrappersPass)
-    return (;
-        dump_prellvm="dump_prellvm",
-        dump_postllvm="dump_postllvm",
-        instcombine="instcombine",
-        instsimplify="instsimplify",
-        sroa="sroa",
-        set_private="set_private",
-        attributor="attributor",
+function options(pass::SROAWrappersPass)
+    return (
+        "dump_prellvm" => pass.dump_prellvm,
+        "dump_postllvm" => pass.dump_postllvm,
+        "instcombine" => pass.instcombine,
+        "instsimplify" => pass.instsimplify,
+        "sroa" => pass.sroa,
+        "set_private" => pass.set_private,
+        "attributor" => pass.attributor,
     )
 end
 
@@ -1564,7 +1600,7 @@ export TestPolymerPass
 end
 argument(::TrimCallsites) = "trim-callsites"
 export TrimCallsites
-options(::TrimCallsites) = (; to_trim="to_trim",)
+options(pass::TrimCallsites) = ("to_trim" => pass.to_trim,)
 
 """
     UnrollSmallLoops(; kwargs...)
@@ -1589,8 +1625,10 @@ always removed, whatever the limits. No loop is partially unrolled.
 end
 argument(::UnrollSmallLoops) = "unroll-small-loops"
 export UnrollSmallLoops
-function options(::UnrollSmallLoops)
-    return (; max_trip_count="max_trip_count", max_nested_ops="max_nested_ops")
+function options(pass::UnrollSmallLoops)
+    return (
+        "max_trip_count" => pass.max_trip_count, "max_nested_ops" => pass.max_nested_ops
+    )
 end
 
 """

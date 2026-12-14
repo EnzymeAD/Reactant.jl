@@ -54,13 +54,14 @@ logical shapes to device-local physical shapes.
 end
 argument(::ConvertGlobalToLocalPass) = "sdy-convert-global-to-local"
 export ConvertGlobalToLocalPass
-function options(::ConvertGlobalToLocalPass)
-    return (;
-        per_dim_all_gather="per-dim-all-gather",
-        combine_multi_dimension_reduce_scatter="combine-multi-dimension-reduce-scatter",
-        enable_rgv3="enable-rgv3",
-        replica_count="replica-count",
-        partition_count="partition-count",
+function options(pass::ConvertGlobalToLocalPass)
+    return (
+        "per-dim-all-gather" => pass.per_dim_all_gather,
+        "combine-multi-dimension-reduce-scatter" =>
+            pass.combine_multi_dimension_reduce_scatter,
+        "enable-rgv3" => pass.enable_rgv3,
+        "replica-count" => pass.replica_count,
+        "partition-count" => pass.partition_count,
     )
 end
 
@@ -77,8 +78,8 @@ end
 end
 argument(::DropShardingAndMeshPass) = "sdy-drop-sharding-and-mesh"
 export DropShardingAndMeshPass
-function options(::DropShardingAndMeshPass)
-    return (; keep_module_sharding_metadata="keep-module-sharding-metadata",)
+function options(pass::DropShardingAndMeshPass)
+    return ("keep-module-sharding-metadata" => pass.keep_module_sharding_metadata,)
 end
 
 """
@@ -153,11 +154,12 @@ operation has compatible shardings.
 end
 argument(::InsertExplicitReshardsPass) = "sdy-insert-explicit-reshards"
 export InsertExplicitReshardsPass
-function options(::InsertExplicitReshardsPass)
-    return (;
-        enable_full_version="enable-full-version",
-        mark_partial_result_with_unreduced_axes="mark-partial-result-with-unreduced-axes",
-        shardy_generates_device_code="shardy-generates-device-code",
+function options(pass::InsertExplicitReshardsPass)
+    return (
+        "enable-full-version" => pass.enable_full_version,
+        "mark-partial-result-with-unreduced-axes" =>
+            pass.mark_partial_result_with_unreduced_axes,
+        "shardy-generates-device-code" => pass.shardy_generates_device_code,
     )
 end
 
@@ -229,13 +231,13 @@ unwrapped global instructions.
 end
 argument(::PerInstructionPartitioningPass) = "sdy-per-instruction-partitioning"
 export PerInstructionPartitioningPass
-function options(::PerInstructionPartitioningPass)
-    return (;
-        filter="filter",
-        enable_halo_exchange="enable-halo-exchange",
-        replica_count="replica-count",
-        partition_count="partition-count",
-        rng_bit_generator_unsafe="rng-bit-generator-unsafe",
+function options(pass::PerInstructionPartitioningPass)
+    return (
+        "filter" => pass.filter,
+        "enable-halo-exchange" => pass.enable_halo_exchange,
+        "replica-count" => pass.replica_count,
+        "partition-count" => pass.partition_count,
+        "rng-bit-generator-unsafe" => pass.rng_bit_generator_unsafe,
     )
 end
 
@@ -359,7 +361,9 @@ second dimension is not changed.
 end
 argument(::ReshardToCollectivesPass) = "sdy-reshard-to-collectives"
 export ReshardToCollectivesPass
-options(::ReshardToCollectivesPass) = (; keep_redundant_reshards="keep-redundant-reshards",)
+function options(pass::ReshardToCollectivesPass)
+    return ("keep-redundant-reshards" => pass.keep_redundant_reshards,)
+end
 
 """
     ResolveSingleDeviceShardingPass(; kwargs...)
@@ -385,8 +389,10 @@ reshards.
 end
 argument(::ResolveSingleDeviceShardingPass) = "sdy-resolve-single-device-sharding"
 export ResolveSingleDeviceShardingPass
-function options(::ResolveSingleDeviceShardingPass)
-    return (; replica_count="replica-count", partition_count="partition-count")
+function options(pass::ResolveSingleDeviceShardingPass)
+    return (
+        "replica-count" => pass.replica_count, "partition-count" => pass.partition_count
+    )
 end
 
 """
@@ -429,13 +435,13 @@ default of `enableHaloExchange` is true.
 end
 argument(::ShardyResolvePermutationFactorsPass) = "sdy-resolve-permutation-factors"
 export ShardyResolvePermutationFactorsPass
-function options(::ShardyResolvePermutationFactorsPass)
-    return (;
-        enable_halo_exchange="enable-halo-exchange",
-        replica_count="replica-count",
-        partition_count="partition-count",
-        rng_bit_generator_unsafe="rng-bit-generator-unsafe",
-        shardy_generates_device_code="shardy-generates-device-code",
+function options(pass::ShardyResolvePermutationFactorsPass)
+    return (
+        "enable-halo-exchange" => pass.enable_halo_exchange,
+        "replica-count" => pass.replica_count,
+        "partition-count" => pass.partition_count,
+        "rng-bit-generator-unsafe" => pass.rng_bit_generator_unsafe,
+        "shardy-generates-device-code" => pass.shardy_generates_device_code,
     )
 end
 
@@ -458,10 +464,10 @@ the edge), and replaces the op with its input.
 end
 argument(::SinkDataFlowEdgesPass) = "sdy-sink-data-flow-edges"
 export SinkDataFlowEdgesPass
-function options(::SinkDataFlowEdgesPass)
-    return (;
-        sink_debug_sharding_origins="sink-debug-sharding-origins",
-        sink_debug_propagation_edge_sharding="sink-debug-propagation-edge-sharding",
+function options(pass::SinkDataFlowEdgesPass)
+    return (
+        "sink-debug-sharding-origins" => pass.sink_debug_sharding_origins,
+        "sink-debug-propagation-edge-sharding" => pass.sink_debug_propagation_edge_sharding,
     )
 end
 
@@ -496,7 +502,9 @@ input/output shardings *and* the same origin as desribed by the
 end
 argument(::UnflattenCallGraphPass) = "sdy-unflatten-call-graph"
 export UnflattenCallGraphPass
-options(::UnflattenCallGraphPass) = (; dedup_functions_fully="dedup-functions-fully",)
+function options(pass::UnflattenCallGraphPass)
+    return ("dedup-functions-fully" => pass.dedup_functions_fully,)
+end
 
 """
     UpdateNonDivisibleInputOutputShardingsPass(; kwargs...)

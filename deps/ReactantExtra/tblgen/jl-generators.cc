@@ -541,7 +541,7 @@ export {0}
     // Options default to `nothing`, which leaves them out of the textual pass
     // pipeline so that the pass picks its own default.
     std::string fields = "";
-    std::string optionnames = "";
+    std::string optionpairs = "";
     for (const auto &opt : pass.getOptions()) {
       std::string field = sanitizeName(opt.getArgument().str());
       std::string type = juliaTypes.lookup(opt.getType().trim()).str();
@@ -551,8 +551,8 @@ export {0}
         type = "Vector{" + type + "}";
 
       fields += "    " + field + "::Union{Nothing," + type + "} = nothing\n";
-      optionnames +=
-          field + "=\"" + escapeJuliaString(opt.getArgument().str()) + "\", ";
+      optionpairs += "\"" + escapeJuliaString(opt.getArgument().str()) +
+                     "\" => pass." + field + ", ";
       doc += "\n- `" + field + "::" + type;
       if (auto defaultValue = opt.getDefaultValue())
         doc += "=" + escapeJuliaString(defaultValue->str(), true);
@@ -561,9 +561,10 @@ export {0}
 
     contents += llvm::formatv(passTemplate, name, doc, fields,
                               escapeJuliaString(argument));
-    if (!optionnames.empty())
-      contents +=
-          llvm::formatv("options(::{0}) = (; {1})\n", name, optionnames);
+    // a trailing comma keeps a single option a tuple
+    if (!optionpairs.empty())
+      contents += llvm::formatv("options(pass::{0}) = ({1})\n", name,
+                                llvm::StringRef(optionpairs).drop_back());
   }
 
   if (disableModuleWrap) {

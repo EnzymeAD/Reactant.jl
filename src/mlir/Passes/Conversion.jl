@@ -24,12 +24,12 @@ simultaniously.
 end
 argument(::ArithToAMDGPUConversionPass) = "convert-arith-to-amdgpu"
 export ArithToAMDGPUConversionPass
-function options(::ArithToAMDGPUConversionPass)
-    return (;
-        arch="arch",
-        chipset="chipset",
-        saturate_fp8_truncf="saturate-fp8-truncf",
-        allow_packed_f16_round_to_zero="allow-packed-f16-round-to-zero",
+function options(pass::ArithToAMDGPUConversionPass)
+    return (
+        "arch" => pass.arch,
+        "chipset" => pass.chipset,
+        "saturate-fp8-truncf" => pass.saturate_fp8_truncf,
+        "allow-packed-f16-round-to-zero" => pass.allow_packed_f16_round_to_zero,
     )
 end
 
@@ -72,7 +72,7 @@ This pass converts supported Arith ops to LLVM dialect instructions.
 end
 argument(::ArithToLLVMConversionPass) = "convert-arith-to-llvm"
 export ArithToLLVMConversionPass
-options(::ArithToLLVMConversionPass) = (; index_bitwidth="index-bitwidth",)
+options(pass::ArithToLLVMConversionPass) = ("index-bitwidth" => pass.index_bitwidth,)
 
 """
     ConvertACCToLLVMPass(; kwargs...)
@@ -101,7 +101,7 @@ This pass converts supported AMDGPU ops to ROCDL dialect intrinsics.
 end
 argument(::ConvertAMDGPUToROCDLPass) = "convert-amdgpu-to-rocdl"
 export ConvertAMDGPUToROCDLPass
-options(::ConvertAMDGPUToROCDLPass) = (; arch="arch", chipset="chipset")
+options(pass::ConvertAMDGPUToROCDLPass) = ("arch" => pass.arch, "chipset" => pass.chipset)
 
 """
     ConvertAffineForToGPUPass(; kwargs...)
@@ -118,8 +118,10 @@ options(::ConvertAMDGPUToROCDLPass) = (; arch="arch", chipset="chipset")
 end
 argument(::ConvertAffineForToGPUPass) = "convert-affine-for-to-gpu"
 export ConvertAffineForToGPUPass
-function options(::ConvertAffineForToGPUPass)
-    return (; gpu_block_dims="gpu-block-dims", gpu_thread_dims="gpu-thread-dims")
+function options(pass::ConvertAffineForToGPUPass)
+    return (
+        "gpu-block-dims" => pass.gpu_block_dims, "gpu-thread-dims" => pass.gpu_thread_dims
+    )
 end
 
 """
@@ -146,10 +148,10 @@ export ConvertArithToEmitC
 end
 argument(::ConvertArithToSPIRVPass) = "convert-arith-to-spirv"
 export ConvertArithToSPIRVPass
-function options(::ConvertArithToSPIRVPass)
-    return (;
-        emulate_lt_32_bit_scalar_types="emulate-lt-32-bit-scalar-types",
-        emulate_unsupported_float_types="emulate-unsupported-float-types",
+function options(pass::ConvertArithToSPIRVPass)
+    return (
+        "emulate-lt-32-bit-scalar-types" => pass.emulate_lt_32_bit_scalar_types,
+        "emulate-unsupported-float-types" => pass.emulate_unsupported_float_types,
     )
 end
 
@@ -180,7 +182,9 @@ export ConvertArmNeon2dToIntrPass
 end
 argument(::ConvertArmSMEToLLVM) = "convert-arm-sme-to-llvm"
 export ConvertArmSMEToLLVM
-options(::ConvertArmSMEToLLVM) = (; dump_tile_live_ranges="dump-tile-live-ranges",)
+function options(pass::ConvertArmSMEToLLVM)
+    return ("dump-tile-live-ranges" => pass.dump_tile_live_ranges,)
+end
 
 """
     ConvertArmSMEToSCFPass(; kwargs...)
@@ -251,7 +255,7 @@ export ConvertBufferizationToMemRefPass
 end
 argument(::ConvertComplexToLLVMPass) = "convert-complex-to-llvm"
 export ConvertComplexToLLVMPass
-options(::ConvertComplexToLLVMPass) = (; complex_range="complex-range",)
+options(pass::ConvertComplexToLLVMPass) = ("complex-range" => pass.complex_range,)
 
 """
     ConvertComplexToLibm(; kwargs...)
@@ -299,7 +303,7 @@ export ConvertComplexToSPIRVPass
 end
 argument(::ConvertComplexToStandardPass) = "convert-complex-to-standard"
 export ConvertComplexToStandardPass
-options(::ConvertComplexToStandardPass) = (; complex_range="complex-range",)
+options(pass::ConvertComplexToStandardPass) = ("complex-range" => pass.complex_range,)
 
 """
     ConvertControlFlowToLLVMPass(; kwargs...)
@@ -321,7 +325,7 @@ already present in the IR will be kept as is.
 end
 argument(::ConvertControlFlowToLLVMPass) = "convert-cf-to-llvm"
 export ConvertControlFlowToLLVMPass
-options(::ConvertControlFlowToLLVMPass) = (; index_bitwidth="index-bitwidth",)
+options(pass::ConvertControlFlowToLLVMPass) = ("index-bitwidth" => pass.index_bitwidth,)
 
 """
     ConvertControlFlowToSPIRVPass(; kwargs...)
@@ -338,10 +342,10 @@ options(::ConvertControlFlowToLLVMPass) = (; index_bitwidth="index-bitwidth",)
 end
 argument(::ConvertControlFlowToSPIRVPass) = "convert-cf-to-spirv"
 export ConvertControlFlowToSPIRVPass
-function options(::ConvertControlFlowToSPIRVPass)
-    return (;
-        emulate_lt_32_bit_scalar_types="emulate-lt-32-bit-scalar-types",
-        emulate_unsupported_float_types="emulate-unsupported-float-types",
+function options(pass::ConvertControlFlowToSPIRVPass)
+    return (
+        "emulate-lt-32-bit-scalar-types" => pass.emulate_lt_32_bit_scalar_types,
+        "emulate-unsupported-float-types" => pass.emulate_unsupported_float_types,
     )
 end
 
@@ -358,7 +362,7 @@ end
 end
 argument(::ConvertFuncToEmitC) = "convert-func-to-emitc"
 export ConvertFuncToEmitC
-options(::ConvertFuncToEmitC) = (; lower_to_cpp="lower-to-cpp",)
+options(pass::ConvertFuncToEmitC) = ("lower-to-cpp" => pass.lower_to_cpp,)
 
 """
     ConvertFuncToLLVMPass(; kwargs...)
@@ -437,10 +441,10 @@ Discardable attributes on `func.func` are lowered as follows.
 end
 argument(::ConvertFuncToLLVMPass) = "convert-func-to-llvm"
 export ConvertFuncToLLVMPass
-function options(::ConvertFuncToLLVMPass)
-    return (;
-        use_bare_ptr_memref_call_conv="use-bare-ptr-memref-call-conv",
-        index_bitwidth="index-bitwidth",
+function options(pass::ConvertFuncToLLVMPass)
+    return (
+        "use-bare-ptr-memref-call-conv" => pass.use_bare_ptr_memref_call_conv,
+        "index-bitwidth" => pass.index_bitwidth,
     )
 end
 
@@ -459,10 +463,10 @@ end
 end
 argument(::ConvertFuncToSPIRVPass) = "convert-func-to-spirv"
 export ConvertFuncToSPIRVPass
-function options(::ConvertFuncToSPIRVPass)
-    return (;
-        emulate_lt_32_bit_scalar_types="emulate-lt-32-bit-scalar-types",
-        emulate_unsupported_float_types="emulate-unsupported-float-types",
+function options(pass::ConvertFuncToSPIRVPass)
+    return (
+        "emulate-lt-32-bit-scalar-types" => pass.emulate_lt_32_bit_scalar_types,
+        "emulate-unsupported-float-types" => pass.emulate_unsupported_float_types,
     )
 end
 
@@ -491,7 +495,7 @@ to control the set and binding if wanted.
 end
 argument(::ConvertGPUToSPIRV) = "convert-gpu-to-spirv"
 export ConvertGPUToSPIRV
-options(::ConvertGPUToSPIRV) = (; use_64bit_index="use-64bit-index",)
+options(pass::ConvertGPUToSPIRV) = ("use-64bit-index" => pass.use_64bit_index,)
 
 """
     ConvertGpuOpsToLLVMSPVOps(; kwargs...)
@@ -506,7 +510,7 @@ options(::ConvertGPUToSPIRV) = (; use_64bit_index="use-64bit-index",)
 end
 argument(::ConvertGpuOpsToLLVMSPVOps) = "convert-gpu-to-llvm-spv"
 export ConvertGpuOpsToLLVMSPVOps
-options(::ConvertGpuOpsToLLVMSPVOps) = (; use_64bit_index="use-64bit-index",)
+options(pass::ConvertGpuOpsToLLVMSPVOps) = ("use-64bit-index" => pass.use_64bit_index,)
 
 """
     ConvertGpuOpsToNVVMOps(; kwargs...)
@@ -529,13 +533,13 @@ options(::ConvertGpuOpsToLLVMSPVOps) = (; use_64bit_index="use-64bit-index",)
 end
 argument(::ConvertGpuOpsToNVVMOps) = "convert-gpu-to-nvvm"
 export ConvertGpuOpsToNVVMOps
-function options(::ConvertGpuOpsToNVVMOps)
-    return (;
-        index_bitwidth="index-bitwidth",
-        has_redux="has-redux",
-        use_bare_ptr_memref_call_conv="use-bare-ptr-memref-call-conv",
-        allow_pattern_rollback="allow-pattern-rollback",
-        allowed_dialects="allowed-dialects",
+function options(pass::ConvertGpuOpsToNVVMOps)
+    return (
+        "index-bitwidth" => pass.index_bitwidth,
+        "has-redux" => pass.has_redux,
+        "use-bare-ptr-memref-call-conv" => pass.use_bare_ptr_memref_call_conv,
+        "allow-pattern-rollback" => pass.allow_pattern_rollback,
+        "allowed-dialects" => pass.allowed_dialects,
     )
 end
 
@@ -564,15 +568,15 @@ end
 end
 argument(::ConvertGpuOpsToROCDLOps) = "convert-gpu-to-rocdl"
 export ConvertGpuOpsToROCDLOps
-function options(::ConvertGpuOpsToROCDLOps)
-    return (;
-        arch="arch",
-        chipset="chipset",
-        wavesize="wavesize",
-        index_bitwidth="index-bitwidth",
-        use_bare_ptr_memref_call_conv="use-bare-ptr-memref-call-conv",
-        runtime="runtime",
-        allowed_dialects="allowed-dialects",
+function options(pass::ConvertGpuOpsToROCDLOps)
+    return (
+        "arch" => pass.arch,
+        "chipset" => pass.chipset,
+        "wavesize" => pass.wavesize,
+        "index-bitwidth" => pass.index_bitwidth,
+        "use-bare-ptr-memref-call-conv" => pass.use_bare_ptr_memref_call_conv,
+        "runtime" => pass.runtime,
+        "allowed-dialects" => pass.allowed_dialects,
     )
 end
 
@@ -596,7 +600,7 @@ pointer width via `index-bitwidth`.
 end
 argument(::ConvertIndexToLLVMPass) = "convert-index-to-llvm"
 export ConvertIndexToLLVMPass
-options(::ConvertIndexToLLVMPass) = (; index_bitwidth="index-bitwidth",)
+options(pass::ConvertIndexToLLVMPass) = ("index-bitwidth" => pass.index_bitwidth,)
 
 """
     ConvertIndexToSPIRVPass(; kwargs...)
@@ -617,7 +621,7 @@ specified by use-64bit-index.
 end
 argument(::ConvertIndexToSPIRVPass) = "convert-index-to-spirv"
 export ConvertIndexToSPIRVPass
-options(::ConvertIndexToSPIRVPass) = (; use_64bit_index="use-64bit-index",)
+options(pass::ConvertIndexToSPIRVPass) = ("use-64bit-index" => pass.use_64bit_index,)
 
 """
     ConvertLinalgToStandardPass(; kwargs...)
@@ -646,7 +650,7 @@ allows to overload the same function with different argument types.
 end
 argument(::ConvertMathToEmitC) = "convert-math-to-emitc"
 export ConvertMathToEmitC
-options(::ConvertMathToEmitC) = (; language_target="language-target",)
+options(pass::ConvertMathToEmitC) = ("language-target" => pass.language_target,)
 
 """
     ConvertMathToFuncs(; kwargs...)
@@ -671,11 +675,11 @@ unless `set-llvm-linkage` is disabled.
 end
 argument(::ConvertMathToFuncs) = "convert-math-to-funcs"
 export ConvertMathToFuncs
-function options(::ConvertMathToFuncs)
-    return (;
-        min_width_of_fpowi_exponent="min-width-of-fpowi-exponent",
-        convert_ctlz="convert-ctlz",
-        set_llvm_linkage="set-llvm-linkage",
+function options(pass::ConvertMathToFuncs)
+    return (
+        "min-width-of-fpowi-exponent" => pass.min_width_of_fpowi_exponent,
+        "convert-ctlz" => pass.convert_ctlz,
+        "set-llvm-linkage" => pass.set_llvm_linkage,
     )
 end
 
@@ -692,7 +696,7 @@ end
 end
 argument(::ConvertMathToLLVMPass) = "convert-math-to-llvm"
 export ConvertMathToLLVMPass
-options(::ConvertMathToLLVMPass) = (; approximate_log1p="approximate-log1p",)
+options(pass::ConvertMathToLLVMPass) = ("approximate-log1p" => pass.approximate_log1p,)
 
 """
     ConvertMathToLibmPass(; kwargs...)
@@ -740,7 +744,7 @@ resolve a target.
 end
 argument(::ConvertMathToROCDL) = "convert-math-to-rocdl"
 export ConvertMathToROCDL
-options(::ConvertMathToROCDL) = (; arch="arch", chipset="chipset")
+options(pass::ConvertMathToROCDL) = ("arch" => pass.arch, "chipset" => pass.chipset)
 
 """
     ConvertMathToSPIRVPass(; kwargs...)
@@ -786,8 +790,8 @@ single `exp(a - b)` when the division may be reassociated (`arcp` or
 end
 argument(::ConvertMathToXeVM) = "convert-math-to-xevm"
 export ConvertMathToXeVM
-function options(::ConvertMathToXeVM)
-    return (; convert_arith="convert-arith", convert_to_ocl="convert-to-ocl")
+function options(pass::ConvertMathToXeVM)
+    return ("convert-arith" => pass.convert_arith, "convert-to-ocl" => pass.convert_to_ocl)
 end
 
 """
@@ -803,7 +807,7 @@ end
 end
 argument(::ConvertMemRefToEmitC) = "convert-memref-to-emitc"
 export ConvertMemRefToEmitC
-options(::ConvertMemRefToEmitC) = (; lower_to_cpp="lower-to-cpp",)
+options(pass::ConvertMemRefToEmitC) = ("lower-to-cpp" => pass.lower_to_cpp,)
 
 """
     ConvertMemRefToSPIRVPass(; kwargs...)
@@ -820,8 +824,10 @@ options(::ConvertMemRefToEmitC) = (; lower_to_cpp="lower-to-cpp",)
 end
 argument(::ConvertMemRefToSPIRVPass) = "convert-memref-to-spirv"
 export ConvertMemRefToSPIRVPass
-function options(::ConvertMemRefToSPIRVPass)
-    return (; bool_num_bits="bool-num-bits", use_64bit_index="use-64bit-index")
+function options(pass::ConvertMemRefToSPIRVPass)
+    return (
+        "bool-num-bits" => pass.bool_num_bits, "use-64bit-index" => pass.use_64bit_index
+    )
 end
 
 """
@@ -904,7 +910,7 @@ export ConvertParallelLoopToGpuPass
 end
 argument(::ConvertSCFToOpenMPPass) = "convert-scf-to-openmp"
 export ConvertSCFToOpenMPPass
-options(::ConvertSCFToOpenMPPass) = (; num_threads="num-threads",)
+options(pass::ConvertSCFToOpenMPPass) = ("num-threads" => pass.num_threads,)
 
 """
     ConvertSPIRVToLLVMPass(; kwargs...)
@@ -925,8 +931,11 @@ for more details.
 end
 argument(::ConvertSPIRVToLLVMPass) = "convert-spirv-to-llvm"
 export ConvertSPIRVToLLVMPass
-function options(::ConvertSPIRVToLLVMPass)
-    return (; client_api="client-api", allow_pattern_rollback="allow-pattern-rollback")
+function options(pass::ConvertSPIRVToLLVMPass)
+    return (
+        "client-api" => pass.client_api,
+        "allow-pattern-rollback" => pass.allow_pattern_rollback,
+    )
 end
 
 """
@@ -1001,10 +1010,10 @@ export ConvertTensorToLinalgPass
 end
 argument(::ConvertTensorToSPIRVPass) = "convert-tensor-to-spirv"
 export ConvertTensorToSPIRVPass
-function options(::ConvertTensorToSPIRVPass)
-    return (;
-        emulate_lt_32_bit_scalar_types="emulate-lt-32-bit-scalar-types",
-        emulate_unsupported_float_types="emulate-unsupported-float-types",
+function options(pass::ConvertTensorToSPIRVPass)
+    return (
+        "emulate-lt-32-bit-scalar-types" => pass.emulate_lt_32_bit_scalar_types,
+        "emulate-unsupported-float-types" => pass.emulate_unsupported_float_types,
     )
 end
 
@@ -1028,8 +1037,8 @@ the injection of conversion patterns.
 end
 argument(::ConvertToEmitC) = "convert-to-emitc"
 export ConvertToEmitC
-function options(::ConvertToEmitC)
-    return (; filter_dialects="filter-dialects", lower_to_cpp="lower-to-cpp")
+function options(pass::ConvertToEmitC)
+    return ("filter-dialects" => pass.filter_dialects, "lower-to-cpp" => pass.lower_to_cpp)
 end
 
 """
@@ -1060,11 +1069,11 @@ extra overhead.
 end
 argument(::ConvertToLLVMPass) = "convert-to-llvm"
 export ConvertToLLVMPass
-function options(::ConvertToLLVMPass)
-    return (;
-        filter_dialects="filter-dialects",
-        dynamic="dynamic",
-        allow_pattern_rollback="allow-pattern-rollback",
+function options(pass::ConvertToLLVMPass)
+    return (
+        "filter-dialects" => pass.filter_dialects,
+        "dynamic" => pass.dynamic,
+        "allow-pattern-rollback" => pass.allow_pattern_rollback,
     )
 end
 
@@ -1141,19 +1150,19 @@ vector dialect lowering.
 end
 argument(::ConvertVectorToLLVMPass) = "convert-vector-to-llvm"
 export ConvertVectorToLLVMPass
-function options(::ConvertVectorToLLVMPass)
-    return (;
-        reassociate_fp_reductions="reassociate-fp-reductions",
-        force_32bit_vector_indices="force-32bit-vector-indices",
-        use_vector_alignment="use-vector-alignment",
-        enable_gep_inbounds_nuw="enable-gep-inbounds-nuw",
-        enable_arm_neon="enable-arm-neon",
-        enable_arm_sve="enable-arm-sve",
-        enable_arm_i8mm="enable-arm-i8mm",
-        enable_arm_bf16="enable-arm-bf16",
-        enable_x86="enable-x86",
-        vector_contract_lowering="vector-contract-lowering",
-        vector_transpose_lowering="vector-transpose-lowering",
+function options(pass::ConvertVectorToLLVMPass)
+    return (
+        "reassociate-fp-reductions" => pass.reassociate_fp_reductions,
+        "force-32bit-vector-indices" => pass.force_32bit_vector_indices,
+        "use-vector-alignment" => pass.use_vector_alignment,
+        "enable-gep-inbounds-nuw" => pass.enable_gep_inbounds_nuw,
+        "enable-arm-neon" => pass.enable_arm_neon,
+        "enable-arm-sve" => pass.enable_arm_sve,
+        "enable-arm-i8mm" => pass.enable_arm_i8mm,
+        "enable-arm-bf16" => pass.enable_arm_bf16,
+        "enable-x86" => pass.enable_x86,
+        "vector-contract-lowering" => pass.vector_contract_lowering,
+        "vector-transpose-lowering" => pass.vector_transpose_lowering,
     )
 end
 
@@ -1185,12 +1194,12 @@ export ConvertVectorToNVGPUPass
 end
 argument(::ConvertVectorToSCF) = "convert-vector-to-scf"
 export ConvertVectorToSCF
-function options(::ConvertVectorToSCF)
-    return (;
-        full_unroll="full-unroll",
-        target_rank="target-rank",
-        lower_tensors="lower-tensors",
-        lower_scalable="lower-scalable",
+function options(pass::ConvertVectorToSCF)
+    return (
+        "full-unroll" => pass.full_unroll,
+        "target-rank" => pass.target_rank,
+        "lower-tensors" => pass.lower_tensors,
+        "lower-scalable" => pass.lower_scalable,
     )
 end
 
@@ -1225,7 +1234,7 @@ export ConvertVectorToXeGPU
 end
 argument(::ConvertXeGPUToXeVMPass) = "convert-xegpu-to-xevm"
 export ConvertXeGPUToXeVMPass
-options(::ConvertXeGPUToXeVMPass) = (; use_64bit_index="use-64bit-index",)
+options(pass::ConvertXeGPUToXeVMPass) = ("use-64bit-index" => pass.use_64bit_index,)
 
 """
     ConvertXeVMToLLVMPass(; kwargs...)
@@ -1260,11 +1269,11 @@ beforehand for these.
 end
 argument(::FinalizeMemRefToLLVMConversionPass) = "finalize-memref-to-llvm"
 export FinalizeMemRefToLLVMConversionPass
-function options(::FinalizeMemRefToLLVMConversionPass)
-    return (;
-        use_aligned_alloc="use-aligned-alloc",
-        index_bitwidth="index-bitwidth",
-        use_generic_functions="use-generic-functions",
+function options(pass::FinalizeMemRefToLLVMConversionPass)
+    return (
+        "use-aligned-alloc" => pass.use_aligned_alloc,
+        "index-bitwidth" => pass.index_bitwidth,
+        "use-generic-functions" => pass.use_generic_functions,
     )
 end
 
@@ -1293,11 +1302,11 @@ typed ABI on top of GPU runtimes such as CUDA or ROCm (HIP).
 end
 argument(::GpuToLLVMConversionPass) = "gpu-to-llvm"
 export GpuToLLVMConversionPass
-function options(::GpuToLLVMConversionPass)
-    return (;
-        use_bare_pointers_for_host="use-bare-pointers-for-host",
-        use_bare_pointers_for_kernels="use-bare-pointers-for-kernels",
-        intersperse_sizes_for_kernels="intersperse-sizes-for-kernels",
+function options(pass::GpuToLLVMConversionPass)
+    return (
+        "use-bare-pointers-for-host" => pass.use_bare_pointers_for_host,
+        "use-bare-pointers-for-kernels" => pass.use_bare_pointers_for_kernels,
+        "intersperse-sizes-for-kernels" => pass.intersperse_sizes_for_kernels,
     )
 end
 
@@ -1411,7 +1420,7 @@ export LowerHostCodeToLLVMPass
 end
 argument(::MapMemRefStorageClass) = "map-memref-spirv-storage-class"
 export MapMemRefStorageClass
-options(::MapMemRefStorageClass) = (; client_api="client-api",)
+options(pass::MapMemRefStorageClass) = ("client-api" => pass.client_api,)
 
 """
     MathToAPFloatConversionPass(; kwargs...)
@@ -1508,7 +1517,9 @@ export ReconcileUnrealizedCastsPass
 end
 argument(::SCFToControlFlowPass) = "convert-scf-to-cf"
 export SCFToControlFlowPass
-options(::SCFToControlFlowPass) = (; allow_pattern_rollback="allow-pattern-rollback",)
+function options(pass::SCFToControlFlowPass)
+    return ("allow-pattern-rollback" => pass.allow_pattern_rollback,)
+end
 
 """
     SCFToEmitC(; kwargs...)
@@ -1553,7 +1564,7 @@ module, overriding the existing one.
 end
 argument(::SetLLVMModuleDataLayoutPass) = "set-llvm-module-datalayout"
 export SetLLVMModuleDataLayoutPass
-options(::SetLLVMModuleDataLayoutPass) = (; data_layout="data-layout",)
+options(pass::SetLLVMModuleDataLayoutPass) = ("data-layout" => pass.data_layout,)
 
 """
     TosaToArithPass(; kwargs...)
@@ -1575,8 +1586,11 @@ included as it is often preserved until the final invocation.
 end
 argument(::TosaToArithPass) = "tosa-to-arith"
 export TosaToArithPass
-function options(::TosaToArithPass)
-    return (; include_apply_rescale="include-apply-rescale", use_32_bit="use-32-bit")
+function options(pass::TosaToArithPass)
+    return (
+        "include-apply-rescale" => pass.include_apply_rescale,
+        "use-32-bit" => pass.use_32_bit,
+    )
 end
 
 """
@@ -1600,11 +1614,11 @@ tensor operations in LinAlg.
 end
 argument(::TosaToLinalg) = "tosa-to-linalg"
 export TosaToLinalg
-function options(::TosaToLinalg)
-    return (;
-        disable_tosa_decompositions="disable-tosa-decompositions",
-        aggressive_reduce_constant="aggressive-reduce-constant",
-        allow_non_finites="allow-non-finites",
+function options(pass::TosaToLinalg)
+    return (
+        "disable-tosa-decompositions" => pass.disable_tosa_decompositions,
+        "aggressive-reduce-constant" => pass.aggressive_reduce_constant,
+        "allow-non-finites" => pass.allow_non_finites,
     )
 end
 
@@ -1627,10 +1641,10 @@ Linalg named operations.
 end
 argument(::TosaToLinalgNamed) = "tosa-to-linalg-named"
 export TosaToLinalgNamed
-function options(::TosaToLinalgNamed)
-    return (;
-        prefer_conv2d_kernel_layout_hwcf="prefer-conv2d-kernel-layout-hwcf",
-        allow_non_finites="allow-non-finites",
+function options(pass::TosaToLinalgNamed)
+    return (
+        "prefer-conv2d-kernel-layout-hwcf" => pass.prefer_conv2d_kernel_layout_hwcf,
+        "allow-non-finites" => pass.allow_non_finites,
     )
 end
 
@@ -1679,7 +1693,9 @@ and shape types to the corresponding SPIR-V ARM tensor types.
 end
 argument(::TosaToSPIRVTosa) = "tosa-to-spirv-tosa"
 export TosaToSPIRVTosa
-options(::TosaToSPIRVTosa) = (; custom_op_domain_to_opcode="custom-op-domain-to-opcode",)
+function options(pass::TosaToSPIRVTosa)
+    return ("custom-op-domain-to-opcode" => pass.custom_op_domain_to_opcode,)
+end
 
 """
     TosaToSPIRVTosaMarkGraphConstants(; kwargs...)
@@ -1724,7 +1740,7 @@ This pass converts supported UB ops to LLVM dialect instructions.
 end
 argument(::UBToLLVMConversionPass) = "convert-ub-to-llvm"
 export UBToLLVMConversionPass
-options(::UBToLLVMConversionPass) = (; index_bitwidth="index-bitwidth",)
+options(pass::UBToLLVMConversionPass) = ("index-bitwidth" => pass.index_bitwidth,)
 
 """
     UBToSPIRVConversionPass(; kwargs...)

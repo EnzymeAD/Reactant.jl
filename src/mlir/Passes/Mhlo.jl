@@ -33,17 +33,17 @@ such as TopK and Erf.
 end
 argument(::ChloLegalizeToHighLevelMhloPass) = "chlo-legalize-to-high-level-mhlo"
 export ChloLegalizeToHighLevelMhloPass
-function options(::ChloLegalizeToHighLevelMhloPass)
-    return (;
-        enable_acosh="enable-acosh",
-        enable_acos="enable-acos",
-        enable_f64_acos="enable-f64-acos",
-        enable_atanh="enable-atanh",
-        enable_cosh="enable-cosh",
-        enable_sinh="enable-sinh",
-        enable_asin="enable-asin",
-        enable_f64_asin="enable-f64-asin",
-        enable_asinh="enable-asinh",
+function options(pass::ChloLegalizeToHighLevelMhloPass)
+    return (
+        "enable-acosh" => pass.enable_acosh,
+        "enable-acos" => pass.enable_acos,
+        "enable-f64-acos" => pass.enable_f64_acos,
+        "enable-atanh" => pass.enable_atanh,
+        "enable-cosh" => pass.enable_cosh,
+        "enable-sinh" => pass.enable_sinh,
+        "enable-asin" => pass.enable_asin,
+        "enable-f64-asin" => pass.enable_f64_asin,
+        "enable-asinh" => pass.enable_asinh,
     )
 end
 
@@ -82,7 +82,7 @@ export CollapseElementwiseMapPass
 end
 argument(::ExpandHloTuplesPass) = "expand-hlo-tuples"
 export ExpandHloTuplesPass
-options(::ExpandHloTuplesPass) = (; entry_function="entry-function",)
+options(pass::ExpandHloTuplesPass) = ("entry-function" => pass.entry_function,)
 
 """
     FlattenTuplePass(; kwargs...)
@@ -108,10 +108,10 @@ export FlattenTuplePass
 end
 argument(::HloLegalizeToStablehloPass) = "hlo-legalize-to-stablehlo"
 export HloLegalizeToStablehloPass
-function options(::HloLegalizeToStablehloPass)
-    return (;
-        allow_experimental_features="allow-experimental-features",
-        allow_xla_features="allow-xla-features",
+function options(pass::HloLegalizeToStablehloPass)
+    return (
+        "allow-experimental-features" => pass.allow_experimental_features,
+        "allow-xla-features" => pass.allow_xla_features,
     )
 end
 
@@ -232,8 +232,8 @@ export SinkConstantsToControlFlowPass
 end
 argument(::StablehloLegalizeToHloPass) = "stablehlo-legalize-to-hlo"
 export StablehloLegalizeToHloPass
-function options(::StablehloLegalizeToHloPass)
-    return (; convert_xla_supported_stablehlo="convert-xla-supported-stablehlo",)
+function options(pass::StablehloLegalizeToHloPass)
+    return ("convert-xla-supported-stablehlo" => pass.convert_xla_supported_stablehlo,)
 end
 
 """

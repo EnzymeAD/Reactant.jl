@@ -101,17 +101,17 @@ details.
 end
 argument(::CanonicalizerPass) = "canonicalize"
 export CanonicalizerPass
-function options(::CanonicalizerPass)
-    return (;
-        top_down="top-down",
-        region_simplify="region-simplify",
-        max_iterations="max-iterations",
-        max_num_rewrites="max-num-rewrites",
-        test_convergence="test-convergence",
-        cse_between_iterations="cse-between-iterations",
-        filter_dialects="filter-dialects",
-        disable_patterns="disable-patterns",
-        enable_patterns="enable-patterns",
+function options(pass::CanonicalizerPass)
+    return (
+        "top-down" => pass.top_down,
+        "region-simplify" => pass.region_simplify,
+        "max-iterations" => pass.max_iterations,
+        "max-num-rewrites" => pass.max_num_rewrites,
+        "test-convergence" => pass.test_convergence,
+        "cse-between-iterations" => pass.cse_between_iterations,
+        "filter-dialects" => pass.filter_dialects,
+        "disable-patterns" => pass.disable_patterns,
+        "enable-patterns" => pass.enable_patterns,
     )
 end
 
@@ -138,12 +138,12 @@ number of iterations reached.
 end
 argument(::CompositeFixedPointPass) = "composite-fixed-point-pass"
 export CompositeFixedPointPass
-function options(::CompositeFixedPointPass)
-    return (;
-        name="name",
-        pipeline="pipeline",
-        max_iterations="max-iterations",
-        on_convergence_failure="on-convergence-failure",
+function options(pass::CompositeFixedPointPass)
+    return (
+        "name" => pass.name,
+        "pipeline" => pass.pipeline,
+        "max-iterations" => pass.max_iterations,
+        "on-convergence-failure" => pass.on_convergence_failure,
     )
 end
 
@@ -190,7 +190,7 @@ passes that are suspected to introduce faulty IR.
 end
 argument(::GenerateRuntimeVerificationPass) = "generate-runtime-verification"
 export GenerateRuntimeVerificationPass
-options(::GenerateRuntimeVerificationPass) = (; verbose_level="verbose-level",)
+options(pass::GenerateRuntimeVerificationPass) = ("verbose-level" => pass.verbose_level,)
 
 """
     InlinerPass(; kwargs...)
@@ -211,12 +211,12 @@ options(::GenerateRuntimeVerificationPass) = (; verbose_level="verbose-level",)
 end
 argument(::InlinerPass) = "inline"
 export InlinerPass
-function options(::InlinerPass)
-    return (;
-        default_pipeline="default-pipeline",
-        op_pipelines="op-pipelines",
-        max_iterations="max-iterations",
-        inlining_threshold="inlining-threshold",
+function options(pass::InlinerPass)
+    return (
+        "default-pipeline" => pass.default_pipeline,
+        "op-pipelines" => pass.op_pipelines,
+        "max-iterations" => pass.max_iterations,
+        "inlining-threshold" => pass.inlining_threshold,
     )
 end
 
@@ -276,14 +276,14 @@ of a [`Name Location`](Dialects/Builtin.md/#nameloc) with the specified tag.
 end
 argument(::LocationSnapshot) = "snapshot-op-locations"
 export LocationSnapshot
-function options(::LocationSnapshot)
-    return (;
-        filename="filename",
-        tag="tag",
-        print_debuginfo="print-debuginfo",
-        print_op_generic="print-op-generic",
-        print_local_scope="print-local-scope",
-        pretty_debuginfo="pretty-debuginfo",
+function options(pass::LocationSnapshot)
+    return (
+        "filename" => pass.filename,
+        "tag" => pass.tag,
+        "print-debuginfo" => pass.print_debuginfo,
+        "print-op-generic" => pass.print_op_generic,
+        "print-local-scope" => pass.print_local_scope,
+        "pretty-debuginfo" => pass.pretty_debuginfo,
     )
 end
 
@@ -330,7 +330,7 @@ without mutation.
 end
 argument(::Mem2Reg) = "mem2reg"
 export Mem2Reg
-options(::Mem2Reg) = (; region_simplify="region-simplify",)
+options(pass::Mem2Reg) = ("region-simplify" => pass.region_simplify,)
 
 """
     PrintIRPass(; kwargs...)
@@ -349,7 +349,7 @@ purposes to inspect the IR at a specific point in the pipeline.
 end
 argument(::PrintIRPass) = "print-ir"
 export PrintIRPass
-options(::PrintIRPass) = (; label="label",)
+options(pass::PrintIRPass) = ("label" => pass.label,)
 
 """
     PrintOpStatsPass(; kwargs...)
@@ -364,7 +364,7 @@ options(::PrintIRPass) = (; label="label",)
 end
 argument(::PrintOpStatsPass) = "print-op-stats"
 export PrintOpStatsPass
-options(::PrintOpStatsPass) = (; json="json",)
+options(pass::PrintOpStatsPass) = ("json" => pass.json,)
 
 """
     RemoveDeadValuesPass(; kwargs...)
@@ -534,7 +534,7 @@ RegionBranchOpInterface. Instead, it just sets dead operands to
 end
 argument(::RemoveDeadValuesPass) = "remove-dead-values"
 export RemoveDeadValuesPass
-options(::RemoveDeadValuesPass) = (; canonicalize="canonicalize",)
+options(pass::RemoveDeadValuesPass) = ("canonicalize" => pass.canonicalize,)
 
 """
     SCCPPass(; kwargs...)
@@ -652,7 +652,7 @@ except if listed in `exclude` pass option.
 end
 argument(::SymbolPrivatizePass) = "symbol-privatize"
 export SymbolPrivatizePass
-options(::SymbolPrivatizePass) = (; exclude="exclude",)
+options(pass::SymbolPrivatizePass) = ("exclude" => pass.exclude,)
 
 """
     TopologicalSortPass(; kwargs...)
@@ -703,8 +703,8 @@ nested under the current operation.
 end
 argument(::TrivialDeadCodeEliminationPass) = "trivial-dce"
 export TrivialDeadCodeEliminationPass
-function options(::TrivialDeadCodeEliminationPass)
-    return (; recursive="recursive", remove_blocks="remove-blocks")
+function options(pass::TrivialDeadCodeEliminationPass)
+    return ("recursive" => pass.recursive, "remove-blocks" => pass.remove_blocks)
 end
 
 """
@@ -741,12 +741,12 @@ about the Graphviz DOT language.
 end
 argument(::ViewOpGraphPass) = "view-op-graph"
 export ViewOpGraphPass
-function options(::ViewOpGraphPass)
-    return (;
-        max_label_len="max-label-len",
-        print_attrs="print-attrs",
-        print_control_flow_edges="print-control-flow-edges",
-        print_data_flow_edges="print-data-flow-edges",
-        print_result_types="print-result-types",
+function options(pass::ViewOpGraphPass)
+    return (
+        "max-label-len" => pass.max_label_len,
+        "print-attrs" => pass.print_attrs,
+        "print-control-flow-edges" => pass.print_control_flow_edges,
+        "print-data-flow-edges" => pass.print_data_flow_edges,
+        "print-result-types" => pass.print_result_types,
     )
 end
