@@ -800,6 +800,7 @@ function unsafe_copyto_from_pjrt_buffer!(
 ) where {T}
     src_sync = src_async.buffer
     wait(src_async)
+    wait(XLA.PJRT.ready_future(src_sync))
 
     GC.@preserve client src_sync dest begin
         MLIR.API.CopyFromBuffer(
@@ -861,6 +862,7 @@ function unsafe_copyto_pjrt_buffer!(
 ) where {T}
     dest_sync = dest_async.buffer
     wait(dest_async)
+    wait(XLA.PJRT.ready_future(dest_sync))
 
     # On platforms where the device buffer can't be written in place (TPU through the
     # PJRT C API), `CopyToBuffer` frees the old buffer and returns a replacement
