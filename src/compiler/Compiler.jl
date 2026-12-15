@@ -831,6 +831,14 @@ Base.@nospecializeinfer function compile_mlir!(
         run_pass_pipeline!(mod, "lower-triton", "lower_triton")
     end
 
+    # Legalize StableHLO quantized ops and types before padding/Shardy/XLA compilation,
+    # including when optimization_passes === :none so unlowered `!quant.*` never reaches XLA.
+    if has_quantized_types_or_ops(mod)
+        run_pass_pipeline!(
+            mod, STABLEHLO_QUANT_LEGALIZATION_PASSES, "stablehlo_quant_legalization"
+        )
+    end
+
     # Now we resolve paddings if `optimize_then_pad`
     if compile_options.optimize_then_pad
         padded_inputs = IdDict()

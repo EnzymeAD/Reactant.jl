@@ -455,3 +455,65 @@ function get_stablehlo_to_hlo_passes(; stablehlo_to_mhlo::Bool=true)
     )
     return passes
 end
+
+const STABLEHLO_QUANT_LEGALIZATION_PASSES = "func.func(stablehlo-legalize-qdq-to-quantized-op),func.func(stablehlo-legalize-quant-to-math),func.func(chlo-legalize-to-stablehlo),canonicalize"
+
+function _contains_quantized_type(t::MLIR.IR.Type)::Bool
+    MLIR.IR.isquantized(t) && return true
+    if MLIR.IR.isshaped(t) || MLIR.IR.iscomplex(t)
+        return _contains_quantized_type(eltype(t))
+    elseif MLIR.IR.istuple(t)
+        n = length(t)
+        n === nothing && return false
+        for i in 1:n
+            _contains_quantized_type(t[i]) && return true
+        end
+        return false
+    elseif MLIR.IR.isfunction(t)
+        for i in 1:MLIR.IR.ninputs(t)
+            _contains_quantized_type(MLIR.IR.input(t, i)) && return true
+        end
+        for i in 1:MLIR.IR.nresults(t)
+            _contains_quantized_type(MLIR.IR.result(t, i)) && return true
+        end
+        return false
+    end
+    return false
+end
+
+function has_quantized_types_or_ops(op::MLIR.IR.Operation)::Bool
+    op_name = MLIR.IR.name(op)
+    if startswith(op_name, "quant.") ||
+        op_name == "stablehlo.uniform_quantize" ||
+        op_name == "stablehlo.uniform_dequantize"
+        return true
+    end
+    for i in 1:MLIR.IR.noperands(op)
+        _contains_quantized_type(MLIR.IR.type(MLIR.IR.operand(op, i))) && return true
+    end
+    for i in 1:MLIR.IR.nresults(op)
+        _contains_quantized_type(MLIR.IR.type(MLIR.IR.result(op, i))) && return true
+    end
+    for i in 1:MLIR.IR.nattrs(op)
+        attr = MLIR.IR.Attribute(MLIR.IR.getattr(op, i).ref.attribute)
+        if MLIR.IR.istype(attr) && _contains_quantized_type(MLIR.IR.Type(attr))
+            return true
+        end
+    end
+    for region in op
+        for block in region
+            for i in 1:MLIR.IR.nargs(block)
+                _contains_quantized_type(MLIR.IR.type(MLIR.IR.argument(block, i))) &&
+                    return true
+            end
+            for inner_op in block
+                has_quantized_types_or_ops(inner_op) && return true
+            end
+        end
+    end
+    return false
+end
+
+function has_quantized_types_or_ops(mod::MLIR.IR.Module)::Bool
+    return has_quantized_types_or_ops(MLIR.IR.Operation(mod))
+end
