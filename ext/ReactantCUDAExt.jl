@@ -867,6 +867,27 @@ function compile(job)
                     LLVM.register!(pb, AddKernelStatePass())
                     LLVM.register!(pb, LowerKernelStatePass())
                     LLVM.register!(pb, CleanupKernelStatePass())
+                    # `buildNewPMPipeline!` refers to GPUCompiler's own passes, which have
+                    # to be registered with the pass builder. Which ones exist depends on
+                    # the GPUCompiler version.
+                    if isdefined(GPUCompiler, :GPULinkRuntimePass)
+                        LLVM.register!(
+                            pb, GPUCompiler.GPULinkRuntimePass(job, meta.relocations)
+                        )
+                    end
+                    for pass in (
+                        :GPUInternalizeRuntimePass,
+                        :GPULinkLibrariesPass,
+                        :GPUFinishRuntimeIntrinsicsPass,
+                        :IRCEWithCleanupPass,
+                        :GPULowerJuliaAddrspacesPass,
+                    )
+                        isdefined(GPUCompiler, pass) || continue
+                        LLVM.register!(pb, getfield(GPUCompiler, pass)(job))
+                    end
+                    if isdefined(GPUCompiler, :AnnotateThrowBranchesPass)
+                        LLVM.register!(pb, GPUCompiler.AnnotateThrowBranchesPass())
+                    end
 
                     LLVM.add!(pb, LLVM.ModulePassManager()) do mpm
                         GPUCompiler.buildNewPMPipeline!(mpm, job, opt_level)
