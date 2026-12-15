@@ -749,3 +749,41 @@ _cwr_inv_f(x::Real) = x * 10
     @test Float64(@jit call_inv(p)) ≈ 4.0
     @test Float64(@jit _outer_va(p, q, p)) ≈ 7.5
 end
+
+@testset "outlined Thunk (> 32 buffers)" begin
+    n = 48
+    ks = ntuple(i -> Symbol("k", i), n)
+    xs_jl = ntuple(i -> fill(Float32(i), 2, 2), n)
+    ys_jl = ntuple(i -> fill(Float32(2 * i), 2, 2), n)
+    xs_nt = NamedTuple{ks}(Reactant.to_rarray.(xs_jl))
+    ys_nt = NamedTuple{ks}(Reactant.to_rarray.(ys_jl))
+
+    add_nt(a, b) = NamedTuple{ks}(map((u, v) -> u .+ v, values(a), values(b)))
+    for sync_opt in (false, true)
+        compiled = @compile sync = sync_opt add_nt(xs_nt, ys_nt)
+        out = compiled(xs_nt, ys_nt)
+        @test all(i -> Array(out[i]) ≈ xs_jl[i] .+ ys_jl[i], 1:n)
+    end
+
+    # In-place mutation + buffer donation (> 32 buffers)
+    function update_many!(dst, src)
+        for i in 1:length(dst)
+            dst[i] .+= src[i]
+        end
+        return dst
+    end
+    dst_t = Reactant.to_rarray.(xs_jl)
+    src_t = Reactant.to_rarray.(ys_jl)
+    compiled_mut = @compile sync = true update_many!(dst_t, src_t)
+    ret_t = compiled_mut(dst_t, src_t)
+    @test all(i -> Array(dst_t[i]) ≈ xs_jl[i] .+ ys_jl[i], 1:n)
+    @test all(i -> Array(ret_t[i]) ≈ xs_jl[i] .+ ys_jl[i], 1:n)
+
+    # Closure capturing > 32 buffers
+    captured = Reactant.to_rarray.(xs_jl)
+    closure_fn(z) = sum(map((a, b) -> sum(a .* b), captured, z))
+    z_t = Reactant.to_rarray.(ys_jl)
+    compiled_cl = @compile sync = true closure_fn(z_t)
+    expected_sum = sum(i -> sum(xs_jl[i] .* ys_jl[i]), 1:n)
+    @test Float32(compiled_cl(z_t)) ≈ expected_sum
+end

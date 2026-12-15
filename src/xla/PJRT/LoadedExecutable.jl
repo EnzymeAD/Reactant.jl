@@ -245,6 +245,50 @@ end
     end
 end
 
+@noinline function execute_sharded_vec!(
+    exec::LoadedExecutable,
+    device::Device,
+    in_ptrs::Vector{Ptr{Cvoid}},
+    donated_args::Vector{UInt8},
+    out_bufs::Vector{AsyncBuffer},
+    out_ptrs::Vector{Ptr{Cvoid}},
+    future_ptrs::Vector{Ptr{Cvoid}},
+    sync::Bool,
+)
+    n_in = Cint(length(in_ptrs))
+    n_out = Cint(length(out_bufs))
+    exec_ptr = exec.exec
+    dev_ptr = device.device
+    futures_flag = Ref{UInt8}(0)
+    in_p = isempty(in_ptrs) ? Ptr{Ptr{Cvoid}}(C_NULL) : pointer(in_ptrs)
+    don_p = isempty(donated_args) ? Ptr{UInt8}(C_NULL) : pointer(donated_args)
+    out_p = isempty(out_ptrs) ? Ptr{Ptr{Cvoid}}(C_NULL) : pointer(out_ptrs)
+    fut_p = isempty(future_ptrs) ? Ptr{Ptr{Cvoid}}(C_NULL) : pointer(future_ptrs)
+    GC.@preserve exec device in_ptrs donated_args out_ptrs future_ptrs futures_flag begin
+        MLIR.API.XLAExecuteSharded(
+            exec_ptr,
+            n_in,
+            in_p,
+            dev_ptr,
+            don_p,
+            n_out,
+            out_p,
+            futures_flag,
+            fut_p,
+        )
+    end
+    has_future = futures_flag[] != 0
+    @inbounds for i in 1:Int(n_out)
+        ab = AsyncBuffer(
+            Buffer(out_ptrs[i]),
+            has_future ? Future(future_ptrs[i]) : nothing,
+        )
+        sync && wait(ab)
+        out_bufs[i] = ab
+    end
+    return out_bufs
+end
+
 # TODO(#2235): Fix this
 # @generated function XLA.execute(
 #     exec::LoadedExecutable,

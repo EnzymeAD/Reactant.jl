@@ -1466,7 +1466,7 @@ function compile(ctx, f, args; kwargs...)
     (; linear_args, seen_args, linear_results, preserved_args, concrete_result) =
         mlir_fn_res
 
-    result_stores = Dict{Tuple,Symbol}()
+    result_stores = Dict{Tuple,Any}()
     path_to_shard_info = mlir_fn_res.is_sharded ? Dict{Tuple,Symbol}() : nothing
 
     global_mesh_expr = if mlir_fn_res.unique_meshes === nothing
@@ -1490,6 +1490,14 @@ function compile(ctx, f, args; kwargs...)
 
     ndevices = mlir_fn_res.is_sharded ? length(mlir_fn_res.global_device_ids) : 1
 
+    outline =
+        !mlir_fn_res.is_sharded &&
+        (XLA.runtime(client) isa Val{:PJRT}) &&
+        (
+            length(linear_args) > THUNK_OUTLINE_THRESHOLD ||
+            length(linear_results) > THUNK_OUTLINE_THRESHOLD
+        )
+
     # generate Julia `Thunk` code
     flatten_arg_names, flatten_code, resharded_inputs = codegen_flatten!(
         linear_args,
@@ -1497,7 +1505,8 @@ function compile(ctx, f, args; kwargs...)
         mlir_fn_res.is_sharded,
         XLA.get_parameter_shardings(exec), # TODO(#2233): use the same workflow as output shardings to parse the tensor sharding attributes directly if possible
         client,
-        ndevices,
+        ndevices;
+        outline,
     )
 
     concretized_res_names, xla_call_code = codegen_xla_call(
@@ -1505,7 +1514,9 @@ function compile(ctx, f, args; kwargs...)
         length(linear_results),
         mlir_fn_res.is_sharded,
         ndevices,
-        mlir_fn_res.is_pure,
+        mlir_fn_res.is_pure;
+        outline,
+        sync=compile_options.sync,
     )
 
     shard_info_code, optional_shard_info_code, linear_result_shard_info = codegen_shard_info(
@@ -1529,6 +1540,7 @@ function compile(ctx, f, args; kwargs...)
         client,
         resharded_inputs;
         concrete_args=mlir_fn_res.fnwrapped ? (f, args...) : args,
+        outline,
     )
 
     for (i, name) in enumerate(linear_result_shard_info)
@@ -1537,7 +1549,7 @@ function compile(ctx, f, args; kwargs...)
         end
     end
 
-    sync_call = if compile_options.sync
+    sync_call = if compile_options.sync && !outline
         calls = []
         for name in concretized_res_names
             push!(calls, :(XLA.synced_buffer($(name))))
