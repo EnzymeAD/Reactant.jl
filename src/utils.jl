@@ -60,7 +60,7 @@ end
     GPUCompiler.CompilerCaching.collect_foreign_callees(::ReactantInterp) = false
 end
 
-function #=Core.Compiler.=#optimize(
+function Core.Compiler.optimize(
     interp::ReactantInterp,
     opt::Core.Compiler.OptimizationState,
     caller::Core.Compiler.InferenceResult,
@@ -76,7 +76,7 @@ function #=Core.Compiler.=#optimize(
         Core.Compiler.ipo_dataflow_analysis!(interp, ir, caller)
     elseif VERSION < v"1.13.0-rc1"
         Core.Compiler.@timeit "optimizer" ir = auto_cf_optimize(
-            opt.src, opt
+            interp, opt
         )
         Core.Compiler.ipo_dataflow_analysis!(interp, opt, ir, caller)
     else
