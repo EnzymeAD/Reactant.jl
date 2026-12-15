@@ -56,6 +56,7 @@ Reactant.code_xla
 
 ```@docs
 CompileOptions
+RaiseOptions
 Reactant.DefaultXLACompileOptions
 ```
 

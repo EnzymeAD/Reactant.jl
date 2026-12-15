@@ -108,6 +108,35 @@ sharding propagation, see the
 end
 
 """
+    RaiseOptions
+
+Options forwarded to the `raise-affine-to-stablehlo` pass. They are only used by the
+default raising pipeline, i.e. when `raise=true` (a custom pipeline given as a `String`
+to `raise` ignores them).
+
+## Options
+
+  - `prefer_while_raising::Bool`: raise loops with a sequential dependence to
+    `stablehlo.while` instead of unrolling them. Keeping the loop rolled makes the module
+    size (and compile time) independent of the trip count, at the cost of possibly slower
+    or more memory hungry code. (Default: `false`).
+  - `unroll_budget::Int`: when `prefer_while_raising` is `false`, a loop with constant
+    bounds is still raised to `stablehlo.while` instead of being unrolled if its unrolled
+    op count would exceed this budget. `-1` disables the budget. (Default: `65536`).
+  - `enable_lockstep_for::Bool`: whether to enable lockstep raising of `for` loops.
+    (Default: `true`).
+"""
+@kwdef struct RaiseOptions
+    prefer_while_raising::Bool = false
+    unroll_budget::Int = 65536
+    enable_lockstep_for::Bool = true
+end
+
+function raise_affine_to_stablehlo_options(options::RaiseOptions)
+    return join(["$(f)=$(getfield(options, f))" for f in fieldnames(RaiseOptions)], " ")
+end
+
+"""
     CompileOptions
 
 Fine-grained control over the compilation options for the Reactant compiler.
@@ -151,6 +180,8 @@ Fine-grained control over the compilation options for the Reactant compiler.
     activated if the inputs are sharded.
   - `raise_first`: If `true`, the raising pass will be run before the optimization passes.
     Defaults to `false`.
+  - `raise_options`: [`RaiseOptions`](@ref) forwarded to the `raise-affine-to-stablehlo`
+    pass. Only used when `raise=true`.
 
 ## Dialect Specific Options
 
@@ -258,6 +289,7 @@ struct CompileOptions
     # Raising options
     raise::Union{Bool,String}
     raise_first::Bool
+    raise_options::RaiseOptions
     # dialect specific options
     legalize_chlo_to_stablehlo::Bool
     # backend specific options
@@ -309,6 +341,7 @@ function CompileOptions(;
     max_constant_threshold::Int=1024,
     raise::Union{Bool,String}=false,
     raise_first::Bool=false,
+    raise_options::RaiseOptions=RaiseOptions(),
     legalize_chlo_to_stablehlo::Bool=false,
     cudnn_hlo_optimize::Bool=false,
     comm_options::CommOptions=CommOptions(),
@@ -380,6 +413,7 @@ function CompileOptions(;
         max_constant_threshold,
         raise,
         raise_first,
+        raise_options,
         legalize_chlo_to_stablehlo,
         cudnn_hlo_optimize,
         comm_options,
@@ -441,6 +475,7 @@ function __compile_options_with_reversed_propagation(compile_options::CompileOpt
         compile_options.max_constant_threshold,
         compile_options.raise,
         compile_options.raise_first,
+        compile_options.raise_options,
         compile_options.legalize_chlo_to_stablehlo,
         compile_options.cudnn_hlo_optimize,
         compile_options.comm_options,
@@ -489,6 +524,7 @@ function __compile_options_with_updated_sync(compile_options::CompileOptions, sy
         compile_options.max_constant_threshold,
         compile_options.raise,
         compile_options.raise_first,
+        compile_options.raise_options,
         compile_options.legalize_chlo_to_stablehlo,
         compile_options.cudnn_hlo_optimize,
         compile_options.comm_options,

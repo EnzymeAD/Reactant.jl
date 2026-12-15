@@ -372,6 +372,7 @@ function get_common_compile_options()
         :client => nothing,
         :raise => false,
         :raise_first => false,
+        :raise_options => Reactant.RaiseOptions(),
         :shardy_passes => :(:post_sdy_propagation),
         :assert_nonallocating => false,
         :donated_args => :(:auto),
