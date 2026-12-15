@@ -330,7 +330,7 @@ function CompileOptions(;
     disable_dot_formation_passes::Bool=false,
     max_reused_const_prop_size::Int=1024,
     disable_licm_optimization_passes::Bool=false,
-    unroll_threshold::Int=something(Reactant.Compiler.WHILE_UNROLL_THRESHOLD[], 4),
+    unroll_threshold::Int=something(Compiler.WHILE_UNROLL_THRESHOLD[], 4),
     loop_unswitch_threshold::Int=10,
     excluded_passes::Vector{String}=String[],
     disable_reduce_slice_fusion_passes::Bool=false,
