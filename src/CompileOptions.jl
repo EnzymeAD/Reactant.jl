@@ -227,6 +227,9 @@ Fine-grained control over the compilation options for the Reactant compiler.
     folds such an op only when a non-splat operand dies with it. (Default: `1024`).
   - `disable_licm_optimization_passes`: Disables the Loop Invariant Code Motion (LICM)
     optimization passes. (Default: `false`).
+  - `unroll_threshold`: Maximum trip count of a `stablehlo.while` loop that will be
+    fully unrolled by the `while_unroll` pattern. (Default:
+    `Reactant.Compiler.WHILE_UNROLL_THRESHOLD[]` if set, otherwise `4`).
   - `loop_unswitch_threshold`: Threshold passed to the `loop_unswitch` pattern inside the
     LICM pass group. A negative value disables the pattern entirely. (Default: `10`).
   - `excluded_passes`: A list of pass base-names (e.g. `["loop_unswitch"]`) that should be
@@ -285,6 +288,7 @@ struct CompileOptions
     disable_dot_formation_passes::Bool
     max_reused_const_prop_size::Int
     disable_licm_optimization_passes::Bool
+    unroll_threshold::Int
     loop_unswitch_threshold::Int
     excluded_passes::Vector{String}
     disable_reduce_slice_fusion_passes::Bool
@@ -326,6 +330,7 @@ function CompileOptions(;
     disable_dot_formation_passes::Bool=false,
     max_reused_const_prop_size::Int=1024,
     disable_licm_optimization_passes::Bool=false,
+    unroll_threshold::Int=something(Reactant.Compiler.WHILE_UNROLL_THRESHOLD[], 4),
     loop_unswitch_threshold::Int=10,
     excluded_passes::Vector{String}=String[],
     disable_reduce_slice_fusion_passes::Bool=false,
@@ -399,6 +404,7 @@ function CompileOptions(;
         disable_dot_formation_passes,
         max_reused_const_prop_size,
         disable_licm_optimization_passes,
+        unroll_threshold,
         loop_unswitch_threshold,
         excluded_passes,
         disable_reduce_slice_fusion_passes,
@@ -460,6 +466,7 @@ function __compile_options_with_reversed_propagation(compile_options::CompileOpt
         compile_options.disable_dot_formation_passes,
         compile_options.max_reused_const_prop_size,
         compile_options.disable_licm_optimization_passes,
+        compile_options.unroll_threshold,
         compile_options.loop_unswitch_threshold,
         compile_options.excluded_passes,
         compile_options.disable_reduce_slice_fusion_passes,
@@ -508,6 +515,7 @@ function __compile_options_with_updated_sync(compile_options::CompileOptions, sy
         compile_options.disable_dot_formation_passes,
         compile_options.max_reused_const_prop_size,
         compile_options.disable_licm_optimization_passes,
+        compile_options.unroll_threshold,
         compile_options.loop_unswitch_threshold,
         compile_options.excluded_passes,
         compile_options.disable_reduce_slice_fusion_passes,

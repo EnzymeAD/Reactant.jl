@@ -26,7 +26,8 @@ const AGGRESSIVE_SUM_TO_CONV = Ref(false)
 const AGGRESSIVE_PROPAGATION = Ref(false)
 const DUS_SLICE_SIMPLIFY = Ref(true)
 const CONCATS_TO_DUS = Ref(false)
-const WHILE_UNROLL_THRESHOLD = Ref(4)
+# When set, overrides the default `unroll_threshold` of `CompileOptions`
+const WHILE_UNROLL_THRESHOLD = Ref{Union{Nothing,Int}}(nothing)
 const INTERPRETER_MAX_NUM_REWRITES = Ref(-1)
 const INTERPRETER_MAX_ITERATIONS = Ref(-1)
 
@@ -68,7 +69,7 @@ function optimization_passes(
 
     options = MLIR.API.EnzymeXLATransformPassesOptions(
         compile_options.max_constant_threshold,          # max_constant_threshold
-        WHILE_UNROLL_THRESHOLD[],                        # while_unroll_threshold
+        Int64(compile_options.unroll_threshold),         # while_unroll_threshold
         _propagate_direction(compile_options.reshape_propagate),   # reshape_propagate
         _propagate_direction(compile_options.transpose_propagate), # transpose_propagate
         compile_options.no_nan,                          # no_nan
