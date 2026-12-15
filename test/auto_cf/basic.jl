@@ -1,5 +1,3 @@
-using Test
-Reactant.allowscalar(true)
 function promote_loop(a)
     for j in 1:2
         a += 5
