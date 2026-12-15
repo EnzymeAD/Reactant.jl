@@ -373,3 +373,47 @@ end
         @test vec(Array(out)) == 1:prod(sz)
     end
 end
+
+# A kernel with a sequential loop over its last dimension.
+@kernel function sweep_kernel!(c, a)
+    i, j = @index(Global, NTuple)
+    @inbounds for k in 2:size(c, 3)
+        c[i, j, k] = a[i, j, k] * c[i, j, k - 1] + a[i, j, k]
+    end
+end
+
+function sweep!(c, a)
+    backend = KernelAbstractions.get_backend(c)
+    sweep_kernel!(backend)(c, a; ndrange=(size(c, 1), size(c, 2)))
+    return nothing
+end
+
+@testset "RaiseOptions" begin
+    @test Reactant.raise_affine_to_stablehlo_options(RaiseOptions()) ==
+        "prefer_while_raising=false unroll_budget=65536 enable_lockstep_for=true"
+
+    c_init = ones(Float32, 3, 2, 16)
+    a = Float32(0.5) .+ Float32(0.4) .* rand(Float32, 3, 2, 16)
+    expected = copy(c_init)
+    for k in 2:size(expected, 3)
+        @. expected[:, :, k] = a[:, :, k] * expected[:, :, k - 1] + a[:, :, k]
+    end
+
+    @testset "$name" for (name, raise_options, has_while) in (
+        ("default", RaiseOptions(), false),
+        ("prefer_while_raising", RaiseOptions(; prefer_while_raising=true), true),
+        ("unroll_budget", RaiseOptions(; unroll_budget=8), true),
+    )
+        c = Reactant.to_rarray(c_init)
+        a_ra = Reactant.to_rarray(a)
+        ir = repr(@code_hlo raise = true raise_options = raise_options sweep!(c, a_ra))
+        # With `--check-bounds=yes` (as in CI), `@inbounds` is ignored and the bounds
+        # checks make the loop non-unrollable, so it is always raised to a while.
+        @test occursin("stablehlo.while", ir) == has_while skip = (
+            !has_while && Base.JLOptions().check_bounds == 1
+        )
+
+        @jit raise = true raise_options = raise_options sweep!(c, a_ra)
+        @test Array(c) ≈ expected
+    end
+end
