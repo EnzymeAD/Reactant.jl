@@ -407,7 +407,11 @@ end
         c = Reactant.to_rarray(c_init)
         a_ra = Reactant.to_rarray(a)
         ir = repr(@code_hlo raise = true raise_options = raise_options sweep!(c, a_ra))
-        @test occursin("stablehlo.while", ir) == has_while
+        # With `--check-bounds=yes` (as in CI), `@inbounds` is ignored and the bounds
+        # checks make the loop non-unrollable, so it is always raised to a while.
+        @test occursin("stablehlo.while", ir) == has_while skip = (
+            !has_while && Base.JLOptions().check_bounds == 1
+        )
 
         @jit raise = true raise_options = raise_options sweep!(c, a_ra)
         @test Array(c) ≈ expected
