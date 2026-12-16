@@ -1484,11 +1484,17 @@ end
 The combiner and its callees may contain memory-effect-free operations,
 `llvm.intr.assume`, `tt.assert`, and `tt.print`.
 These operations must lower without shared-memory scratch.
+
+`in_thread_reduction` selects how register-resident values are combined
+for each independent result during lowering. `tree` (the default)
+preserves the target\'s existing tree-based lowering; `sequential` uses
+one accumulator chain.
 """
 function reduce(
     srcs::Vector{Value};
     result::Vector{IR.Type},
     axis,
+    in_thread_reduction=nothing,
     combineOp::Region,
     location=Location(),
 )
@@ -1497,6 +1503,8 @@ function reduce(
     owned_regions = Region[combineOp,]
     successors = Block[]
     attributes = NamedAttribute[NamedAttribute("axis", axis),]
+    !isnothing(in_thread_reduction) &&
+        push!(attributes, NamedAttribute("in_thread_reduction", in_thread_reduction))
 
     return create_operation(
         "tt.reduce",

@@ -1004,6 +1004,35 @@ function mma(
 end
 
 """
+`mulf`
+
+Multiplies `lhs` and `rhs` elementwise, producing a vector result with a
+potentially different floating-point element type (e.g., for PTX 9.4 packed
+low-precision `mul` instructions such as FP4 x FP8 -> FP8).
+
+`lhs`, `rhs`, and `result` must all be non-zero-rank vectors with the same
+shape.
+"""
+function mulf(lhs::Value, rhs::Value; result::IR.Type, location=Location())
+    op_ty_results = IR.Type[result,]
+    operands = Value[lhs, rhs]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[]
+
+    return create_operation(
+        "mosaic_gpu.mulf",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=op_ty_results,
+        result_inference=false,
+    )
+end
+
+"""
 `multimem_load_reduce`
 
 Loads from a multicast memref specified by the `source` and reduces the

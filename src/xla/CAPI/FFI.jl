@@ -1117,7 +1117,6 @@ mutable struct XLA_FFI_Kernel end
 @cenum XLA_FFI_SourceFormat::UInt32 begin
     XLA_FFI_SourceFormat_PTX = 0
     XLA_FFI_SourceFormat_CUBIN = 1
-    XLA_FFI_SourceFormat_FUNCTION_PTR = 2
 end
 
 struct XLA_FFI_KernelSpec
@@ -1164,11 +1163,10 @@ struct XLA_FFI_KernelLaunchParams
     extension_start::Ptr{XLA_FFI_InternalExtension}
     launch_dims::XLA_FFI_LaunchDims
     shared_mem_bytes::UInt32
-    uses_pdl::Int32
     args::Ptr{XLA_FFI_KernelArgs}
 end
 
-csizeof(::Type{XLA_FFI_KernelLaunchParams}) = Csize_t(72)
+csizeof(::Type{XLA_FFI_KernelLaunchParams}) = Csize_t(64)
 
 mutable struct XLA_FFI_RecordContext end
 
@@ -1183,11 +1181,9 @@ struct XLA_FFI_RecordKernel
     struct_size::Csize_t
     extension_start::Ptr{XLA_FFI_InternalExtension}
     kernel::Ptr{XLA_FFI_Kernel}
-    _function::Ptr{Cvoid}
-    function_name::XLA_FFI_ByteSpan
 end
 
-csizeof(::Type{XLA_FFI_RecordKernel}) = Csize_t(48)
+csizeof(::Type{XLA_FFI_RecordKernel}) = Csize_t(24)
 
 struct XLA_FFI_RecordApi
     create_launch::Ptr{Cvoid}
@@ -1230,4 +1226,4 @@ const XLA_FFI_Extension_Record = 128
 
 const XLA_FFI_Extension_Record_MajorVersion = 0
 
-const XLA_FFI_Extension_Record_MinorVersion = 6
+const XLA_FFI_Extension_Record_MinorVersion = 7

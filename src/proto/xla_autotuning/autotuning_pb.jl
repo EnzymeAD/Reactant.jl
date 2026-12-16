@@ -22,9 +22,10 @@ struct var"AutotuneResult.TritonGemmKey"
     waves_per_eu::Int64
     group_size::Int64
     mfma_size::Int64
+    kpack::Int64
 end
-PB.default_values(::Type{var"AutotuneResult.TritonGemmKey"}) = (;block_m = zero(Int64), block_n = zero(Int64), block_k = zero(Int64), split_k = zero(Int64), num_stages = zero(Int64), num_warps = zero(Int64), num_ctas = zero(Int64), is_tma_allowed = false, is_warp_specialization_allowed = false, waves_per_eu = zero(Int64), group_size = zero(Int64), mfma_size = zero(Int64))
-PB.field_numbers(::Type{var"AutotuneResult.TritonGemmKey"}) = (;block_m = 1, block_n = 2, block_k = 3, split_k = 4, num_stages = 5, num_warps = 6, num_ctas = 7, is_tma_allowed = 8, is_warp_specialization_allowed = 9, waves_per_eu = 10, group_size = 11, mfma_size = 12)
+PB.default_values(::Type{var"AutotuneResult.TritonGemmKey"}) = (;block_m = zero(Int64), block_n = zero(Int64), block_k = zero(Int64), split_k = zero(Int64), num_stages = zero(Int64), num_warps = zero(Int64), num_ctas = zero(Int64), is_tma_allowed = false, is_warp_specialization_allowed = false, waves_per_eu = zero(Int64), group_size = zero(Int64), mfma_size = zero(Int64), kpack = zero(Int64))
+PB.field_numbers(::Type{var"AutotuneResult.TritonGemmKey"}) = (;block_m = 1, block_n = 2, block_k = 3, split_k = 4, num_stages = 5, num_warps = 6, num_ctas = 7, is_tma_allowed = 8, is_warp_specialization_allowed = 9, waves_per_eu = 10, group_size = 11, mfma_size = 12, kpack = 13)
 
 function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:var"AutotuneResult.TritonGemmKey"}, _endpos::Int=0, _group::Bool=false)
     block_m = zero(Int64)
@@ -39,6 +40,7 @@ function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:var"AutotuneResult.Trito
     waves_per_eu = zero(Int64)
     group_size = zero(Int64)
     mfma_size = zero(Int64)
+    kpack = zero(Int64)
     while !PB.message_done(d, _endpos, _group)
         field_number, wire_type = PB.decode_tag(d)
         if field_number == 1
@@ -65,11 +67,13 @@ function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:var"AutotuneResult.Trito
             group_size = PB.decode(d, Int64)
         elseif field_number == 12
             mfma_size = PB.decode(d, Int64)
+        elseif field_number == 13
+            kpack = PB.decode(d, Int64)
         else
             Base.skip(d, wire_type)
         end
     end
-    return var"AutotuneResult.TritonGemmKey"(block_m, block_n, block_k, split_k, num_stages, num_warps, num_ctas, is_tma_allowed, is_warp_specialization_allowed, waves_per_eu, group_size, mfma_size)
+    return var"AutotuneResult.TritonGemmKey"(block_m, block_n, block_k, split_k, num_stages, num_warps, num_ctas, is_tma_allowed, is_warp_specialization_allowed, waves_per_eu, group_size, mfma_size, kpack)
 end
 
 function PB.encode(e::PB.AbstractProtoEncoder, x::var"AutotuneResult.TritonGemmKey")
@@ -86,6 +90,7 @@ function PB.encode(e::PB.AbstractProtoEncoder, x::var"AutotuneResult.TritonGemmK
     x.waves_per_eu != zero(Int64) && PB.encode(e, 10, x.waves_per_eu)
     x.group_size != zero(Int64) && PB.encode(e, 11, x.group_size)
     x.mfma_size != zero(Int64) && PB.encode(e, 12, x.mfma_size)
+    x.kpack != zero(Int64) && PB.encode(e, 13, x.kpack)
     return position(e.io) - initpos
 end
 function PB._encoded_size(x::var"AutotuneResult.TritonGemmKey")
@@ -102,6 +107,7 @@ function PB._encoded_size(x::var"AutotuneResult.TritonGemmKey")
     x.waves_per_eu != zero(Int64) && (encoded_size += PB._encoded_size(x.waves_per_eu, 10))
     x.group_size != zero(Int64) && (encoded_size += PB._encoded_size(x.group_size, 11))
     x.mfma_size != zero(Int64) && (encoded_size += PB._encoded_size(x.mfma_size, 12))
+    x.kpack != zero(Int64) && (encoded_size += PB._encoded_size(x.kpack, 13))
     return encoded_size
 end
 
