@@ -276,6 +276,184 @@ Base.@nospecializeinfer function compile_mlir!(
     @assert compile_options.optimization_passes !== :kernelad ||
         backend in ("cuda", "rocm", "cpu") "kernelad only supports the cuda, rocm and cpu backends right now"
 
+    # Save in the TLS whether we are raising.  We identify that condition by
+    # checking whether the user set an explicit list of passes, or chose
+    # `raise=true` to use the default passes.
+    raise = compile_options.raise
+    if (backend == "tpu" || backend == "neuron" || backend == "trainium") && raise isa Bool
+        raise = true
+    end
+    is_raising = raise isa String || raise
+    is_kernelad = compile_options.optimization_passes === :kernelad
+
+    fnname = string(f)
+    mlir_fn_res = trace_mlir_fn!(
+        mod,
+        f,
+        args,
+        fnname,
+        is_raising,
+        is_kernelad,
+        compile_options,
+        debugcache,
+        callcache,
+        sdycache,
+        sdygroupidcache;
+        fn_kwargs,
+        runtime,
+        kwargs...,
+    )
+    (;
+        fnwrapped,
+        traced_result,
+        seen_args,
+        linear_args,
+        skipped_args,
+        in_tys,
+        linear_results,
+        skipped_results,
+        is_sharded,
+    ) = mlir_fn_res
+    compiled_f = mlir_fn_res.f
+
+    # Custom Kernels without Raising will lead to suboptimal codegen for is_sharded, force
+    # raising
+    if is_sharded
+        is_raising = true
+        raise isa Bool && (raise = true)
+    end
+
+    passes = pass_pipelines(
+        compile_options,
+        client,
+        backend;
+        raise,
+        is_raising,
+        is_sharded,
+        legalize_stablehlo_to_mhlo,
+    )
+
+    # `:kernelad` is `:all` with extra passes to differentiate through kernel calls
+    is_all = compile_options.optimization_passes === :all || is_kernelad
+
+    run_optimization_pipeline!(
+        mod, compile_options, passes; backend, is_all, is_kernelad, is_sharded
+    )
+
+    # Now we resolve paddings if `optimize_then_pad`
+    if compile_options.optimize_then_pad
+        fnname, compiled_f, in_tys = resolve_padding!(
+            mod,
+            fnname,
+            compiled_f,
+            seen_args,
+            linear_args,
+            linear_results,
+            in_tys,
+            passes;
+            is_all,
+        )
+    end
+
+    if compile_options.multifloat !== nothing
+        run_pass_pipeline!(mod, String(compile_options.multifloat), "multifloat")
+    end
+
+    use_shardy_partitioner, result_shardings = run_shardy_passes!(
+        mod,
+        fnname,
+        compile_options,
+        linear_results,
+        mlir_fn_res.global_device_ids;
+        is_sharded,
+        is_all,
+    )
+
+    run_finalization_passes!(mod, compile_options)
+
+    (;
+        func3,
+        ret,
+        preserved_args,
+        linear_results2,
+        out_tys2,
+        result_shardings_after_masking,
+    ) = rewrite_entry_function!(
+        mod, fnname, compiled_f, in_tys, linear_results, result_shardings
+    )
+
+    donated_args_mask = annotate_donated_args!(
+        func3,
+        linear_args,
+        linear_results2,
+        preserved_args,
+        in_tys,
+        out_tys2,
+        compile_options.donated_args,
+    )
+
+    drop_llvm_ops!(mod, backend)
+
+    if compile_options.assert_nonallocating
+        check_nonallocating(
+            func3,
+            linear_args,
+            linear_results,
+            preserved_args,
+            length(linear_results2),
+            in_tys,
+        )
+    end
+
+    concrete_result = make_tracer(
+        OrderedIdDict(), traced_result, ("result",), TracedToConcrete; runtime
+    )
+
+    return Reactant.TracedUtils.CompiledMlirFnResult(
+        fnwrapped,
+        func3,
+        traced_result,
+        mlir_fn_res.result,
+        seen_args,
+        ret,
+        linear_args,
+        skipped_args,
+        in_tys,
+        linear_results2,
+        skipped_results,
+        mlir_fn_res.num_partitions,
+        mlir_fn_res.num_replicas,
+        mlir_fn_res.is_sharded,
+        preserved_args,
+        concrete_result,
+        mlir_fn_res.unique_meshes,
+        mlir_fn_res.mutated_args,
+        use_shardy_partitioner,
+        result_shardings_after_masking,
+        mlir_fn_res.global_device_ids,
+        donated_args_mask,
+        Reactant.TracedUtils.is_pure(func3),
+    )
+end
+
+# Traces `f(args...)` into a function in `mod`. This is the only step that needs the model's
+# Julia function and arguments; every later step works on `mod` and the traced objects.
+Base.@nospecializeinfer function trace_mlir_fn!(
+    mod,
+    @nospecialize(f),
+    @nospecialize(args),
+    fnname::String,
+    is_raising::Bool,
+    is_kernelad::Bool,
+    compile_options::CompileOptions,
+    debugcache,
+    callcache,
+    sdycache,
+    sdygroupidcache;
+    fn_kwargs=(),
+    runtime::Union{Val{:PJRT},Val{:IFRT}},
+    kwargs...,
+)
     # Explicitly don't use with_block to avoid creating a closure, which creates
     # both compile-time and relocatability issues
 
@@ -285,20 +463,9 @@ Base.@nospecializeinfer function compile_mlir!(
     activate_debugcache!(debugcache)
     activate_sdycache!(sdycache)
     activate_sdygroupidcache!(sdygroupidcache)
-
-    # Save in the TLS whether we are raising.  We identify that condition by
-    # checking whether the user set an explicit list of passes, or chose
-    # `raise=true` to use the default passes.
-    raise = compile_options.raise
-    if (backend == "tpu" || backend == "neuron" || backend == "trainium") && raise isa Bool
-        raise = true
-    end
-    is_raising = raise isa String || raise
     activate_raising!(is_raising)
-    is_kernelad = compile_options.optimization_passes === :kernelad
     activate_kernelad!(is_kernelad)
 
-    fnname = string(f)
     mlir_fn_res = try
         Reactant.Profiler.@annotate "trace $fnname" begin
             Reactant.TracedUtils.make_mlir_fn(
@@ -324,26 +491,19 @@ Base.@nospecializeinfer function compile_mlir!(
         release_guard_from_gc_for_module(mod)
         MLIR.IR.deactivate(mod)
     end
-    (;
-        fnwrapped,
-        traced_result,
-        seen_args,
-        linear_args,
-        skipped_args,
-        in_tys,
-        linear_results,
-        skipped_results,
-        is_sharded,
-    ) = mlir_fn_res
-    compiled_f = mlir_fn_res.f
+    return mlir_fn_res
+end
 
-    # Custom Kernels without Raising will lead to suboptimal codegen for is_sharded, force
-    # raising
-    if is_sharded
-        is_raising = true
-        raise isa Bool && (raise = true)
-    end
-
+# Builds the pass pipelines that `compile_mlir!` runs.
+function pass_pipelines(
+    compile_options::CompileOptions,
+    client,
+    backend::String;
+    raise::Union{Bool,String},
+    is_raising::Bool,
+    is_sharded::Bool,
+    legalize_stablehlo_to_mhlo::Bool,
+)
     toolkit = XLA.CUDA_DATA_DIR[]
     cuda_sm_major = 0
     cuda_sm_minor = 0
@@ -506,10 +666,44 @@ Base.@nospecializeinfer function compile_mlir!(
             ()
         end
 
-    # `:kernelad` is `:all` with extra passes to differentiate through kernel calls
-    is_all = compile_options.optimization_passes === :all || is_kernelad
+    return (;
+        kern,
+        jit,
+        opt_passes,
+        opt_passes2,
+        raise_passes,
+        lower_enzymexla_passes,
+        kernelad_pre_enzyme_passes,
+        kernelad_post_enzyme_passes,
+        legalize_chlo_to_stablehlo,
+        recognize_comms,
+        lower_comms,
+    )
+end
 
-    legal_to_run_shardy_passes = is_all
+# Runs the pass pipeline selected by `compile_options.optimization_passes`.
+function run_optimization_pipeline!(
+    mod,
+    compile_options::CompileOptions,
+    passes;
+    backend::String,
+    is_all::Bool,
+    is_kernelad::Bool,
+    is_sharded::Bool,
+)
+    (;
+        kern,
+        jit,
+        opt_passes,
+        opt_passes2,
+        raise_passes,
+        lower_enzymexla_passes,
+        kernelad_pre_enzyme_passes,
+        kernelad_post_enzyme_passes,
+        legalize_chlo_to_stablehlo,
+        recognize_comms,
+        lower_comms,
+    ) = passes
 
     # Raise any triton kernel that might exist as a custom call
     # We will lower them back later on, but having the full triton IR enables
@@ -841,262 +1035,290 @@ Base.@nospecializeinfer function compile_mlir!(
         run_pass_pipeline!(mod, "lower-triton", "lower_triton")
     end
 
-    # Now we resolve paddings if `optimize_then_pad`
-    if compile_options.optimize_then_pad
-        padded_inputs = IdDict()
-        has_padded_inputs = false
-        for (k, v) in seen_args
-            v isa Reactant.TracedType || continue
-            if Reactant.has_padding(k)
-                has_padded_inputs = true
-                padded_inputs[v] = Reactant.get_padding(k)
-            end
+    return nothing
+end
+
+# Wraps the traced function into one that takes and returns the padded arrays. Returns the
+# (possibly new) entry function name, function and input types.
+function resolve_padding!(
+    mod,
+    fnname::String,
+    compiled_f,
+    seen_args,
+    linear_args,
+    linear_results,
+    in_tys,
+    passes;
+    is_all::Bool,
+)
+    (; opt_passes, opt_passes2, lower_enzymexla_passes, jit) = passes
+
+    padded_inputs = IdDict()
+    has_padded_inputs = false
+    for (k, v) in seen_args
+        v isa Reactant.TracedType || continue
+        if Reactant.has_padding(k)
+            has_padded_inputs = true
+            padded_inputs[v] = Reactant.get_padding(k)
         end
+    end
 
-        if has_padded_inputs
-            MLIR.IR.DUMP_MLIR_ALWAYS[] && MLIR.IR.dump_mlir(mod, nothing, "pre_padding")
+    has_padded_inputs || return fnname, compiled_f, in_tys
 
-            in_tys_padded = Vector{MLIR.IR.Type}(undef, length(linear_args))
-            input_arg_padded_idxs = Int[]
-            for (i, arg) in enumerate(linear_args)
-                if haskey(padded_inputs, arg)
-                    push!(input_arg_padded_idxs, i)
-                    in_tys_padded[i] = MLIR.IR.TensorType(
-                        collect(Int, reverse(size(arg) .+ padded_inputs[arg])),
-                        MLIR.IR.Type(Reactant.unwrapped_eltype(arg)),
-                    )
-                else
-                    in_tys_padded[i] = in_tys[i]
-                end
-            end
+    MLIR.IR.DUMP_MLIR_ALWAYS[] && MLIR.IR.dump_mlir(mod, nothing, "pre_padding")
 
-            out_tys_padded = Vector{MLIR.IR.Type}(undef, length(linear_results))
-            output_res_padded_idxs = Int[]
-            for (i, res) in enumerate(linear_results)
-                if haskey(padded_inputs, res)
-                    push!(output_res_padded_idxs, i)
-                    out_tys_padded[i] = MLIR.IR.TensorType(
-                        collect(Int, reverse(size(res) .+ padded_inputs[res])),
-                        MLIR.IR.Type(Reactant.unwrapped_eltype(res)),
-                    )
-                else
-                    out_tys_padded[i] = Reactant.TracedUtils.transpose_ty(
-                        Reactant.Ops.mlir_type(res)
-                    )
-                end
-            end
-
-            fnname_old = fnname
-            fnname = string(f, "_padded")
-            func_with_padding = MLIR.Dialects.func.func_(;
-                sym_name=fnname,
-                function_type=MLIR.IR.FunctionType(in_tys_padded, out_tys_padded),
-                arg_attrs=MLIR.IR.getattr(compiled_f, "arg_attrs"),
-                res_attrs=MLIR.IR.getattr(compiled_f, "res_attrs"),
-                no_inline=MLIR.IR.getattr(compiled_f, "no_inline"),
-                body=MLIR.IR.Region(),
-                sym_visibility=MLIR.IR.getattr(compiled_f, "private"),
+    in_tys_padded = Vector{MLIR.IR.Type}(undef, length(linear_args))
+    input_arg_padded_idxs = Int[]
+    for (i, arg) in enumerate(linear_args)
+        if haskey(padded_inputs, arg)
+            push!(input_arg_padded_idxs, i)
+            in_tys_padded[i] = MLIR.IR.TensorType(
+                collect(Int, reverse(size(arg) .+ padded_inputs[arg])),
+                MLIR.IR.Type(Reactant.unwrapped_eltype(arg)),
             )
-            fnbody = MLIR.IR.Block(
-                in_tys_padded,
-                [
-                    MLIR.IR.Location(
-                        MLIR.API.mlirValueGetLocation(
-                            MLIR.IR.argument(
-                                MLIR.IR.first_block(MLIR.IR.region(compiled_f, 1)), i
-                            ),
-                        ),
-                    ) for i in 1:length(linear_args)
-                ],
+        else
+            in_tys_padded[i] = in_tys[i]
+        end
+    end
+
+    out_tys_padded = Vector{MLIR.IR.Type}(undef, length(linear_results))
+    output_res_padded_idxs = Int[]
+    for (i, res) in enumerate(linear_results)
+        if haskey(padded_inputs, res)
+            push!(output_res_padded_idxs, i)
+            out_tys_padded[i] = MLIR.IR.TensorType(
+                collect(Int, reverse(size(res) .+ padded_inputs[res])),
+                MLIR.IR.Type(Reactant.unwrapped_eltype(res)),
             )
-            push!(MLIR.IR.region(func_with_padding, 1), fnbody)
-            MLIR.IR.activate(fnbody)
-            push!(MLIR.IR.body(mod), func_with_padding)
+        else
+            out_tys_padded[i] = Reactant.TracedUtils.transpose_ty(
+                Reactant.Ops.mlir_type(res)
+            )
+        end
+    end
 
-            try
-                call_args = MLIR.IR.Value[
-                    MLIR.IR.argument(fnbody, i) for i in 1:length(linear_args)
-                ]
-
-                for i in input_arg_padded_idxs
-                    arg = linear_args[i]
-                    padding = padded_inputs[arg]
-
-                    block_arg = MLIR.IR.argument(fnbody, i)
-                    unpad_op = Reactant.TracedUtils.unpad_val_op(
-                        block_arg, reverse(padding), reverse(size(arg) .+ padding)
-                    )
-
-                    call_args[i] = MLIR.IR.result(unpad_op, 1)
-                end
-
-                ftype = MLIR.IR.Type(MLIR.IR.getattr(compiled_f, "function_type"))
-                call_op = MLIR.Dialects.func.call(
-                    call_args;
-                    result_0=[MLIR.IR.result(ftype, i) for i in 1:MLIR.IR.nresults(ftype)],
-                    callee=MLIR.IR.FlatSymbolRefAttribute(fnname_old),
-                )
-
-                results = MLIR.IR.Value[
-                    MLIR.IR.result(call_op, i) for i in 1:MLIR.IR.nresults(call_op)
-                ]
-
-                for i in output_res_padded_idxs
-                    res = linear_results[i]
-                    padding = padded_inputs[res]
-
-                    pad_op = MLIR.Dialects.stablehlo.pad(
-                        results[i],
-                        Reactant.TracedUtils.promote_to(
-                            TracedRNumber{Reactant.unwrapped_eltype(res)}, 0
-                        ).mlir_data;
-                        edge_padding_low=MLIR.IR.DenseArrayAttribute(
-                            fill(0, length(padding))
-                        ),
-                        edge_padding_high=MLIR.IR.DenseArrayAttribute(
-                            collect(reverse(padding))
-                        ),
-                        interior_padding=MLIR.IR.DenseArrayAttribute(
-                            fill(0, length(padding))
-                        ),
-                    )
-
-                    results[i] = MLIR.IR.result(pad_op, 1)
-                end
-
-                MLIR.Dialects.func.return_(results)
-            finally
-                MLIR.IR.deactivate(fnbody)
-            end
-
-            # we just need the ops to potentially remove slices / paddings
-            if is_all
-                run_pass_pipeline!(
-                    mod,
-                    join(
-                        [
-                            opt_passes,
-                            "canonicalize",
-                            "cse",
-                            "canonicalize",
-                            opt_passes2,
-                            lower_enzymexla_passes,
-                            jit,
-                        ],
-                        ",",
+    fnname_old = fnname
+    fnname = string(fnname_old, "_padded")
+    func_with_padding = MLIR.Dialects.func.func_(;
+        sym_name=fnname,
+        function_type=MLIR.IR.FunctionType(in_tys_padded, out_tys_padded),
+        arg_attrs=MLIR.IR.getattr(compiled_f, "arg_attrs"),
+        res_attrs=MLIR.IR.getattr(compiled_f, "res_attrs"),
+        no_inline=MLIR.IR.getattr(compiled_f, "no_inline"),
+        body=MLIR.IR.Region(),
+        sym_visibility=MLIR.IR.getattr(compiled_f, "private"),
+    )
+    fnbody = MLIR.IR.Block(
+        in_tys_padded,
+        [
+            MLIR.IR.Location(
+                MLIR.API.mlirValueGetLocation(
+                    MLIR.IR.argument(
+                        MLIR.IR.first_block(MLIR.IR.region(compiled_f, 1)), i
                     ),
-                    "mid_pad_opts",
-                )
-            end
+                ),
+            ) for i in 1:length(linear_args)
+        ],
+    )
+    push!(MLIR.IR.region(func_with_padding, 1), fnbody)
+    MLIR.IR.activate(fnbody)
+    push!(MLIR.IR.body(mod), func_with_padding)
 
-            MLIR.IR.setattr!(compiled_f, "sym_visibility", MLIR.IR.Attribute("private"))
-            run_pass_pipeline!(
-                mod,
-                "inline{default-pipeline=canonicalize max-iterations=4}",
-                "inline_pad_opts",
+    try
+        call_args = MLIR.IR.Value[
+            MLIR.IR.argument(fnbody, i) for i in 1:length(linear_args)
+        ]
+
+        for i in input_arg_padded_idxs
+            arg = linear_args[i]
+            padding = padded_inputs[arg]
+
+            block_arg = MLIR.IR.argument(fnbody, i)
+            unpad_op = Reactant.TracedUtils.unpad_val_op(
+                block_arg, reverse(padding), reverse(size(arg) .+ padding)
             )
 
-            compiled_f = func_with_padding
-            in_tys = in_tys_padded
+            call_args[i] = MLIR.IR.result(unpad_op, 1)
         end
+
+        ftype = MLIR.IR.Type(MLIR.IR.getattr(compiled_f, "function_type"))
+        call_op = MLIR.Dialects.func.call(
+            call_args;
+            result_0=[MLIR.IR.result(ftype, i) for i in 1:MLIR.IR.nresults(ftype)],
+            callee=MLIR.IR.FlatSymbolRefAttribute(fnname_old),
+        )
+
+        results = MLIR.IR.Value[
+            MLIR.IR.result(call_op, i) for i in 1:MLIR.IR.nresults(call_op)
+        ]
+
+        for i in output_res_padded_idxs
+            res = linear_results[i]
+            padding = padded_inputs[res]
+
+            pad_op = MLIR.Dialects.stablehlo.pad(
+                results[i],
+                Reactant.TracedUtils.promote_to(
+                    TracedRNumber{Reactant.unwrapped_eltype(res)}, 0
+                ).mlir_data;
+                edge_padding_low=MLIR.IR.DenseArrayAttribute(
+                    fill(0, length(padding))
+                ),
+                edge_padding_high=MLIR.IR.DenseArrayAttribute(
+                    collect(reverse(padding))
+                ),
+                interior_padding=MLIR.IR.DenseArrayAttribute(
+                    fill(0, length(padding))
+                ),
+            )
+
+            results[i] = MLIR.IR.result(pad_op, 1)
+        end
+
+        MLIR.Dialects.func.return_(results)
+    finally
+        MLIR.IR.deactivate(fnbody)
     end
 
-    if compile_options.multifloat !== nothing
-        run_pass_pipeline!(mod, String(compile_options.multifloat), "multifloat")
+    # we just need the ops to potentially remove slices / paddings
+    if is_all
+        run_pass_pipeline!(
+            mod,
+            join(
+                [
+                    opt_passes,
+                    "canonicalize",
+                    "cse",
+                    "canonicalize",
+                    opt_passes2,
+                    lower_enzymexla_passes,
+                    jit,
+                ],
+                ",",
+            ),
+            "mid_pad_opts",
+        )
     end
 
-    # shardy passes
+    MLIR.IR.setattr!(compiled_f, "sym_visibility", MLIR.IR.Attribute("private"))
+    run_pass_pipeline!(
+        mod,
+        "inline{default-pipeline=canonicalize max-iterations=4}",
+        "inline_pad_opts",
+    )
+
+    compiled_f = func_with_padding
+    in_tys = in_tys_padded
+
+    return fnname, compiled_f, in_tys
+end
+
+# Runs the Shardy passes. Returns whether XLA should use the Shardy partitioner and the
+# result shardings (`missing` if they weren't propagated).
+function run_shardy_passes!(
+    mod,
+    fnname::String,
+    compile_options::CompileOptions,
+    linear_results,
+    global_device_ids;
+    is_sharded::Bool,
+    is_all::Bool,
+)
     use_shardy_partitioner = false
     result_shardings = missing
-    if is_sharded && legal_to_run_shardy_passes
-        mod_copied = copy(mod)
+    (is_sharded && is_all) || return use_shardy_partitioner, result_shardings
 
-        if compile_options.shardy_passes isa ShardyPropagationOptions
-            run_pass_pipeline!(mod_copied, compile_options.shardy_passes)
-            run_pass_pipeline!(mod_copied, "sdy-close-shardings", "sdy_close_shardings")
-        else
-            run_pass_pipeline!(
-                mod_copied,
-                join(["sdy-propagation-pipeline", "sdy-close-shardings"], ","),
-                "sdy_prop_capture_res_shardings",
-            )
-        end
+    mod_copied = copy(mod)
 
-        func_op_new_module = MLIR.IR.@dispose sym_table = MLIR.IR.SymbolTable(mod_copied) begin
-            MLIR.IR.lookup(sym_table, fnname)
-        end
-
-        result_attrs = MLIR.IR.getattr(func_op_new_module, "res_attrs")
-        if result_attrs !== nothing
-            result_shardings = Vector{Union{Sharding.NamedSharding,Sharding.Replicated}}(
-                undef, length(result_attrs)
-            )
-            for i in 1:length(result_attrs)
-                result_shardings[i] = Sharding.sdy_sharding_to_reactant_sharding(
-                    result_attrs[i - 1], mlir_fn_res.global_device_ids, mod_copied
-                )
-            end
-        else
-            result_shardings = [Sharding.Replicated() for _ in 1:length(linear_results)]
-        end
-
-        if compile_options.shardy_passes === :none
-            use_shardy_partitioner = true
-        elseif compile_options.shardy_passes === :post_sdy_propagation
-            use_shardy_partitioner = true
-            run_pass_pipeline!(
-                mod,
-                join(
-                    [
-                        "sdy-propagation-pipeline",
-                        "sdy-close-shardings",
-                        get_optimize_comms_passes(
-                            compile_options.optimize_communications
-                        )...,
-                        "func.func(sdy-reshard-to-collectives)",
-                    ],
-                    ",",
-                ),
-                "post_sdy_propagation",
-            )
-        elseif compile_options.shardy_passes isa ShardyPropagationOptions
-            run_pass_pipeline!(mod, compile_options.shardy_passes)
-            # sdy passes are run deep inside the XLA compiler. So the only way to respect
-            # the options is to export them to MHLO shardings
-            run_pass_pipeline!(
-                mod,
-                join(
-                    [
-                        "sdy-close-shardings",
-                        get_optimize_comms_passes(
-                            compile_options.optimize_communications
-                        )...,
-                        "xla-sdy-stablehlo-export-pipeline",
-                    ],
-                    ",",
-                ),
-                "sdy_export",
-            )
-        elseif compile_options.shardy_passes === :to_mhlo_shardings
-            run_pass_pipeline!(
-                mod,
-                join(
-                    [
-                        "sdy-propagation-pipeline",
-                        "sdy-close-shardings",
-                        get_optimize_comms_passes(
-                            compile_options.optimize_communications
-                        )...,
-                        "func.func(sdy-reshard-to-collectives)",
-                        "xla-sdy-stablehlo-export-pipeline",
-                    ],
-                    ",",
-                ),
-                "to_mhlo_shardings",
-            )
-        end
+    if compile_options.shardy_passes isa ShardyPropagationOptions
+        run_pass_pipeline!(mod_copied, compile_options.shardy_passes)
+        run_pass_pipeline!(mod_copied, "sdy-close-shardings", "sdy_close_shardings")
+    else
+        run_pass_pipeline!(
+            mod_copied,
+            join(["sdy-propagation-pipeline", "sdy-close-shardings"], ","),
+            "sdy_prop_capture_res_shardings",
+        )
     end
 
+    func_op_new_module = MLIR.IR.@dispose sym_table = MLIR.IR.SymbolTable(mod_copied) begin
+        MLIR.IR.lookup(sym_table, fnname)
+    end
+
+    result_attrs = MLIR.IR.getattr(func_op_new_module, "res_attrs")
+    if result_attrs !== nothing
+        result_shardings = Vector{Union{Sharding.NamedSharding,Sharding.Replicated}}(
+            undef, length(result_attrs)
+        )
+        for i in 1:length(result_attrs)
+            result_shardings[i] = Sharding.sdy_sharding_to_reactant_sharding(
+                result_attrs[i - 1], global_device_ids, mod_copied
+            )
+        end
+    else
+        result_shardings = [Sharding.Replicated() for _ in 1:length(linear_results)]
+    end
+
+    if compile_options.shardy_passes === :none
+        use_shardy_partitioner = true
+    elseif compile_options.shardy_passes === :post_sdy_propagation
+        use_shardy_partitioner = true
+        run_pass_pipeline!(
+            mod,
+            join(
+                [
+                    "sdy-propagation-pipeline",
+                    "sdy-close-shardings",
+                    get_optimize_comms_passes(
+                        compile_options.optimize_communications
+                    )...,
+                    "func.func(sdy-reshard-to-collectives)",
+                ],
+                ",",
+            ),
+            "post_sdy_propagation",
+        )
+    elseif compile_options.shardy_passes isa ShardyPropagationOptions
+        run_pass_pipeline!(mod, compile_options.shardy_passes)
+        # sdy passes are run deep inside the XLA compiler. So the only way to respect
+        # the options is to export them to MHLO shardings
+        run_pass_pipeline!(
+            mod,
+            join(
+                [
+                    "sdy-close-shardings",
+                    get_optimize_comms_passes(
+                        compile_options.optimize_communications
+                    )...,
+                    "xla-sdy-stablehlo-export-pipeline",
+                ],
+                ",",
+            ),
+            "sdy_export",
+        )
+    elseif compile_options.shardy_passes === :to_mhlo_shardings
+        run_pass_pipeline!(
+            mod,
+            join(
+                [
+                    "sdy-propagation-pipeline",
+                    "sdy-close-shardings",
+                    get_optimize_comms_passes(
+                        compile_options.optimize_communications
+                    )...,
+                    "func.func(sdy-reshard-to-collectives)",
+                    "xla-sdy-stablehlo-export-pipeline",
+                ],
+                ",",
+            ),
+            "to_mhlo_shardings",
+        )
+    end
+
+    return use_shardy_partitioner, result_shardings
+end
+
+function run_finalization_passes!(mod, compile_options::CompileOptions)
     if compile_options.optimization_passes !== :none
         run_pass_pipeline!(mod, "mark-func-memory-effects", "mark-func-memory-effects")
     end
@@ -1113,6 +1335,14 @@ Base.@nospecializeinfer function compile_mlir!(
         @assert compile_options.strip === :none
     end
 
+    return nothing
+end
+
+# Replaces the traced function by `main`, which doesn't return the arguments it leaves
+# unchanged.
+function rewrite_entry_function!(
+    mod, fnname::String, compiled_f, in_tys, linear_results, result_shardings
+)
     func_op = MLIR.IR.@dispose sym_table = MLIR.IR.SymbolTable(mod) begin
         MLIR.IR.lookup(sym_table, fnname)
     end
@@ -1182,12 +1412,31 @@ Base.@nospecializeinfer function compile_mlir!(
 
     MLIR.IR.dispose(compiled_f)
 
-    # Add a `donated` attr to the function arguments. This doesn't affect XLA, but lets us
-    # check which arguments were donated.
+    return (;
+        func3,
+        ret,
+        preserved_args,
+        linear_results2,
+        out_tys2,
+        result_shardings_after_masking,
+    )
+end
+
+# Add a `donated` attr to the function arguments. This doesn't affect XLA, but lets us
+# check which arguments were donated.
+function annotate_donated_args!(
+    func3,
+    linear_args,
+    linear_results2,
+    preserved_args,
+    in_tys,
+    out_tys2,
+    donated_args::Symbol,
+)
     preserved_args_idx = last.(preserved_args)
     donated_args_mask = Vector{Bool}(undef, length(linear_args))
     for (i, arg) in enumerate(linear_args)
-        if compile_options.donated_args == :auto
+        if donated_args == :auto
             if (i - 1) ∉ preserved_args_idx
                 donated_args_mask[i] = true
 
@@ -1208,64 +1457,44 @@ Base.@nospecializeinfer function compile_mlir!(
         end
     end
 
-    # drop certain operations from the module if using TPU or Trainium backend
-    if backend == "tpu" || backend == "neuron" || backend == "trainium"
-        for op in collect(MLIR.IR.body(mod))
-            if MLIR.IR.dialect(op) == :llvm
-                MLIR.IR.dispose(op)
-            end
+    return donated_args_mask
+end
+
+# drop certain operations from the module if using TPU or Trainium backend
+function drop_llvm_ops!(mod, backend::String)
+    backend == "tpu" || backend == "neuron" || backend == "trainium" || return nothing
+
+    for op in collect(MLIR.IR.body(mod))
+        if MLIR.IR.dialect(op) == :llvm
+            MLIR.IR.dispose(op)
         end
     end
 
-    if compile_options.assert_nonallocating
-        if length(linear_args) - length(preserved_args_idx) != length(nresults)
-            str = sprint() do io
-                Base.show(IOContext(io, :debug => true), func3)
-            end
-            throw(
-                AssertionError(
-                    """length(preserved_args_idx) = $(length(preserved_args_idx))
-             donated = length(linear_args) - length(preserved_args_idx) = $(length(linear_args) - length(preserved_args_idx))
-                    length(nresults) = $(length(nresults))
-                    linear_args = $linear_args
-                    linear_results = $linear_results
-                    $(join((MLIR.IR.argument(fnbody, i) for i in 1:length(in_tys)), ", "))
-                    preserved_args = $(preserved_args_idx)
-                    $str
-                    """,
-                ),
-            )
-        end
+    return nothing
+end
+
+function check_nonallocating(
+    func3, linear_args, linear_results, preserved_args, nresults::Int, in_tys
+)
+    preserved_args_idx = last.(preserved_args)
+    length(linear_args) - length(preserved_args_idx) == nresults && return nothing
+
+    fnbody = MLIR.IR.first_block(MLIR.IR.region(func3, 1))::MLIR.IR.Block
+    str = sprint() do io
+        Base.show(IOContext(io, :debug => true), func3)
     end
-
-    concrete_result = make_tracer(
-        OrderedIdDict(), traced_result, ("result",), TracedToConcrete; runtime
-    )
-
-    return Reactant.TracedUtils.CompiledMlirFnResult(
-        fnwrapped,
-        func3,
-        traced_result,
-        mlir_fn_res.result,
-        seen_args,
-        ret,
-        linear_args,
-        skipped_args,
-        in_tys,
-        linear_results2,
-        skipped_results,
-        mlir_fn_res.num_partitions,
-        mlir_fn_res.num_replicas,
-        mlir_fn_res.is_sharded,
-        preserved_args,
-        concrete_result,
-        mlir_fn_res.unique_meshes,
-        mlir_fn_res.mutated_args,
-        use_shardy_partitioner,
-        result_shardings_after_masking,
-        mlir_fn_res.global_device_ids,
-        donated_args_mask,
-        Reactant.TracedUtils.is_pure(func3),
+    throw(
+        AssertionError(
+            """length(preserved_args_idx) = $(length(preserved_args_idx))
+     donated = length(linear_args) - length(preserved_args_idx) = $(length(linear_args) - length(preserved_args_idx))
+            length(nresults) = $(nresults)
+            linear_args = $linear_args
+            linear_results = $linear_results
+            $(join((MLIR.IR.argument(fnbody, i) for i in 1:length(in_tys)), ", "))
+            preserved_args = $(preserved_args_idx)
+            $str
+            """,
+        ),
     )
 end
 
