@@ -161,6 +161,247 @@ function __default_init(T::Type{<:Reactant.ReactantFloat8}, op::F) where {F}
     return Reactant.promote_to(TracedRNumber{T}, __default_init(Float16, op))
 end
 
+struct _MaterializeSliceResult{F}
+    f::F
+end
+
+function (m::_MaterializeSliceResult)(x)
+    res = m.f(x)
+    if res isa TracedRNumber || res isa TracedRArray
+        return res
+    elseif res isa AnyTracedRArray
+        return materialize_traced_array(res)
+    elseif res isa Reactant.ReactantPrimitive
+        return Reactant.promote_to(TracedRNumber, res)
+    elseif res isa AbstractArray{<:Reactant.ReactantPrimitive}
+        return TracedUtils.promote_to(TracedRArray, res)
+    end
+    return res
+end
+
+function _elementwise_array_reduction_op(op)
+    if op === Base.:+ || op === Base.add_sum
+        return op
+    elseif op isa Base.Broadcast.BroadcastFunction
+        sf = op.f
+        if (
+            sf === Base.:+ ||
+            sf === Base.add_sum ||
+            sf === Base.:* ||
+            sf === Base.mul_prod ||
+            sf === Base.min ||
+            sf === Base.max ||
+            sf === Base.:& ||
+            sf === Base.:| ||
+            sf === Base.FastMath.add_fast ||
+            sf === Base.FastMath.mul_fast ||
+            sf === Base.FastMath.min_fast ||
+            sf === Base.FastMath.max_fast
+        )
+            return sf
+        end
+    end
+    return nothing
+end
+
+function _normalize_container_dims(dims, M::Int)
+    raw = if dims isa Integer
+        Int64[dims]
+    elseif dims isa Vector{Int64}
+        dims
+    else
+        collect(Int64, dims)
+    end
+    return sort!(unique(Int64[d for d in raw if 1 <= d <= M]))
+end
+
+function _unrolled_reduce(@nospecialize(op), arr; dims=:, init=Base._InitialValue())
+    wrapped_op = Reactant.CallWithReactant(op)
+    if dims isa Colon
+        return foldl(wrapped_op, arr; init)
+    end
+    @assert arr isa AbstractArray "dims not supported for mapreduce currently."
+    M = ndims(arr)
+    reduce_dims = _normalize_container_dims(dims, M)
+    out_shape = ntuple(d -> d in reduce_dims ? 1 : size(arr, d), M)
+    return [
+        let idx = ntuple(d -> d in reduce_dims ? Colon() : I[d], M)
+            foldl(wrapped_op, view(arr, idx...); init)
+        end for I in CartesianIndices(out_shape)
+    ]
+end
+
+function _try_batch_map_slices(
+    @nospecialize(f), px_perm::TracedRArray{T,N}, batch_shape::Vector{Int64}
+) where {T,N}
+    B = length(batch_shape)
+    slice_shape = Int64[size(px_perm, i) for i in (B + 1):N]
+
+    if f === identity
+        return px_perm, false, slice_shape
+    end
+
+    if B == 0
+        res = Reactant.call_with_reactant(_MaterializeSliceResult(f), px_perm)
+        if res isa TracedRNumber
+            arr = TracedRArray{unwrapped_eltype(res),0}((), get_mlir_data(res), ())
+            return arr, true, Int64[]
+        elseif res isa TracedRArray
+            return res, false, collect(Int64, size(res))
+        end
+        return nothing
+    end
+
+    wrapped_f = _MaterializeSliceResult(f)
+    sample_input = @opcall fill(zero(unwrapped_eltype(px_perm)), slice_shape)
+    argprefix = gensym("batcharg")
+    mlir_fn_res = Reactant.TracedUtils.make_mlir_fn(
+        wrapped_f,
+        (sample_input,),
+        (),
+        "unbatched_" * string(f),
+        false;
+        args_in_result=:result,
+        do_transpose=false,
+        argprefix,
+    )
+
+    if (
+        length(mlir_fn_res.linear_results) != 1 ||
+        !isempty(mlir_fn_res.mutated_args) ||
+        !(mlir_fn_res.result isa TracedRNumber || mlir_fn_res.result isa TracedRArray)
+    )
+        return nothing
+    end
+
+    func = mlir_fn_res.f
+    @assert MLIR.IR.nregions(func) == 1
+
+    if mlir_fn_res.fnwrapped
+        final_inputs = TracedRArray[]
+        seenargs = Reactant.OrderedIdDict()
+        Reactant.make_tracer(
+            seenargs, wrapped_f, (argprefix, 1), Reactant.TracedSetPath; toscalar=false
+        )
+        for (_, v) in seenargs
+            v isa Reactant.TracedType || continue
+            bcasted_arg = @opcall broadcast_in_dim(
+                v,
+                collect(Int64, (B + 1):(ndims(v) + B)),
+                vcat(batch_shape, collect(Int64, size(v))),
+            )
+            push!(final_inputs, bcasted_arg)
+        end
+        push!(final_inputs, px_perm)
+    else
+        final_inputs = TracedRArray[px_perm]
+    end
+
+    res_val = only(mlir_fn_res.linear_results)
+    res_is_scalar = mlir_fn_res.result isa TracedRNumber
+    out_slice_shape = res_is_scalar ? Int64[] : collect(Int64, size(res_val))
+    output_types = MLIR.IR.Type[
+        MLIR.IR.TensorType(
+            vcat(batch_shape, out_slice_shape),
+            MLIR.IR.Type(unwrapped_eltype(res_val)),
+        ),
+    ]
+
+    mapped = only(@opcall batch(final_inputs, output_types, batch_shape; fn=func))
+    return mapped, res_is_scalar, out_slice_shape
+end
+
+function overloaded_mapreduce(
+    @nospecialize(f),
+    @nospecialize(op),
+    @nospecialize(A::Slices);
+    dims=:,
+    init=Base._InitialValue(),
+)
+    px = parent(A)
+    px_traced = if px isa AnyTracedRArray
+        materialize_traced_array(px)
+    elseif px isa AbstractArray{<:Reactant.ReactantPrimitive}
+        TracedUtils.promote_to(TracedRArray, px)
+    else
+        nothing
+    end
+
+    if px_traced !== nothing
+        N = ndims(px_traced)
+        M = ndims(A)
+        container_shape = collect(Int64, size(A))
+
+        batch_parent_dims = Int64[]
+        for k in 1:M
+            idx = findfirst(isequal(k), A.slicemap)
+            idx !== nothing && push!(batch_parent_dims, idx)
+        end
+        slice_dims = Int64[i for i in 1:N if A.slicemap[i] isa Colon]
+
+        perm = vcat(batch_parent_dims, slice_dims)
+        px_perm = perm == 1:N ? px_traced : @opcall(transpose(px_traced, perm))
+        batch_shape = Int64[size(px_traced, d) for d in batch_parent_dims]
+
+        batched = _try_batch_map_slices(f, px_perm, batch_shape)
+        if batched !== nothing
+            mapped, res_is_scalar, out_slice_shape = batched
+            # Insert drop=false singleton container dims so the leading M dims equal
+            # size(A).
+            if length(batch_shape) != M
+                mapped = reshape(mapped, container_shape..., out_slice_shape...)
+            end
+
+            if res_is_scalar
+                if dims isa Colon
+                    return overloaded_mapreduce(identity, op, mapped; dims=:, init)
+                end
+                reduce_dims = _normalize_container_dims(dims, M)
+                return overloaded_mapreduce(identity, op, mapped; dims=reduce_dims, init)
+            end
+
+            # Elementwise StableHLO reduction over container dims is only valid when `op`
+            # acts elementwise on arrays of the slice result shape.
+            scalar_op = _elementwise_array_reduction_op(op)
+            has_init = !(init isa Base._InitialValue || init === nothing)
+            init_compatible = (
+                !has_init ||
+                (init isa AbstractArray && size(init) == Tuple(out_slice_shape))
+            )
+
+            if scalar_op !== nothing && init_compatible
+                reduce_dims = if dims isa Colon
+                    collect(Int64, 1:M)
+                else
+                    _normalize_container_dims(dims, M)
+                end
+                reduce_init = if has_init
+                    U = M - length(reduce_dims)
+                    reshape(init, ntuple(_ -> 1, U)..., size(init)...)
+                else
+                    init
+                end
+                reduced = overloaded_mapreduce(
+                    identity, scalar_op, mapped; dims=reduce_dims, init=reduce_init
+                )
+                if dims isa Colon
+                    return M == 0 ? reduced : dropdims(reduced; dims=Tuple(1:M))
+                else
+                    return eachslice(reduced; dims=Tuple(1:M), drop=true)
+                end
+            end
+
+            # Non-elementwise array reduction (e.g. matrix `*`, `hcat`, `vcat`, custom `op`):
+            # `f` was applied in batched form; fold `op` across the slice container.
+            slices_arr = eachslice(mapped; dims=Tuple(1:M), drop=true)
+            return _unrolled_reduce(op, slices_arr; dims, init)
+        end
+    end
+
+    mapped_arr = _maybe_reshape(unrolled_map(f, A), A)
+    return _unrolled_reduce(op, mapped_arr; dims, init)
+end
+
 function overloaded_mapreduce(
     @nospecialize(f), @nospecialize(op), @nospecialize(A); dims=:, init=Base._InitialValue()
 )
@@ -168,8 +409,7 @@ function overloaded_mapreduce(
     # This means we are unable to use the optimized dispatches. For now we will
     # unroll the mapreduce.
     if typeof(res) == typeof(A)
-        @assert dims isa Colon "dims not supported for mapreduce currently."
-        return foldl(op, res; init)
+        return _unrolled_reduce(op, res; dims, init)
     end
 
     return re(overloaded_mapreduce(identity, op, res; dims=updated_dims, init))
@@ -1282,17 +1522,6 @@ abstract type AbstractUnwrappedBroadcastRestoreFunction end
 struct __Identity <: AbstractUnwrappedBroadcastRestoreFunction end
 (::__Identity)(x) = x
 
-struct __EachSlice{D} <: AbstractUnwrappedBroadcastRestoreFunction
-    dims::D
-    drop::Bool
-end
-(s::__EachSlice{D})(x) where {D} = eachslice(x; dims=s.dims, drop=s.drop)
-
-struct __DropDims{D} <: AbstractUnwrappedBroadcastRestoreFunction
-    dims::D
-end
-(s::__DropDims{D})(x) where {D} = dropdims(x; dims=s.dims)
-
 function unwrapped_broadcast(f::F, x::Base.Iterators.Zip, original_dims) where {F}
     min_length = Reactant.call_with_native(minimum, length, x.is)
     itrs = [length(itr) > min_length ? itr[1:min_length] : itr for itr in x.is]
@@ -1315,44 +1544,6 @@ function unwrapped_broadcast(f::F, x::Base.Iterators.Enumerate, original_dims) w
         unrolled_map(f, x)
     end
     return result, original_dims, __Identity()
-end
-
-function unwrapped_broadcast(f::F, x::Slices, original_dims) where {F}
-    px = parent(x)
-    if ndims(x) != ndims(px) # drop=true
-        ordering, mapslices_dims = (), ()
-        for (i, s) in enumerate(x.slicemap)
-            s isa Colon && continue
-            ordering = (ordering..., s)
-            mapslices_dims = (mapslices_dims..., i)
-        end
-        mapslices_dims = Tuple(mapslices_dims[order] for order in ordering)
-
-        updated_dims = ()
-        if original_dims isa Colon
-            updated_dims = mapslices_dims
-            re = __DropDims(mapslices_dims)
-        else
-            for d in original_dims
-                idx = findfirst(isequal(d), x.slicemap)
-                @assert idx !== nothing "Expected dimension $d in $(x.slicemap)"
-                updated_dims = (updated_dims..., idx)
-            end
-            re = __EachSlice(mapslices_dims, true)
-        end
-
-        return mapslices(f, px; dims=mapslices_dims), updated_dims, re
-    else
-        mapslices_dims = Tuple(filter(i -> !(x.slicemap[i] isa Colon), 1:ndims(px)))
-        if original_dims isa Colon
-            updated_dims = mapslices_dims
-            re = __DropDims(mapslices_dims)
-        else
-            updated_dims = Tuple(d for d in original_dims if d in mapslices_dims)
-            re = __EachSlice(mapslices_dims, false)
-        end
-        return mapslices(f, px; dims=mapslices_dims), updated_dims, re
-    end
 end
 
 function _maybe_reshape(x, x2::Base.Generator)

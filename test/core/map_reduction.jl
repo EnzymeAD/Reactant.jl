@@ -532,3 +532,192 @@ mapped_sub(xs...) = stack(map(-, xs...))
         end
     end
 end
+
+@testset "Slices mapreduce with f and non-elementwise op (#3971)" begin
+    A = [1.0 2.0 3.0; 4.0 5.0 6.0]
+    B = cat([1.0 2.0; 3.0 4.0], [0.0 1.0; 1.0 0.0]; dims=3)
+    C = reshape(Float64.(1:24), 2, 3, 4)
+    D = cat(B, 2.0 .* B; dims=4)
+    W = [1.0 2.0; 3.0 4.0; 5.0 6.0; 7.0 8.0]
+
+    A_ra = Reactant.to_rarray(A)
+    B_ra = Reactant.to_rarray(B)
+    C_ra = Reactant.to_rarray(C)
+    D_ra = Reactant.to_rarray(D)
+    W_ra = Reactant.to_rarray(W)
+
+    @testset "Scalar-valued f on Slices" begin
+        columnmax(X) = sum(maximum, eachcol(X))
+        @test @jit(columnmax(A_ra)) ≈ columnmax(A)
+
+        rowmax(X) = sum(maximum, eachrow(X))
+        @test @jit(rowmax(A_ra)) ≈ rowmax(A)
+
+        colmax_d1(X) = sum(maximum, eachcol(X); dims=1)
+        @test Array(@jit(colmax_d1(A_ra))) ≈ colmax_d1(A)
+
+        colmax_init(X) = sum(maximum, eachcol(X); init=10.0)
+        @test @jit(colmax_init(A_ra)) ≈ colmax_init(A)
+
+        colmax_prod(X) = prod(maximum, eachcol(X))
+        @test @jit(colmax_prod(A_ra)) ≈ colmax_prod(A)
+
+        max_colsum(X) = maximum(sum, eachcol(X))
+        @test @jit(max_colsum(A_ra)) ≈ max_colsum(A)
+
+        for drop in (true, false)
+            f_all(X) = sum(maximum, eachslice(X; dims=(3, 1), drop=drop))
+            @test @jit(f_all(C_ra)) ≈ f_all(C)
+
+            dims_list = if drop
+                (1, 2, (1, 2), (2, 1))
+            else
+                (1, 2, 3, (1, 2), (1, 3), (3, 1))
+            end
+            for dims in dims_list
+                f_d(X) = sum(maximum, eachslice(X; dims=(3, 1), drop=drop); dims=dims)
+                @test Array(@jit(f_d(C_ra))) ≈ f_d(C)
+            end
+        end
+
+        f_any(X) = any(x -> all(>(3.0), x), eachcol(X))
+        @test @jit(f_any(A_ra)) == f_any(A)
+
+        f_all_pred(X) = all(x -> sum(x) > 0, eachrow(X))
+        @test @jit(f_all_pred(A_ra)) == f_all_pred(A)
+
+        f_bool_sum(X) = sum(x -> sum(x) > 5.0, eachcol(X))
+        @test @jit(f_bool_sum(A_ra)) == f_bool_sum(A)
+
+        f_len(X) = sum(length, eachcol(X))
+        @test @jit(f_len(A_ra)) == f_len(A)
+
+        f_dims_empty_false(X) = sum(maximum, eachslice(X; dims=(), drop=false))
+        @test @jit(f_dims_empty_false(A_ra)) ≈ f_dims_empty_false(A)
+
+        f_closure_arr(X, W_) = sum(col -> sum(W_ * col), eachcol(X))
+        @test @jit(f_closure_arr(A_ra, W_ra)) ≈ f_closure_arr(A, W)
+
+        f_closure_num(X, a) = sum(col -> maximum(col) + a, eachcol(X))
+        @test @jit(f_closure_num(A_ra, ConcreteRNumber(2.5))) ≈ f_closure_num(A, 2.5)
+
+        f_adj(X) = sum(maximum, eachcol(X'))
+        @test @jit(f_adj(A_ra)) ≈ f_adj(A)
+
+        f_view(X) = sum(maximum, eachcol(view(X, :, 1:2)))
+        @test @jit(f_view(A_ra)) ≈ f_view(A)
+
+        # Verify columnmax lowers to batched reductions rather than unrolling.
+        hlo = repr(@code_hlo columnmax(A_ra))
+        @test @filecheck begin
+            @check "stablehlo.reduce"
+            @check_same "stablehlo.maximum"
+            @check "stablehlo.reduce"
+            @check_same "stablehlo.add"
+            hlo
+        end
+    end
+
+    @testset "Non-elementwise and array-valued op on Slices" begin
+        matprod(X) = reduce(*, eachslice(X; dims=3))
+        @test Array(@jit(matprod(B_ra))) ≈ matprod(B)
+
+        matprod_prod(X) = prod(eachslice(X; dims=3))
+        @test Array(@jit(matprod_prod(B_ra))) ≈ matprod_prod(B)
+
+        init_mat = [2.0 0.0; 0.0 2.0]
+        matprod_init(X, I0) = reduce(*, eachslice(X; dims=3); init=I0)
+        @test Array(@jit(matprod_init(B_ra, Reactant.to_rarray(init_mat)))) ≈
+            matprod_init(B, init_mat)
+
+        f_elem_mul(X) = reduce(.*, eachslice(X; dims=3))
+        @test Array(@jit(f_elem_mul(B_ra))) ≈ f_elem_mul(B)
+
+        f_elem_add(X) = reduce(.+, eachslice(X; dims=3))
+        @test Array(@jit(f_elem_add(B_ra))) ≈ f_elem_add(B)
+
+        f_hcat(X) = reduce(hcat, eachcol(X))
+        @test Array(@jit(f_hcat(A_ra))) ≈ f_hcat(A)
+
+        f_vcat(X) = reduce(vcat, eachcol(X))
+        @test Array(@jit(f_vcat(A_ra))) ≈ f_vcat(A)
+
+        f_batched_matprod(X) = mapreduce(M -> M .+ 1.0, *, eachslice(X; dims=3))
+        @test Array(@jit(f_batched_matprod(B_ra))) ≈ f_batched_matprod(B)
+
+        f_outer(X) = mapreduce(x -> x * x', +, eachcol(X))
+        @test Array(@jit(f_outer(A_ra))) ≈ f_outer(A)
+
+        f_adj_sum(X) = mapreduce(x -> x', +, eachcol(X))
+        @test Array(@jit(f_adj_sum(A_ra))) ≈ Array(f_adj_sum(A))
+
+        f_matvec_sum(X, W_) = mapreduce(col -> W_ * col, +, eachcol(X))
+        @test Array(@jit(f_matvec_sum(A_ra, W_ra))) ≈ f_matvec_sum(A, W)
+
+        f_matprod_dims(X) = reduce(*, eachslice(X; dims=(3, 4)); dims=1)
+        res_jit = @jit(f_matprod_dims(D_ra))
+        res_cpu = f_matprod_dims(D)
+        @test size(res_jit) == size(res_cpu)
+        for (g, c) in zip(res_jit, res_cpu)
+            @test Array(g) ≈ c
+        end
+
+        f_sum_init(X, i0) = sum(eachcol(X); init=i0)
+        @test Array(@jit(f_sum_init(A_ra, Reactant.to_rarray([10.0, 20.0])))) ≈
+            f_sum_init(A, [10.0, 20.0])
+
+        f_sum_dims_init(X, i0) = sum(eachslice(X; dims=(3, 1)); dims=1, init=i0)
+        res_jit = @jit(f_sum_dims_init(C_ra, Reactant.to_rarray([10.0, 20.0, 30.0])))
+        res_cpu = f_sum_dims_init(C, [10.0, 20.0, 30.0])
+        @test size(res_jit) == size(res_cpu)
+        for (g, c) in zip(res_jit, res_cpu)
+            @test Array(g) ≈ c
+        end
+
+        f_tuple(X) = mapreduce(
+            x -> (minimum(x), maximum(x)),
+            (a, b) -> (min(a[1], b[1]), max(a[2], b[2])),
+            eachcol(X),
+        )
+        @test @jit(f_tuple(A_ra)) == f_tuple(A)
+    end
+
+    @testset "0D slices with permuted slicemap and stack" begin
+        f_perm_all(X) = sum(eachslice(X; dims=(2, 1)))
+        @test Array(@jit(f_perm_all(A_ra))) ≈ f_perm_all(A)
+
+        for dims in (1, 2)
+            f_perm_d(X) = sum(eachslice(X; dims=(2, 1)); dims=dims)
+            res_jit = @jit(f_perm_d(A_ra))
+            res_cpu = f_perm_d(A)
+            @test size(res_jit) == size(res_cpu)
+            for (g, c) in zip(res_jit, res_cpu)
+                @test only(g) ≈ only(c)
+            end
+        end
+
+        f_stack(X) = stack(eachcol(X))
+        @test Array(@jit(f_stack(A_ra))) ≈ f_stack(A)
+
+        E = zeros(2, 0)
+        E_ra = Reactant.to_rarray(E)
+        f_empty_scalar(X) = sum(maximum, eachcol(X); init=0.0)
+        @test @jit(f_empty_scalar(E_ra)) ≈ f_empty_scalar(E)
+
+        E2 = zeros(2, 2, 0)
+        E2_ra = Reactant.to_rarray(E2)
+        f_empty_mat(X) = reduce(*, eachslice(X; dims=3); init=[1.0 0.0; 0.0 1.0])
+        @test Array(@jit(f_empty_mat(E2_ra))) ≈ f_empty_mat(E2)
+    end
+
+    @testset "Autodiff" begin
+        columnmax(X) = sum(maximum, eachcol(X))
+        g_colmax = @jit Enzyme.gradient(Reverse, columnmax, A_ra)
+        @test Array(only(g_colmax)) ≈ [0.0 0.0 0.0; 1.0 1.0 1.0]
+
+        matprod_sum(X) = sum(reduce(*, eachslice(X; dims=3)))
+        g_matprod = @jit Enzyme.gradient(Reverse, matprod_sum, B_ra)
+        expected_gB = cat([1.0 1.0; 1.0 1.0], [4.0 4.0; 6.0 6.0]; dims=3)
+        @test Array(only(g_matprod)) ≈ expected_gB
+    end
+end
