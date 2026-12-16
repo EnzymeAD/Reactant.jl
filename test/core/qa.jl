@@ -105,6 +105,8 @@ end
         Reactant.DotGeneralAlgorithmPreset,
         Reactant.MLIR.Dialects,
         get_all_submodules(Reactant.MLIR.Dialects)...,
+        Reactant.MLIR.Passes,
+        get_all_submodules(Reactant.MLIR.Passes)...,
         get_all_submodules(Reactant.Proto)...,
         Reactant.XLA.OpShardingType,
         Reactant.Accelerators.TPU.TPUVersion,

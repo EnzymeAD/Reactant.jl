@@ -36,9 +36,11 @@ struct GeneratorInfo {
 
 extern generator_function emitOpTableDefs;
 extern generator_function emitTestTableDefs;
+extern generator_function emitPassDefs;
 
-static std::array<GeneratorInfo, 1> generators{{
+static std::array<GeneratorInfo, 2> generators{{
     {"jl-op-defs", emitOpTableDefs},
+    {"jl-pass-defs", emitPassDefs},
 }};
 
 generator_function *generator;

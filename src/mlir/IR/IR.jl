@@ -94,5 +94,6 @@ include("IntegerSet.jl")
 
 include("ExecutionEngine.jl")
 include("Pass.jl")
+include("PassManager.jl")
 
 end # module IR

@@ -49,6 +49,7 @@ end # module API
 
 include("IR/IR.jl")
 include("Dialects.jl")
+include("Passes.jl")
 include("Highlight.jl")
 
 end # module MLIR

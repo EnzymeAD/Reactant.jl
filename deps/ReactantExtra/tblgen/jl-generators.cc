@@ -24,6 +24,7 @@
 #include "mlir/TableGen/Format.h"
 #include "mlir/TableGen/Interfaces.h"
 #include "mlir/TableGen/Operator.h"
+#include "mlir/TableGen/Pass.h"
 #include "mlir/TableGen/Region.h"
 #include "mlir/TableGen/SideEffects.h"
 #include "mlir/TableGen/Trait.h"
@@ -87,9 +88,7 @@ static bool canInferType(const Operator &op) {
          hasFirstAttrDerivedResultTypes(op) || hasInferTypeInterface(op);
 }
 
-std::string formatDescription(mlir::tblgen::Operator op) {
-  std::string description;
-  description = op.getDescription().str();
+std::string formatDescription(std::string description) {
   size_t pos = 0;
   while (description[pos] == '\n')
     ++pos;
@@ -271,9 +270,9 @@ end
 
     std::string description = "";
     if (op.hasDescription()) {
-      description = "\"\"\"\n`" +
-                    escapeJuliaString(functionname, /*docstring=*/true) +
-                    "`\n" + formatDescription(op) + "\n\"\"\"";
+      description =
+          "\"\"\"\n`" + escapeJuliaString(functionname, /*docstring=*/true) +
+          "`\n" + formatDescription(op.getDescription().str()) + "\n\"\"\"";
     }
     bool inferrable = canInferType(op);
 
@@ -494,6 +493,90 @@ end
     os << llvm::formatv(moduleTemplate, modulecontents);
   } else {
     os << llvm::formatv(moduleTemplate, modulename, modulecontents);
+  }
+
+  return false;
+}
+
+bool emitPassDefs(const llvm::RecordKeeper &recordKeeper,
+                  llvm::raw_ostream &os) {
+  if (!disableModuleWrap && DialectName.empty())
+    llvm::PrintFatalError("--dialect-name is needed to name the Julia module");
+
+  // Julia types of the C++ option types; any other (e.g. an enum) is `Any`.
+  static const llvm::StringMap<llvm::StringRef> juliaTypes = {
+      {"bool", "Bool"},       {"int", "Cint"},         {"int32_t", "Int32"},
+      {"int64_t", "Int64"},   {"unsigned", "Cuint"},   {"uint32_t", "UInt32"},
+      {"uint64_t", "UInt64"}, {"size_t", "UInt64"},     {"float", "Float32"},
+      {"double", "Float64"},  {"std::string", "String"}};
+
+  // 0: struct name, 1: docstring, 2: fields, 3: pass argument
+  const char *passTemplate = R"(
+"""
+    {0}(; kwargs...)
+
+{1}
+"""
+@kwdef struct {0} <: Pass
+{2}end
+argument(::{0}) = "{3}"
+export {0}
+)";
+
+  std::string contents = "";
+  for (const auto *def :
+       recordKeeper.getAllDerivedDefinitionsIfDefined("PassBase")) {
+    mlir::tblgen::Pass pass(def);
+    std::string name = def->getName().str();
+    std::string argument = pass.getArgument().str();
+
+    std::string doc = "`" + escapeJuliaString(argument, true) + "`";
+    if (!pass.getSummary().empty())
+      doc += ": " + escapeJuliaString(pass.getSummary().str(), true);
+    if (!pass.getDescription().trim().empty())
+      doc += "\n\n" + formatDescription(pass.getDescription().str());
+    if (!pass.getOptions().empty())
+      doc += "\n\n# Options";
+
+    // Options default to `nothing`, which leaves them out of the textual pass
+    // pipeline so that the pass picks its own default.
+    std::string fields = "";
+    std::string optionpairs = "";
+    for (const auto &opt : pass.getOptions()) {
+      std::string field = sanitizeName(opt.getArgument().str());
+      std::string type = juliaTypes.lookup(opt.getType().trim()).str();
+      if (type.empty())
+        type = "Any";
+      if (opt.isListOption())
+        type = "Vector{" + type + "}";
+
+      fields += "    " + field + "::Union{Nothing," + type + "} = nothing\n";
+      optionpairs += "\"" + escapeJuliaString(opt.getArgument().str()) +
+                     "\" => pass." + field + ", ";
+      doc += "\n- `" + field + "::" + type;
+      if (auto defaultValue = opt.getDefaultValue())
+        doc += "=" + escapeJuliaString(defaultValue->str(), true);
+      doc += "`: " + escapeJuliaString(opt.getDescription().str(), true);
+    }
+
+    contents += llvm::formatv(passTemplate, name, doc, fields,
+                              escapeJuliaString(argument));
+    // a trailing comma keeps a single option a tuple
+    if (!optionpairs.empty())
+      contents += llvm::formatv("options(pass::{0}) = ({1})\n", name,
+                                llvm::StringRef(optionpairs).drop_back());
+  }
+
+  if (disableModuleWrap) {
+    os << contents;
+  } else {
+    os << llvm::formatv(R"(module {0}
+import ...IR: Pass, argument, options
+{1}
+end # {0}
+export {0}
+)",
+                        DialectName.getValue(), contents);
   }
 
   return false;

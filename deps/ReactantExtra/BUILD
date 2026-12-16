@@ -1604,6 +1604,261 @@ gentbl_cc_library(
     ],
 )
 
+gentbl_cc_library(
+    name = "TransformsPassesJLIncGen",
+    tbl_outs = [
+        (
+            [
+                "--generator=jl-pass-defs",
+                "--disable-module-wrap=1",
+            ],
+            "Passes/Transforms.jl",
+        ),
+    ],
+    tblgen = "//:mlir-jl-tblgen",
+    td_file = "@llvm-project//mlir:include/mlir/Transforms/Passes.td",
+    deps = [
+        "@llvm-project//mlir:PassBaseTdFiles",
+        "@llvm-project//mlir:RewritePassBaseTdFiles",
+    ],
+)
+
+gentbl_cc_library(
+    name = "EnzymePassesJLIncGen",
+    tbl_outs = [
+        (
+            [
+                "--generator=jl-pass-defs",
+                "--disable-module-wrap=1",
+            ],
+            "Passes/Enzyme.jl",
+        ),
+    ],
+    tblgen = "//:mlir-jl-tblgen",
+    td_file = "@enzyme//:Enzyme/MLIR/Passes/Passes.td",
+    deps = [
+        "@enzyme//:EnzymePassesTdFiles",
+    ],
+)
+
+gentbl_cc_library(
+    name = "EnzymeXLAPassesJLIncGen",
+    tbl_outs = [
+        (
+            [
+                "--generator=jl-pass-defs",
+                "--disable-module-wrap=1",
+            ],
+            "Passes/EnzymeXLA.jl",
+        ),
+    ],
+    tblgen = "//:mlir-jl-tblgen",
+    td_file = "@enzyme_ad//src/enzyme_ad/jax:Passes/Passes.td",
+    deps = [
+        "@enzyme_ad//src/enzyme_ad/jax:EnzymeXLAPassesTdFiles",
+    ],
+)
+
+gentbl_cc_library(
+    name = "CommPassesJLIncGen",
+    tbl_outs = [
+        (
+            [
+                "--generator=jl-pass-defs",
+                "--disable-module-wrap=1",
+            ],
+            "Passes/Comm.jl",
+        ),
+    ],
+    tblgen = "//:mlir-jl-tblgen",
+    td_file = "@enzyme_ad//src/enzyme_ad/jax:Passes/Comm/Passes.td",
+    deps = [
+        "@enzyme_ad//src/enzyme_ad/jax:CommPassesTdFiles",
+    ],
+)
+
+gentbl_cc_library(
+    name = "ConversionPassesJLIncGen",
+    tbl_outs = [
+        (
+            [
+                "--generator=jl-pass-defs",
+                "--disable-module-wrap=1",
+            ],
+            "Passes/Conversion.jl",
+        ),
+    ],
+    tblgen = "//:mlir-jl-tblgen",
+    td_file = "@llvm-project//mlir:include/mlir/Conversion/Passes.td",
+    deps = [
+        "@llvm-project//mlir:PassBaseTdFiles",
+        "@llvm-project//mlir:VectorTransformsTdFiles",
+    ],
+)
+
+gentbl_cc_library(
+    name = "AffinePassesJLIncGen",
+    tbl_outs = [
+        (
+            [
+                "--generator=jl-pass-defs",
+                "--disable-module-wrap=1",
+            ],
+            "Passes/Affine.jl",
+        ),
+    ],
+    tblgen = "//:mlir-jl-tblgen",
+    td_file = "@llvm-project//mlir:include/mlir/Dialect/Affine/Transforms/Passes.td",
+    deps = [
+        "@llvm-project//mlir:PassBaseTdFiles",
+    ],
+)
+
+gentbl_cc_library(
+    name = "GPUPassesJLIncGen",
+    tbl_outs = [
+        (
+            [
+                "--generator=jl-pass-defs",
+                "--disable-module-wrap=1",
+            ],
+            "Passes/GPU.jl",
+        ),
+    ],
+    tblgen = "//:mlir-jl-tblgen",
+    td_file = "@llvm-project//mlir:include/mlir/Dialect/GPU/Transforms/Passes.td",
+    deps = [
+        "@llvm-project//mlir:PassBaseTdFiles",
+    ],
+)
+
+gentbl_cc_library(
+    name = "GPUNVVMPassesJLIncGen",
+    tbl_outs = [
+        (
+            [
+                "--generator=jl-pass-defs",
+                "--disable-module-wrap=1",
+            ],
+            "Passes/GPUNVVM.jl",
+        ),
+    ],
+    tblgen = "//:mlir-jl-tblgen",
+    td_file = "@llvm-project//mlir:include/mlir/Dialect/GPU/Transforms/NVVM/Passes.td",
+    deps = [
+        "@llvm-project//mlir:PassBaseTdFiles",
+    ],
+)
+
+gentbl_cc_library(
+    name = "GPUROCDLPassesJLIncGen",
+    tbl_outs = [
+        (
+            [
+                "--generator=jl-pass-defs",
+                "--disable-module-wrap=1",
+            ],
+            "Passes/GPUROCDL.jl",
+        ),
+    ],
+    tblgen = "//:mlir-jl-tblgen",
+    td_file = "@llvm-project//mlir:include/mlir/Dialect/GPU/Transforms/ROCDL/Passes.td",
+    deps = [
+        "@llvm-project//mlir:PassBaseTdFiles",
+    ],
+)
+
+gentbl_cc_library(
+    name = "TransformPassesJLIncGen",
+    tbl_outs = [
+        (
+            [
+                "--generator=jl-pass-defs",
+                "--disable-module-wrap=1",
+            ],
+            "Passes/Transform.jl",
+        ),
+    ],
+    tblgen = "//:mlir-jl-tblgen",
+    td_file = "@llvm-project//mlir:include/mlir/Dialect/Transform/Transforms/Passes.td",
+    deps = [
+        "@llvm-project//mlir:TransformDialectTransformsTdFiles",
+    ],
+)
+
+gentbl_cc_library(
+    name = "MhloPassesJLIncGen",
+    tbl_outs = [
+        (
+            [
+                "--generator=jl-pass-defs",
+                "--disable-module-wrap=1",
+            ],
+            "Passes/Mhlo.jl",
+        ),
+    ],
+    tblgen = "//:mlir-jl-tblgen",
+    td_file = "@xla//xla/mlir_hlo:mhlo/transforms/mhlo_passes.td",
+    deps = [
+        "@llvm-project//mlir:PassBaseTdFiles",
+    ],
+)
+
+# wrapped in a module: some pass names clash with those of mhlo and stablehlo
+gentbl_cc_library(
+    name = "StablehloExtPassesJLIncGen",
+    tbl_outs = [
+        (
+            [
+                "--generator=jl-pass-defs",
+                "--dialect-name=StablehloExt",
+            ],
+            "Passes/StablehloExt.jl",
+        ),
+    ],
+    tblgen = "//:mlir-jl-tblgen",
+    td_file = "@xla//xla/mlir_hlo:stablehlo_ext/transforms/passes.td",
+    deps = [
+        "@llvm-project//mlir:PassBaseTdFiles",
+    ],
+)
+
+gentbl_cc_library(
+    name = "StablehloPassesJLIncGen",
+    tbl_outs = [
+        (
+            [
+                "--generator=jl-pass-defs",
+                "--disable-module-wrap=1",
+            ],
+            "Passes/Stablehlo.jl",
+        ),
+    ],
+    tblgen = "//:mlir-jl-tblgen",
+    td_file = "@stablehlo//:stablehlo/transforms/Passes.td",
+    deps = [
+        "@llvm-project//mlir:PassBaseTdFiles",
+    ],
+)
+
+gentbl_cc_library(
+    name = "SdyExportPassesJLIncGen",
+    tbl_outs = [
+        (
+            [
+                "--generator=jl-pass-defs",
+                "--disable-module-wrap=1",
+            ],
+            "Passes/SdyExport.jl",
+        ),
+    ],
+    tblgen = "//:mlir-jl-tblgen",
+    td_file = "@shardy//shardy/dialect/sdy/transforms/export:passes.td",
+    deps = [
+        "@shardy//shardy/dialect/sdy/transforms/export:passes_td_files",
+    ],
+)
+
 genrule(
     name = "libMLIR_h.jl",
     srcs = [
