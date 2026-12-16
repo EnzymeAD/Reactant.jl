@@ -23,7 +23,7 @@ end
 Create a new top-level PassManager.
 """
 function PassManager(; context::Context=current_context())
-    return mark_alloc(PassManager(API.mlirPassManagerCreate(context)))
+    return PassManager(mark_alloc(API.mlirPassManagerCreate(context)))
 end
 
 """
@@ -32,14 +32,10 @@ end
 Create a new top-level PassManager anchored on `anchorOp`.
 """
 function PassManager(anchor_op::Operation; context::Context=current_context())
-    return mark_alloc(PassManager(API.mlirPassManagerCreateOnOperation(context, anchor_op)))
+    return PassManager(mark_alloc(API.mlirPassManagerCreateOnOperation(context, anchor_op)))
 end
 
-function dispose(pass::PassManager)
-    mark_dispose(API.mlirPassManagerDestroy, pass)
-    # the allocator of the type IDs of external passes
-    return dispose(pass.allocator)
-end
+dispose(pass::PassManager) = mark_dispose(API.mlirPassManagerDestroy, pass)
 
 Base.cconvert(::Core.Type{API.MlirPassManager}, pass::PassManager) = pass
 function Base.unsafe_convert(::Core.Type{API.MlirPassManager}, pass::PassManager)

@@ -69,9 +69,9 @@ end
     ref::API.MlirDialectRegistry
 end
 
-DialectRegistry() = mark_alloc(DialectRegistry(API.mlirDialectRegistryCreate()))
+DialectRegistry() = DialectRegistry(mark_alloc(API.mlirDialectRegistryCreate()))
 
-dispose(registry::DialectRegistry) = mark_dispose(API.mlirDialectRegistryDestroy, registry)
+dispose(registry::DialectRegistry) = API.mlirDialectRegistryDestroy(registry.ref)
 
 Base.cconvert(::Core.Type{API.MlirDialectRegistry}, registry::DialectRegistry) = registry
 function Base.unsafe_convert(
