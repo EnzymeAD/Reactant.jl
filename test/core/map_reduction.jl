@@ -40,6 +40,23 @@ end
     @test empty_sum() == @jit(empty_sum())
 end
 
+@testset "0D TracedRArray mapreduce" begin
+    x = fill(3.0)
+    x_ra = Reactant.to_rarray(x)
+    @test @jit(sum(x_ra)) ≈ sum(x)
+    @test @jit(sum(abs2, x_ra)) ≈ sum(abs2, x)
+    @test @jit(sum(x_ra; init=2.0)) ≈ sum(x; init=2.0)
+    @test Array(@jit(sum(x_ra; dims=()))) ≈ sum(x; dims=())
+    @test @jit(prod(x_ra)) ≈ prod(x)
+    @test @jit(maximum(x_ra)) ≈ maximum(x)
+
+    b = fill(true)
+    b_ra = Reactant.to_rarray(b)
+    b_res = @jit(sum(b_ra))
+    @test b_res == sum(b)
+    @test Reactant.unwrapped_eltype(b_res) === Int64
+end
+
 sumexp(x) = sum(exp, x)
 
 sum_compare(x) = sum(x) > 0

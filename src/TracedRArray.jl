@@ -223,9 +223,17 @@ function overloaded_mapreduce(
     # predicate in `sum(x -> x == 1, a)` returns `Bool` whatever `A` was converted to.
     # Reducing in the narrow type is silently wrong: `stablehlo.add` over `i1` is a logical
     # `or`, and small integers wrap.
-    reduce_input = materialize_traced_array(TracedUtils.elem_apply(f, A))
-    if unwrapped_eltype(reduce_input) != op_in_T
-        reduce_input = op_in_T.(reduce_input)
+    reduce_input = TracedUtils.elem_apply(f, A)
+    if reduce_input isa TracedRNumber
+        if unwrapped_eltype(reduce_input) != op_in_T
+            reduce_input = Reactant.promote_to(TracedRNumber{op_in_T}, reduce_input)
+        end
+        reduce_input = TracedRArray{op_in_T,0}((), get_mlir_data(reduce_input), ())
+    else
+        reduce_input = materialize_traced_array(reduce_input)
+        if unwrapped_eltype(reduce_input) != op_in_T
+            reduce_input = op_in_T.(reduce_input)
+        end
     end
 
     res_noinit = @opcall reduce(reduce_input, reduce_init, normalized_dims, op)
