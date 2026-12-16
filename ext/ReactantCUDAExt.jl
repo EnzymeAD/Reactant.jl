@@ -885,8 +885,9 @@ function compile(job)
                         isdefined(GPUCompiler, pass) || continue
                         LLVM.register!(pb, getfield(GPUCompiler, pass)(job))
                     end
-                    if isdefined(GPUCompiler, :AnnotateThrowBranchesPass)
-                        LLVM.register!(pb, GPUCompiler.AnnotateThrowBranchesPass())
+                    for pass in (:AnnotateThrowBranchesPass, :DemoteTagLoadsPass)
+                        isdefined(GPUCompiler, pass) || continue
+                        LLVM.register!(pb, getfield(GPUCompiler, pass)())
                     end
 
                     LLVM.add!(pb, LLVM.ModulePassManager()) do mpm
