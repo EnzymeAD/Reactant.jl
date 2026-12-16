@@ -59,9 +59,15 @@ function get_hardware_id(xla_device::Reactant.XLA.AbstractDevice)
     return hardware_id
 end
 
-function set_nccl_device!(ordinal::Integer)
+function set_cuda_device(ordinal::Integer)
     status = MLIR.API.ReactantCudaSetDevice(ordinal)
     status == 0 || error("cudaSetDevice($ordinal) failed with CUDA status $status")
+    return nothing
+end
+
+function set_hip_device(ordinal::Integer)
+    status = MLIR.API.ReactantHipSetDevice(ordinal)
+    status == 0 || error("hipSetDevice($ordinal) failed with HIP status $status")
     return nothing
 end
 
@@ -86,8 +92,17 @@ function Reactant.initialize_nccl_comm!(comm::MPI.Comm)
 
     client = Reactant.XLA.client("gpu")
     xla_devices = Reactant.XLA.addressable_devices(client)
+
     # NCCL requires exactly one device per MPI rank
-    set_nccl_device!(get_hardware_id(only(xla_devices)))
+    platform = Reactant.XLA.platform_name(client)
+    device_id = get_hardware_id(only(xla_devices))
+    if platform == "cuda"
+        set_cuda_device(device_id)
+    elseif platform == "rocm"
+        set_hip_device(device_id)
+    else
+        error("NCCL is not supported on platform $platform")
+    end
 
     rank = MPI.Comm_rank(comm)
     nranks = MPI.Comm_size(comm)
