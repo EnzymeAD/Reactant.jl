@@ -749,3 +749,34 @@ _cwr_inv_f(x::Real) = x * 10
     @test Float64(@jit call_inv(p)) ≈ 4.0
     @test Float64(@jit _outer_va(p, q, p)) ≈ 7.5
 end
+
+@testset "Non-ASCII function names and MLIR dump mode truncation (#3973)" begin
+    double(x) = 2 .* x
+    gradxθsquared(x) = sum(x .^ 2)
+    θθθθθθθθθθθ(x) = sum(x)
+
+    x = Reactant.to_rarray(ones(4))
+    @test Float64(@jit (sum ∘ double)(x)) ≈ 8.0
+    @test Float64(@jit gradxθsquared(x)) ≈ 4.0
+    @test Float64(@jit θθθθθθθθθθθ(x)) ≈ 4.0
+
+    mod = @code_hlo (sum ∘ double)(x)
+    @test occursin("reactant_", string(mod))
+
+    dir_old = Reactant.MLIR.IR.DUMP_MLIR_DIR[]
+    mktempdir() do dir
+        Reactant.MLIR.IR.DUMP_MLIR_DIR[] = dir
+        ctx = Reactant.MLIR.IR.Context()
+        Reactant.MLIR.IR.activate(ctx)
+        try
+            m = Reactant.MLIR.IR.Module(Reactant.MLIR.IR.Location())
+            Reactant.MLIR.IR.dump_mlir(m, nothing, "α"^101)
+            files = readdir(dir)
+            @test length(files) == 1
+            @test endswith(only(files), "_" * ("α"^100) * ".mlir")
+        finally
+            Reactant.MLIR.IR.deactivate(ctx)
+            Reactant.MLIR.IR.DUMP_MLIR_DIR[] = dir_old
+        end
+    end
+end
