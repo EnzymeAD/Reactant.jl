@@ -271,11 +271,10 @@ function Base.mapreducedim!(
     return R
 end
 
-function _fill_elementwise!(A::AbstractArray, x)
-    T = eltype(A)
-    xT = x isa T ? x : convert(T, x)::T
+function _fill_traced_elementwise!(A::AbstractArray{TracedRNumber{T}}, x) where {T}
+    xT = Reactant.promote_to(TracedRNumber{T}, x)
     for i in eachindex(A)
-        @inbounds A[i] = xT isa TracedRNumber ? copy(xT) : xT
+        @inbounds A[i] = copy(xT)
     end
     return A
 end
@@ -286,7 +285,7 @@ function Base.fill!(A::AnyTracedRArray{T,N}, x) where {T,N}
         set_mlir_data!(A, get_mlir_data(bcast))
         return A
     end
-    return _fill_elementwise!(A, x)
+    return _fill_traced_elementwise!(A, x)
 end
 
 function Base.fill!(A::AnyTracedRArray{T,N}, x::TracedRNumber{T2}) where {T,N,T2}
@@ -297,19 +296,25 @@ function Base.fill!(A::AnyTracedRArray{T,N}, x::TracedRNumber{T2}) where {T,N,T2
         set_mlir_data!(A, get_mlir_data(bcast))
         return A
     end
-    return _fill_elementwise!(A, x)
+    return _fill_traced_elementwise!(A, x)
 end
 
 function Base.fill!(A::Array{TracedRNumber{T},N}, x) where {T,N}
-    return _fill_elementwise!(A, x)
+    return _fill_traced_elementwise!(A, x)
 end
 
 function Base.fill!(A::Array{TracedRNumber{T},N}, x::TracedRNumber{T2}) where {T,N,T2}
-    return _fill_elementwise!(A, x)
+    return _fill_traced_elementwise!(A, x)
 end
 
 function Base.fill!(A::Array{T,N}, x::TracedRNumber{T2}) where {T,N,T2}
-    return _fill_elementwise!(A, x)
+    if x isa T
+        for i in eachindex(A)
+            @inbounds A[i] = copy(x)
+        end
+        return A
+    end
+    throw(MethodError(fill!, (A, x)))
 end
 
 struct AbstractReactantArrayStyle{N} <: AbstractArrayStyle{N} end

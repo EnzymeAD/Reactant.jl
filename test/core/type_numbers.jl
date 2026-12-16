@@ -362,13 +362,19 @@ end
             (ConcreteRNumber(3.0), ConcreteRNumber(3.0))
     end
 
-    # Concrete host Array{Float64} still throws MethodError
+    # Concrete host Array{Float64} intentionally throws MethodError(fill!, ...)
     function fill_concrete_fail(t)
         v = Vector{Float64}(undef, 3)
         fill!(v, t)
         return v[1]
     end
-    @test_throws MethodError @jit(fill_concrete_fail(ConcreteRNumber(1.0)))
+    err = try
+        @jit fill_concrete_fail(ConcreteRNumber(1.0))
+        nothing
+    catch e
+        e
+    end
+    @test err isa MethodError && err.f === fill!
 
     # Wrappers (view, PermutedDimsArray) over Array{TracedRNumber}
     function fill_view_vec(t)
