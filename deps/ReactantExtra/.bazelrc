@@ -1,8 +1,10 @@
 build --announce_rc
 
-# Public read-only cache
-common:public_cache --remote_cache="https://storage.googleapis.com/enzyme-presubmit-bazel-cache/" --remote_upload_local_results=false
-common:jll_cache --remote_cache="https://storage.googleapis.com/jll-gcp-cache/" --remote_upload_local_results=false
+# Public read-only cache. GCS expires objects by age without tracking AC->CAS
+# references, so retry evicted remote inputs instead of aborting with exit 39
+# under Bazel 7's default toplevel download mode (where retries default to 0).
+common:public_cache --remote_cache="https://storage.googleapis.com/enzyme-presubmit-bazel-cache/" --remote_upload_local_results=false --experimental_remote_cache_eviction_retries=5
+common:jll_cache --remote_cache="https://storage.googleapis.com/jll-gcp-cache/" --remote_upload_local_results=false --experimental_remote_cache_eviction_retries=5
 
 # Cache pushes are limited to Enzyme's CI system.
 common:public_cache_push --config=public_cache --remote_upload_local_results=true --google_default_credentials
