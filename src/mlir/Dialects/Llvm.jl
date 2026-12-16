@@ -1601,6 +1601,7 @@ function mlir_global(;
     visibility_=nothing,
     target_specific_attrs=nothing,
     sym_visibility=nothing,
+    partition=nothing,
     initializer::Region,
     location=Location(),
 )
@@ -1634,6 +1635,7 @@ function mlir_global(;
         push!(attributes, NamedAttribute("target_specific_attrs", target_specific_attrs))
     !isnothing(sym_visibility) &&
         push!(attributes, NamedAttribute("sym_visibility", sym_visibility))
+    !isnothing(partition) && push!(attributes, NamedAttribute("partition", partition))
 
     return create_operation(
         "llvm.mlir.global",
@@ -2124,6 +2126,7 @@ function func(;
     use_sample_profile=nothing,
     disable_tail_calls=nothing,
     sample_profile_suffix_elision_policy=nothing,
+    partition=nothing,
     body::Region,
     location=Location(),
 )
@@ -2254,6 +2257,7 @@ function func(;
             "sample_profile_suffix_elision_policy", sample_profile_suffix_elision_policy
         ),
     )
+    !isnothing(partition) && push!(attributes, NamedAttribute("partition", partition))
 
     return create_operation(
         "llvm.func",

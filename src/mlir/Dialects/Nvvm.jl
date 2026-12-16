@@ -4639,6 +4639,52 @@ function ldmatrix(
     )
 end
 
+function read_ptx_sreg_locality_domain_id(;
+    res=nothing::Union{Nothing,IR.Type}, range=nothing, location=Location()
+)
+    op_ty_results = IR.Type[]
+    operands = Value[]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[]
+    !isnothing(res) && push!(op_ty_results, res)
+    !isnothing(range) && push!(attributes, NamedAttribute("range", range))
+
+    return create_operation(
+        "nvvm.read.ptx.sreg.locality.domain.id",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
+    )
+end
+
+function read_ptx_sreg_locality_domain_supplemental_sm(;
+    res=nothing::Union{Nothing,IR.Type}, range=nothing, location=Location()
+)
+    op_ty_results = IR.Type[]
+    operands = Value[]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[]
+    !isnothing(res) && push!(op_ty_results, res)
+    !isnothing(range) && push!(attributes, NamedAttribute("range", range))
+
+    return create_operation(
+        "nvvm.read.ptx.sreg.locality.domain.supplemental.sm",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
+    )
+end
+
 """
 `log2`
 
@@ -5615,17 +5661,17 @@ All the threads in the warp must execute the same `mma.sync` operation.
 
 For each possible multiplicand PTX data type, there are one or more possible
 instruction shapes given as \"mMnNkK\". The below table describes the posssibilities
-as well as the types required for the operands. Note that the data type for
-C (the accumulator) and D (the result) can vary independently when there are
-multiple possibilities in the \"C/D Type\" column.
+as well as the types required for the operands. C (the accumulator) and D
+(the result) must have the same type, with one exception: f16 m8n8k4 also
+allows an f16 accumulator with an f32 result (but not the reverse).
 
 When an optional attribute cannot be immediately inferred from the types of
 the operands and the result during parsing or validation, an error will be
 raised.
 
-`b1Op` is only relevant when the binary (b1) type is given to
-`multiplicandDataType`. It specifies how the multiply-and-acumulate is
-performed and is either `xor_popc` or `and_poc`. The default is `xor_popc`.
+`b1Op` is required when the binary (b1) multiplicand type is used and is
+rejected otherwise. It specifies how the multiply-and-accumulate is
+performed and must be either `xor_popc` or `and_popc`.
 
 `intOverflowBehavior` is only relevant when the `multiplicandType` attribute
 is one of `u8, s8, u4, s4`, this attribute describes how overflow is handled
@@ -5638,17 +5684,27 @@ overflow wraps from one end of the range to the other.
 `#nvvm.mma_layout<row>` and `#nvvm.mma_layout<col>` respectively, but other
 combinations are possible for certain layouts according to the table below.
 
+The optional `kind` attribute selects the `kind::f8f6f4` variant (PTX ISA
+8.7+, SM 12.x family-specific targets such as sm_120f, sm_120a, sm_121f
+and sm_121a). It is only valid for the m16n8k32 shape with FP8/FP6/FP4
+(`e4m3`, `e5m2`, `e3m2`, `e2m3`, `e2m1`) multiplicands, which may be mixed
+freely. Without `kind`, `e4m3`/`e5m2` select the plain FP8 variant, while
+`e3m2`/`e2m3`/`e2m1` (which only exist with `kind::f8f6f4`) infer it.
+
 ```
 | A/B Type | Shape     | ALayout | BLayout | A Type   | B Type   | C/D Type          |
 |----------|-----------|---------|---------|----------|----------|-------------------|
 | f64      | .m8n8k4   | row     | col     | 1x f64   | 1x f64   | 2x f64            |
+|          | .m16n8k4  | row     | col     | 2x f64   | 1x f64   | 4x f64            |
+|          | .m16n8k8  | row     | col     | 4x f64   | 2x f64   | 4x f64            |
+|          | .m16n8k16 | row     | col     | 8x f64   | 4x f64   | 4x f64            |
 | f16      | .m8n8k4   | row/col | row/col | 2x f16x2 | 2x f16x2 | 4x f16x2 or 8xf32 |
 |          | .m16n8k8  | row     | col     | 2x f16x2 | 1x f16x2 | 2x f16x2 or 4 f32 |
 |          | .m16n8k16 | row     | col     | 4x f16x2 | 2x f16x2 | 2x f16x2 or 4 f32 |
 | bf16     | .m16n8k8  | row     | col     | 2x i32   | 1x i32   | 4x f32            |
 |          | .m16n8k16 | row     | col     | 4x i32   | 2x i32   | 4x f32            |
 | tf32     | .m16n8k4  | row     | col     | 2x i32   | 1x i32   | 4x f32            |
-|          | .m16n8k8  | row     | col     | 4x i32   | 2x i32   | 2x f16x2 or 4 f32 |
+|          | .m16n8k8  | row     | col     | 4x i32   | 2x i32   | 4x f32            |
 | u8/s8    | .m8n8k16  | row     | col     | 1x i32   | 1x i32   | 2x i32            |
 |          | .m16n8k16 | row     | col     | 2x i32   | 1x i32   | 4x i32            |
 |          | .m16n8k32 | row     | col     | 4x i32   | 2x i32   | 4x i32            |
@@ -5657,6 +5713,11 @@ combinations are possible for certain layouts according to the table below.
 |          | m16n8k64  | row     | col     | 4x i32   | 2x i32   | 4x i32            |
 | b1       | m8n8k128  | row     | col     | 1x i32   | 1x i32   | 2x i32            |
 |          | m16n8k128 | row     | col     | 2x i32   | 1x i32   | 4x i32            |
+|          | m16n8k256 | row     | col     | 4x i32   | 2x i32   | 4x i32            |
+| e4m3/e5m2| m16n8k16  | row     | col     | 2x i32   | 1x i32   | 2x f16x2 or 4 f32 |
+| e4m3/e5m2| m16n8k32  | row     | col     | 4x i32   | 2x i32   | 2x f16x2 or 4 f32 |
+| /e3m2/   |           |         |         |          |          |                   |
+| e2m3/e2m1|           |         |         |          |          |                   |
 ```
 
 
@@ -5684,6 +5745,7 @@ function mma_sync(
     layoutB,
     multiplicandAPtxType=nothing,
     multiplicandBPtxType=nothing,
+    kind=nothing,
     location=Location(),
 )
     op_ty_results = IR.Type[res,]
@@ -5706,6 +5768,7 @@ function mma_sync(
         push!(attributes, NamedAttribute("multiplicandAPtxType", multiplicandAPtxType))
     !isnothing(multiplicandBPtxType) &&
         push!(attributes, NamedAttribute("multiplicandBPtxType", multiplicandBPtxType))
+    !isnothing(kind) && push!(attributes, NamedAttribute("kind", kind))
 
     return create_operation(
         "nvvm.mma.sync",
@@ -5843,32 +5906,60 @@ All the threads in the warp must execute the same `mma.sp.sync` operation.
 
 The `sparseMetadata` operand provides the sparsity indices that indicate
 which elements in the A operand are non-zero. The `sparsitySelector`
-controls how the indices are distributed among threads in the warp and
-should typically be 0 or 1.
+controls how the indices are distributed among threads in the warp. It
+must be an immediate in the range `[0, N)` (checked when it is defined by a
+constant), where N is 4 for m16n8k16
+f16/bf16 and m16n8k8 tf32; 2 for m16n8k32 f16/bf16/s8/u8, m16n8k16 tf32
+and m16n8k64 s4/u4; and 1 for m16n8k64 s8/u8/FP8/FP6/FP4 and m16n8k128
+s4/u4.
+
+`intOverflowBehavior` is only relevant for `u8, s8, u4, s4` multiplicands
+and defaults to `wrapped` when omitted.
 
 The optional `orderedMetadata` attribute specifies the metadata ordering:
 - Absence (default): Uses standard sparse metadata ordering
 - Presence: Uses ordered metadata (PTX ISA 8.5+, sm_90+)
 
-The optional `kind` attribute specifies mixed-precision modes for FP8 operations:
-- `f8f6f4`: Enables e3m2, e2m3, e2m1 FP8 types and f16 accumulator (PTX ISA 8.7+, sm_90+)
-- Only valid with ordered metadata and m16n8k64 shape
+The optional `kind` attribute selects the `kind::f8f6f4` variant (PTX ISA
+8.7+, SM 12.x family-specific targets such as sm_120f, sm_120a, sm_121f
+and sm_121a), which supports e4m3/e5m2/e3m2/e2m3/e2m1
+multiplicands with an f16 or f32 accumulator:
+- Only valid with ordered metadata, the m16n8k64 shape and FP8/FP6/FP4
+  multiplicands.
+- When given, the `kind::f8f6f4` variant is always selected. When omitted,
+  the plain variant is selected if one exists (e4m3/e5m2 with an f32
+  accumulator, which is also available on sm_89 and later); otherwise
+  `kind::f8f6f4` is inferred (FP6/FP4 multiplicands, or FP8 with an f16
+  accumulator).
 
-The shapes, layouts, and data types follow the same constraints as the
-regular `nvvm.mma.sync` operation, but the A operand contains only the
-non-zero elements in compressed format.
+The A operand contains only the non-zero elements in compressed format
+(half the registers of the corresponding dense A fragment). Only M = 16
+and the row/col layout are supported; C and D must have the same type.
+The supported shapes differ from `nvvm.mma.sync`:
+
+```
+| A/B Type             | Shapes               | C/D Type            |
+|----------------------|----------------------|---------------------|
+| f16                  | m16n8k16, m16n8k32   | f16x2 or f32        |
+| bf16                 | m16n8k16, m16n8k32   | f32                 |
+| tf32                 | m16n8k8, m16n8k16    | f32                 |
+| u8/s8                | m16n8k32, m16n8k64   | s32                 |
+| u4/s4                | m16n8k64, m16n8k128  | s32                 |
+| e4m3/e5m2/e3m2/      | m16n8k64             | f16x2 or f32        |
+| e2m3/e2m1            |                      |                     |
+```
 
 # Example
 ```mlir
 %d = nvvm.mma.sp.sync A[%a0, %a1] B[%b0, %b1] C[%c0, %c1]
                       sparseMetadata[%meta] selector[%sel]
-                      shape = <m = 16, n = 8, k = 32>
+                      shape = <m = 16, n = 8, k = 16>
     : (vector<2xf16>, vector<2xf16>, vector<2xf16>) -> !llvm.struct<(vector<2xf16>, vector<2xf16>)>
 
 // With ordered metadata:
 %d = nvvm.mma.sp.sync A[%a0, %a1] B[%b0, %b1] C[%c0, %c1]
                       sparseMetadata[%meta] selector[%sel]
-                      shape = <m = 16, n = 8, k = 32>, ordered_metadata
+                      shape = <m = 16, n = 8, k = 16>, ordered_metadata
     : (vector<2xf16>, vector<2xf16>, vector<2xf16>) -> !llvm.struct<(vector<2xf16>, vector<2xf16>)>
 ```
 """
