@@ -271,19 +271,49 @@ function Base.mapreducedim!(
     return R
 end
 
-function Base.fill!(A::AnyTracedRArray{T,N}, x) where {T,N}
-    bcast = Reactant.broadcast_to_size(T(x), size(A))
-    set_mlir_data!(A, get_mlir_data(bcast))
+function _fill_traced_elementwise!(A::AbstractArray{TracedRNumber{T}}, x) where {T}
+    xT = Reactant.promote_to(TracedRNumber{T}, x)
+    for i in eachindex(A)
+        @inbounds A[i] = copy(xT)
+    end
     return A
+end
+
+function Base.fill!(A::AnyTracedRArray{T,N}, x) where {T,N}
+    if Reactant.ancestor(A) isa TracedRArray
+        bcast = Reactant.broadcast_to_size(T(x), size(A))
+        set_mlir_data!(A, get_mlir_data(bcast))
+        return A
+    end
+    return _fill_traced_elementwise!(A, x)
 end
 
 function Base.fill!(A::AnyTracedRArray{T,N}, x::TracedRNumber{T2}) where {T,N,T2}
-    bcast = Reactant.broadcast_to_size(Reactant.promote_to(TracedRNumber{T}, x), size(A))
-    set_mlir_data!(A, get_mlir_data(bcast))
-    return A
+    if Reactant.ancestor(A) isa TracedRArray
+        bcast = Reactant.broadcast_to_size(
+            Reactant.promote_to(TracedRNumber{T}, x), size(A)
+        )
+        set_mlir_data!(A, get_mlir_data(bcast))
+        return A
+    end
+    return _fill_traced_elementwise!(A, x)
+end
+
+function Base.fill!(A::Array{TracedRNumber{T},N}, x) where {T,N}
+    return _fill_traced_elementwise!(A, x)
+end
+
+function Base.fill!(A::Array{TracedRNumber{T},N}, x::TracedRNumber{T2}) where {T,N,T2}
+    return _fill_traced_elementwise!(A, x)
 end
 
 function Base.fill!(A::Array{T,N}, x::TracedRNumber{T2}) where {T,N,T2}
+    if x isa T
+        for i in eachindex(A)
+            @inbounds A[i] = copy(x)
+        end
+        return A
+    end
     throw(MethodError(fill!, (A, x)))
 end
 
