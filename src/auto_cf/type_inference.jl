@@ -2,12 +2,12 @@ const CC = Core.Compiler
 using Reactant
 include("type_inference_context.jl")
 
-@noinline traced_protection(x::Reactant.TracedRNumber{Bool}) = Base.inferencebarrier(x)::Bool
-Reactant.@skip_rewrite_func traced_protection
+@noinline traced_protection(x::TracedRNumber{Bool}) = Base.inferencebarrier(x)::Bool
+@skip_rewrite_func traced_protection
 
-@noinline upgrade(x) = Reactant.Ops.constant(x)
-@noinline upgrade(x::Union{Reactant.TracedRNumber, Reactant.TracedRArray}) = x
-Reactant.@skip_rewrite_func upgrade
+@noinline upgrade(x) = Ops.constant(x)
+@noinline upgrade(x::Union{TracedRNumber, TracedRArray}) = x
+@skip_rewrite_func upgrade
 
 @enum UpgradeSlot NoUpgrade UpgradeLocally UpgradeDefinition UpgradeDefinitionGlobal
 
@@ -36,7 +36,7 @@ function reset_frame!(interp::CC.AbstractInterpreter, frame::CC.InferenceState)
     for i in 1:length(frame.slottypes)
         argtyp = (i > nargtypes) ? Union{} : argtypes[i]
         if argtyp === Bool && CC.has_conditional(CC.typeinf_lattice(interp))
-            argtyp = CC.Conditional(i, CC.Const(true), CC.Const(false))
+            argtyp = CC.Conditional(i, Core.Const(true), Core.Const(false))
         end
         frame.slottypes[i] = argtyp
         (frame.bb_vartables[1]::Vector{CC.VarState})[i] = CC.VarState(argtyp, i > nargtypes)
@@ -47,7 +47,7 @@ end
 
 warnlength::Int = 2500
 #TODO: back to previous way to do this
-function CC.typeinf(interp::Reactant.ReactantInterp, frame::CC.InferenceState)
+function CC.typeinf(interp::ReactantInterp, frame::CC.InferenceState)
     time_before = CC._time_ns()
     callstack = frame.callstack::Vector{CC.AbsIntState}
     nextstates = CC.CurrentState[]
@@ -88,7 +88,7 @@ function CC.typeinf(interp::Reactant.ReactantInterp, frame::CC.InferenceState)
                 current_state = if true && (@static (VERSION < v"1.13" && VERSION > v"1.12")) &&
                         callee.mod == Main &&
                         is_traced(callee.linfo.specTypes) &&
-                        (typeof(interp) == Reactant.ReactantInterp)
+                        (typeof(interp) == ReactantInterp)
 
                     meta = get_meta(interp)
                     AUTO_CF_LOG[] && (haskey(meta.analysis_map, mi_key(callee.linfo)) || @info "auto control flow tracing enabled: $(callee.linfo)")
@@ -248,7 +248,7 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
                                     return nothing #TODO: suspicious
                                 end
                             else
-                                if condt == Reactant.TracedRNumber{Bool}
+                                if condt == TracedRNumber{Bool}
                                     #@info "foufou"
                                     child.traced = Yes
                                     protect_goto_if_not!(frame, currbb)
@@ -572,7 +572,7 @@ end
 #HACK: add a general T to Traced{T} conversion
 function traced_iterator(::Type{Union{Nothing, Tuple{T, T}}}) where {T}
     is_traced(T) && return T
-    Tout = Reactant.TracedRNumber{T}
+    Tout = TracedRNumber{T}
     return Union{Nothing, Tuple{Tout, Nothing}}
 end
 
@@ -767,7 +767,7 @@ function while_cond_upgrade!(frame::CC.InferenceState, cfg, bb)
     return protect_goto_if_not!(frame, bb)
 end
 
-function get_new_iterator_type(src::CC.CodeInfo, cfg::CC.CFG, bb::Int)
+function get_new_iterator_type(src::Core.CodeInfo, cfg::CC.CFG, bb::Int)
     terminator_pos = terminator_index(cfg, bb)
     iterator_index = src.code[terminator_pos].cond.id - 3
     iterator_type = src.ssavaluetypes[iterator_index]
@@ -776,7 +776,7 @@ function get_new_iterator_type(src::CC.CodeInfo, cfg::CC.CFG, bb::Int)
 end
 
 #Replace the iterator by a traced iterator
-function rewrite_iterator(src::CC.CodeInfo, cfg::CC.CFG, bb::Int, new_type::Type)
+function rewrite_iterator(src::Core.CodeInfo, cfg::CC.CFG, bb::Int, new_type::Type)
     terminator_pos = terminator_index(cfg, bb)
     iterator_index = src.code[terminator_pos].cond.id - 3
     iterator = src.code[iterator_index]
@@ -787,7 +787,7 @@ end
 
 #Traced every loops in the branch of the current node of the tree
 function rewrite_loop_branch!(tree::Tree, frame::CC.InferenceState)
-    (; src::CC.CodeInfo, cfg::CC.CFG) = frame
+    (; src::Core.CodeInfo, cfg::CC.CFG) = frame
     ct = tree
     top_loop_tcf = nothing
     while !isnothing(ct.node)

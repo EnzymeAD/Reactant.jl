@@ -82,19 +82,19 @@ macro ctx(args...)
 end
 
 
-function loop_attributes!(loop_op::Reactant.MLIR.IR.Operation, env::Dict{Symbol, Any})
+function loop_attributes!(loop_op::MLIR.IR.Operation, env::Dict{Symbol, Any})
     mincut = get(env, :mincut, true)
     checkpointing = get(env, :checkpointing, false)
-    mincut || Reactant.MLIR.IR.setattr!(loop_op, "enzyme.disable_mincut", Reactant.MLIR.IR.UnitAttribute())
-    (checkpointing isa Bool && checkpointing) && Reactant.MLIR.IR.setattr!(loop_op, "enzyme.enable_checkpointing", Reactant.MLIR.IR.Attribute(true))
-    if checkpointing isa Reactant.ReactantCore.Periodic
-        Reactant.MLIR.IR.setattr!(
-            loop_op, "enzyme.checkpoint_period", Reactant.MLIR.IR.Attribute(checkpointing.n)
+    mincut || MLIR.IR.setattr!(loop_op, "enzyme.disable_mincut", MLIR.IR.UnitAttribute())
+    (checkpointing isa Bool && checkpointing) && MLIR.IR.setattr!(loop_op, "enzyme.enable_checkpointing", MLIR.IR.Attribute(true))
+    if checkpointing isa ReactantCore.Periodic
+        MLIR.IR.setattr!(
+            loop_op, "enzyme.checkpoint_period", MLIR.IR.Attribute(checkpointing.n)
         )
-    elseif checkpointing isa Reactant.ReactantCore.Binomial
-        Reactant.MLIR.IR.setattr!(loop_op, "enzyme.binomial_checkpointing", Reactant.MLIR.IR.UnitAttribute())
-        Reactant.MLIR.IR.setattr!(
-            loop_op, "enzyme.checkpoint_period", Reactant.MLIR.IR.Attribute(checkpointing.budget)
+    elseif checkpointing isa ReactantCore.Binomial
+        MLIR.IR.setattr!(loop_op, "enzyme.binomial_checkpointing", MLIR.IR.UnitAttribute())
+        MLIR.IR.setattr!(
+            loop_op, "enzyme.checkpoint_period", MLIR.IR.Attribute(checkpointing.budget)
         )
     end
     return nothing
@@ -114,8 +114,8 @@ function compute_new_block_map(sv::CC.OptimizationState, ir::CC.IRCode)
 end
 
 function run_passes_ipo_safe_auto_cf(
-        interp::Reactant.ReactantInterp,
-        ci::CC.CodeInfo,
+        interp::ReactantInterp,
+        ci::Core.CodeInfo,
         sv::CC.OptimizationState,
         tree::Tree,
     )
@@ -151,25 +151,25 @@ function run_passes_ipo_safe_auto_cf(
 end
 
 struct TStepRange{T}
-    min::Union{T, Reactant.TracedRNumber{T}}
+    min::Union{T, TracedRNumber{T}}
     step::T #TODO:add support to traced step
-    max::Union{T, Reactant.TracedRNumber{T}}
+    max::Union{T, TracedRNumber{T}}
 end
 
-@noinline Base.iterate(i::Reactant.TracedUnitRange{T}, _::Nothing = nothing) where {T} =
+@noinline Base.iterate(i::TracedUnitRange{T}, _::Nothing = nothing) where {T} =
     Base.inferencebarrier(i)::Union{Nothing, Tuple{T, Nothing}}
 
 function (::Colon)(
-        min::Union{T, Reactant.TracedRNumber{T}},
+        min::Union{T, TracedRNumber{T}},
         step::T,
-        max::Union{T, Reactant.TracedRNumber{T}},
+        max::Union{T, TracedRNumber{T}},
     ) where {T}
     return TStepRange(min, step, max)
 end
 Base.first(a::TStepRange) = a.min
 Base.last(a::TStepRange) = a.max
 @noinline Base.iterate(i::TStepRange{T}, _::Nothing = nothing) where {T} =
-    Base.inferencebarrier(i)::Union{Nothing, Tuple{Reactant.TracedRNumber{T}, Nothing}}
+    Base.inferencebarrier(i)::Union{Nothing, Tuple{TracedRNumber{T}, Nothing}}
 
 #keep using the base iterate for upgraded loop.
 Base.iterate(T::Type, args...) = Base.inferencebarrier(args)::T
@@ -212,7 +212,7 @@ Execute the `ir` and add a MLIR `return` operation to the traced `ir` return var
     return result
 end
 
-Reactant.@skip_rewrite_func execute_ir
+@skip_rewrite_func execute_ir
 
 function remove_phi_node_for_body!(ir::CC.IRCode, f::LoopStructure)
     first_bb = min(f.body_bbs...)
@@ -236,7 +236,7 @@ end
     Apply static Julia IR change to `ir` in order to tracing the if defined in `if_`.
     Create a call to `jit_if_controlflow` which will during runtime trace the two branch of it following the two extracted IRCode.
 """
-function apply_transformation!(interp::Reactant.ReactantInterp, ir::Core.Compiler.IRCode, if_::IfStructure)
+function apply_transformation!(interp::ReactantInterp, ir::Core.Compiler.IRCode, if_::IfStructure)
     (;
         header_bb::Int,
         terminal_bb::Int,
@@ -333,7 +333,7 @@ function apply_transformation!(interp::Reactant.ReactantInterp, ir::Core.Compile
         )
     end
 
-    sign = (Tuple{ACF,ACF, IfKind}, Union{Nothing, Reactant.TracedRNumber{Bool}}, Hidden, Hidden, new_args_v...)
+    sign = (Tuple{ACF,ACF, IfKind}, Union{Nothing, TracedRNumber{Bool}}, Hidden, Hidden, new_args_v...)
     #@error sign
     mi = method_instance(jit_if_controlflow, sign, CC.get_inference_world(interp))
     isnothing(mi) && error("invalid Method Instance")
@@ -390,8 +390,8 @@ function apply_transformation!(interp::Reactant.ReactantInterp, ir::Core.Compile
     return ir
 end
 
-function runtime_inner_type(e::Union{Reactant.RArray, Reactant.RNumber})
-    return Reactant.MLIR.IR.type(e.mlir_data)
+function runtime_inner_type(e::Union{RArray, RNumber})
+    return MLIR.IR.type(e.mlir_data)
 end
 runtime_inner_type(e) = typeof(e)
 
@@ -438,7 +438,7 @@ function list_phi_nodes_values(ir::CC.IRCode, in_bb::Int32, phi_bb::Int32)
 end
 
 
-function apply_transformation!(interp::Reactant.ReactantInterp, ir::CC.IRCode, f::LoopStructure)
+function apply_transformation!(interp::ReactantInterp, ir::CC.IRCode, f::LoopStructure)
     return if f.kind == While
         apply_transformation_while!(interp, ir, f)
     else
@@ -492,7 +492,7 @@ end
 
 Modify the `IRCode` to enable the tracing of `LoopStructure` while.
 """
-function apply_transformation_while!(interp::Reactant.ReactantInterp, ir::CC.IRCode, f::LoopStructure)
+function apply_transformation_while!(interp::ReactantInterp, ir::CC.IRCode, f::LoopStructure)
     (indexes, body_while_ssa, type_traced_ssa) = remove_phi_node_while_body!(
         ir, f
     )
@@ -576,11 +576,11 @@ function apply_transformation_while!(interp::Reactant.ReactantInterp, ir::CC.IRC
 end
 
 """
-    apply_transformation_loop!(interp::Reactant.ReactantInterp, ir::CC.IRCode, f::LoopStructure)
+    apply_transformation_loop!(interp::ReactantInterp, ir::CC.IRCode, f::LoopStructure)
 
 Modify the `IRCode` to enable the tracing of `LoopStructure` for.
 """
-function apply_transformation_loop!(interp::Reactant.ReactantInterp, ir::CC.IRCode, f::LoopStructure)
+function apply_transformation_loop!(interp::ReactantInterp, ir::CC.IRCode, f::LoopStructure)
     body_phi_ssa = list_phi_nodes_values(ir, Int32(min(f.body_bbs...)), Int32(f.header_bb))
     internal_accu_ssa = list_phi_nodes_values(
         ir, Int32(min(f.body_bbs...)), Int32(f.latch_bb)
@@ -692,8 +692,8 @@ function apply_transformation_loop!(interp::Reactant.ReactantInterp, ir::CC.IRCo
 end
 
 
-function get_mlir_pointer_or_nothing(x::Union{Reactant.TracedRNumber, Reactant.TracedRArray})
-    return Reactant.TracedUtils.get_mlir_data(x).ref
+function get_mlir_pointer_or_nothing(x::Union{TracedRNumber, TracedRArray})
+    return TracedUtils.get_mlir_data(x).ref
 end
 
 
@@ -710,10 +710,10 @@ end
 
 
 """
-    control_flow_transform!(interp::Reactant.ReactantInterp, tree::Tree, ir::CC.IRCode)::CC.IRCode
+    control_flow_transform!(interp::ReactantInterp, tree::Tree, ir::CC.IRCode)::CC.IRCode
     Applies changes to traced control flow following context defined in `tree`. The `ir` argument is not valid anymore.
 """
-function control_flow_transform!(interp::Reactant.ReactantInterp, tree::Tree, ir::CC.IRCode)::CC.IRCode
+function control_flow_transform!(interp::ReactantInterp, tree::Tree, ir::CC.IRCode)::CC.IRCode
     for c_tree in post_order(tree)[1:(end - 1)]
         node = c_tree.node::Union{IfStructure, LoopStructure}
         apply_transformation!(interp, ir, node)
@@ -761,7 +761,7 @@ end
 
 #Specialization to run the custom pass to rewrite the JuliaIR (after type inference) to enable tracing of control-flow structures
 function auto_cf_optimize(
-        interp::Reactant.ReactantInterp,
+        interp::ReactantInterp,
         opt::CC.OptimizationState
     )
     analysis = get(get_meta(interp).analysis_map, mi_key(opt.linfo), nothing)

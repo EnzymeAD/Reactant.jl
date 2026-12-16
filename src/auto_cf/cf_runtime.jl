@@ -1,6 +1,6 @@
 #Added results to support early return and break does not appear in the JuliaIR -> handle them using runtime ref const.
 # TODO: optimizer after autocf pass: set them to nothing
-const acf_signal_return = Ref{Union{Nothing, Reactant.TracedRNumber{Bool}}}(nothing)
+const acf_signal_return = Ref{Union{Nothing, TracedRNumber{Bool}}}(nothing)
 const acf_return = Ref{Union{Nothing, Any}}(nothing)
 
 """
@@ -15,58 +15,58 @@ Trace the while loop controlflow.
     #args_full composition: body_accumulator cond_accumulator environment
     contain_acf = acf.down_return
     offset_acf = contain_acf ? 2 : 0
-    types_acf = contain_acf ? (Reactant.MLIR.IR.TensorType(Int[],Reactant.MLIR.IR.Type(Bool)), Reactant.MLIR.IR.TensorType(Int[],Reactant.MLIR.IR.Type(Bool)) ) : ()
+    types_acf = contain_acf ? (MLIR.IR.TensorType(Int[],MLIR.IR.Type(Bool)), MLIR.IR.TensorType(Int[],MLIR.IR.Type(Bool)) ) : ()
     accus = args_full[1:n_accu]
 
-    while_op = Reactant.MLIR.Dialects.stablehlo.while_(
-        Reactant.MLIR.IR.Value[Reactant.TracedUtils.get_mlir_data.(accus)...];
-        cond = Reactant.MLIR.IR.Region(),
-        body = Reactant.MLIR.IR.Region(),
-        result_0 = Reactant.MLIR.IR.Type[types_acf..., Reactant.Ops.mlir_type.(accus)...],
+    while_op = MLIR.Dialects.stablehlo.while_(
+        MLIR.IR.Value[TracedUtils.get_mlir_data.(accus)...];
+        cond = MLIR.IR.Region(),
+        body = MLIR.IR.Region(),
+        result_0 = MLIR.IR.Type[types_acf..., Ops.mlir_type.(accus)...],
     )
 
-    mlir_loop_args = Reactant.MLIR.IR.Type[types_acf..., Reactant.Ops.mlir_type.(accus)...]
-    cond = Reactant.MLIR.IR.Block(
-        mlir_loop_args, [Reactant.MLIR.IR.Location() for _ in mlir_loop_args]
+    mlir_loop_args = MLIR.IR.Type[types_acf..., Ops.mlir_type.(accus)...]
+    cond = MLIR.IR.Block(
+        mlir_loop_args, [MLIR.IR.Location() for _ in mlir_loop_args]
     )
-    push!(Reactant.MLIR.IR.region(while_op, 1), cond)
+    push!(MLIR.IR.region(while_op, 1), cond)
 
     accus_copy = deepcopy(accus)
     for i in 1:n_accu
-        Reactant.TracedUtils.set_mlir_data!(
-            args_full[i], Reactant.MLIR.IR.argument(cond, i + offset_acf)
+        TracedUtils.set_mlir_data!(
+            args_full[i], MLIR.IR.argument(cond, i + offset_acf)
         )
     end
 
-    Reactant.MLIR.IR.activate(cond)
-    Reactant.Ops.activate_constant_context!(cond)
+    MLIR.IR.activate(cond)
+    Ops.activate_constant_context!(cond)
 
     cond_r = execute_ir(loop_cond.value, accus_copy..., args_full...)
     if contain_acf
-        acf_v = Reactant.MLIR.IR.argument(cond,1)
-        not_ = Reactant.MLIR.IR.result(Reactant.MLIR.Dialects.stablehlo.not(acf_v), 1)
-        and_ = Reactant.MLIR.IR.result(Reactant.MLIR.Dialects.stablehlo.and(not_, cond_r[1].mlir_data), 1)
-        #return_args = (value_to_tracedR(v) for v in (Reactant.MLIR.IR.argument(cond,1), Reactant.MLIR.IR.argument(cond,2)))
-        cond_r = (Reactant.TracedRNumber{Bool}((), and_), )
+        acf_v = MLIR.IR.argument(cond,1)
+        not_ = MLIR.IR.result(MLIR.Dialects.stablehlo.not(acf_v), 1)
+        and_ = MLIR.IR.result(MLIR.Dialects.stablehlo.and(not_, cond_r[1].mlir_data), 1)
+        #return_args = (value_to_tracedR(v) for v in (MLIR.IR.argument(cond,1), MLIR.IR.argument(cond,2)))
+        cond_r = (TracedRNumber{Bool}((), and_), )
     end
-    Reactant.Ops.return_(cond_r...)
+    Ops.return_(cond_r...)
 
-    Reactant.MLIR.IR.deactivate(cond)
-    Reactant.Ops.deactivate_constant_context!(cond)
+    MLIR.IR.deactivate(cond)
+    Ops.deactivate_constant_context!(cond)
 
-    body = Reactant.MLIR.IR.Block(
-        mlir_loop_args, [Reactant.MLIR.IR.Location() for _ in mlir_loop_args]
+    body = MLIR.IR.Block(
+        mlir_loop_args, [MLIR.IR.Location() for _ in mlir_loop_args]
     )
-    push!(Reactant.MLIR.IR.region(while_op, 2), body)
+    push!(MLIR.IR.region(while_op, 2), body)
 
     for i in 1:n_accu
-        Reactant.TracedUtils.set_mlir_data!(
-            accus_copy[i], Reactant.MLIR.IR.argument(body, i + offset_acf)
+        TracedUtils.set_mlir_data!(
+            accus_copy[i], MLIR.IR.argument(body, i + offset_acf)
         )
     end
 
-    Reactant.MLIR.IR.activate(body)
-    Reactant.Ops.activate_constant_context!(body)
+    MLIR.IR.activate(body)
+    Ops.activate_constant_context!(body)
 
     body_r, current_env = @with env => Dict() begin
          execute_ir(loop_body.value, accus_copy..., args_full...), env[]::Dict
@@ -77,49 +77,49 @@ Trace the while loop controlflow.
         acf_v_body = (acf_signal_return[], acf_return[])
     end
 
-    Reactant.Ops.return_(acf_v_body..., body_r...)
+    Ops.return_(acf_v_body..., body_r...)
 
-    Reactant.MLIR.IR.deactivate(body)
-    Reactant.Ops.deactivate_constant_context!(body)
+    MLIR.IR.deactivate(body)
+    Ops.deactivate_constant_context!(body)
 
     loop_attributes!(while_op, current_env)
 
     if contain_acf
-        acf_value = (Reactant.Ops.constant(false), Reactant.Ops.zero(acf_return[]))
-        return_type = Reactant.Ops.mlir_type(acf_return[])
+        acf_value = (Ops.constant(false), Ops.zero(acf_return[]))
+        return_type = Ops.mlir_type(acf_return[])
         types_acf = (types_acf[1], return_type)
 
-        new_while_op = Reactant.MLIR.Dialects.stablehlo.while_(
-            Reactant.MLIR.IR.Value[Reactant.TracedUtils.get_mlir_data.(acf_value)..., Reactant.TracedUtils.get_mlir_data.(accus)...];
-            cond = Reactant.MLIR.IR.Region(),
-            body = Reactant.MLIR.IR.Region(),
-            result_0 = Reactant.MLIR.IR.Type[types_acf..., Reactant.Ops.mlir_type.(accus)...],
+        new_while_op = MLIR.Dialects.stablehlo.while_(
+            MLIR.IR.Value[TracedUtils.get_mlir_data.(acf_value)..., TracedUtils.get_mlir_data.(accus)...];
+            cond = MLIR.IR.Region(),
+            body = MLIR.IR.Region(),
+            result_0 = MLIR.IR.Type[types_acf..., Ops.mlir_type.(accus)...],
         )
 
-        change_block_type!(first(Reactant.MLIR.IR.region(while_op, 1)), 2, return_type)
-        Reactant.MLIR.API.mlirRegionTakeBody(
-            Reactant.MLIR.IR.region(new_while_op, 1), Reactant.MLIR.IR.region(while_op, 1)
+        change_block_type!(first(MLIR.IR.region(while_op, 1)), 2, return_type)
+        MLIR.API.mlirRegionTakeBody(
+            MLIR.IR.region(new_while_op, 1), MLIR.IR.region(while_op, 1)
         )
 
-        change_block_type!(first(Reactant.MLIR.IR.region(while_op, 2)), 2, return_type)
-        Reactant.MLIR.API.mlirRegionTakeBody(
-            Reactant.MLIR.IR.region(new_while_op, 2), Reactant.MLIR.IR.region(while_op, 2)
+        change_block_type!(first(MLIR.IR.region(while_op, 2)), 2, return_type)
+        MLIR.API.mlirRegionTakeBody(
+            MLIR.IR.region(new_while_op, 2), MLIR.IR.region(while_op, 2)
         )
-        Reactant.MLIR.API.mlirOperationDestroy(while_op)
+        MLIR.API.mlirOperationDestroy(while_op)
         while_op = new_while_op
     end
 
     results = []
     for (i, accu) in enumerate(accus[1:n_accu])
         r_i = deepcopy(accu)
-        Reactant.TracedUtils.set_mlir_data!(r_i, Reactant.MLIR.IR.result(while_op, i + offset_acf))
+        TracedUtils.set_mlir_data!(r_i, MLIR.IR.result(while_op, i + offset_acf))
         push!(results, r_i)
     end
 
     return length(results) == 1 ? only(results) : Tuple(results)
 end
 
-Reactant.@skip_rewrite_func jit_while_controlflow
+@skip_rewrite_func jit_while_controlflow
 
 """
     jit_for_controlflow(acf::ACF, n_accu::Int, loop_cond::Hidden, loop_body::Hidden, args_...) -> Tuple
@@ -136,11 +136,11 @@ Trace the for loop controlflow.
     )
     #only support UnitRange atm
     (start, stop, iterator_begin, iter_step) =
-    if iterator isa Union{Base.OneTo, UnitRange, Reactant.TracedUnitRange, StepRange, TStepRange}
+    if iterator isa Union{Base.OneTo, UnitRange, TracedUnitRange, StepRange, TStepRange}
         start = first(iterator)
         stop = last(iterator)
         iter_step = iterator isa Union{StepRange, TStepRange} ? iterator.step : 1
-        (start, stop, Reactant.Ops.constant(start), iter_step)
+        (start, stop, Ops.constant(start), iter_step)
     else
         error("unsupported type $(typeof(iterator))")
     end
@@ -150,60 +150,60 @@ Trace the for loop controlflow.
     iterator_ = if is_traced(typeof(start))
         start
     else
-        Reactant.TracedRNumber{typeof(start)}((), nothing)
+        TracedRNumber{typeof(start)}((), nothing)
     end
     accus = args_full[1:(n_accu + n_internal_accu)]
 
     julia_use_iter = iterator_index != 0
     args = args_full[(n_accu + n_internal_accu + 1):end]
-    tmp_while_op = Reactant.MLIR.Dialects.stablehlo.while_(
-        Reactant.MLIR.IR.Value[];
-        cond = Reactant.MLIR.IR.Region(),
-        body = Reactant.MLIR.IR.Region(),
-        result_0 = Reactant.MLIR.IR.Type[Reactant.Ops.mlir_type.(accus)...],
+    tmp_while_op = MLIR.Dialects.stablehlo.while_(
+        MLIR.IR.Value[];
+        cond = MLIR.IR.Region(),
+        body = MLIR.IR.Region(),
+        result_0 = MLIR.IR.Type[Ops.mlir_type.(accus)...],
     )
 
-    mlir_loop_args = Reactant.MLIR.IR.Type[
-        Reactant.Ops.mlir_type(iterator_), Reactant.Ops.mlir_type.(accus)...,
+    mlir_loop_args = MLIR.IR.Type[
+        Ops.mlir_type(iterator_), Ops.mlir_type.(accus)...,
     ]
-    cond = Reactant.MLIR.IR.Block(
-        mlir_loop_args, [Reactant.MLIR.IR.Location() for _ in mlir_loop_args]
+    cond = MLIR.IR.Block(
+        mlir_loop_args, [MLIR.IR.Location() for _ in mlir_loop_args]
     )
-    push!(Reactant.MLIR.IR.region(tmp_while_op, 1), cond)
+    push!(MLIR.IR.region(tmp_while_op, 1), cond)
 
-    Reactant.MLIR.IR.activate(cond)
-    Reactant.Ops.activate_constant_context!(cond)
+    MLIR.IR.activate(cond)
+    Ops.activate_constant_context!(cond)
     t1 = deepcopy(iterator_)
-    Reactant.TracedUtils.set_mlir_data!(t1, Reactant.MLIR.IR.argument(cond, 1))
+    TracedUtils.set_mlir_data!(t1, MLIR.IR.argument(cond, 1))
     r = iter_step > 0 ? t1 <= stop : t1 >= stop
-    Reactant.Ops.return_(r)
-    Reactant.Ops.deactivate_constant_context!(cond)
-    Reactant.MLIR.IR.deactivate(cond)
+    Ops.return_(r)
+    Ops.deactivate_constant_context!(cond)
+    MLIR.IR.deactivate(cond)
 
-    body = Reactant.MLIR.IR.Block(
-        mlir_loop_args, [Reactant.MLIR.IR.Location() for _ in mlir_loop_args]
+    body = MLIR.IR.Block(
+        mlir_loop_args, [MLIR.IR.Location() for _ in mlir_loop_args]
     )
-    push!(Reactant.MLIR.IR.region(tmp_while_op, 2), body)
+    push!(MLIR.IR.region(tmp_while_op, 2), body)
 
     for (i, arg) in enumerate(accus)
         arg_ = deepcopy(arg)
-        Reactant.TracedUtils.set_mlir_data!(arg_, Reactant.MLIR.IR.argument(body, i + 1))
+        TracedUtils.set_mlir_data!(arg_, MLIR.IR.argument(body, i + 1))
     end
 
     #TODO: add try finally
-    Reactant.MLIR.IR.activate(body)
-    Reactant.Ops.activate_constant_context!(body)
+    MLIR.IR.activate(body)
+    Ops.activate_constant_context!(body)
     iter_reactant = deepcopy(iterator_)
-    Reactant.TracedUtils.set_mlir_data!(iter_reactant, Reactant.MLIR.IR.argument(body, 1))
+    TracedUtils.set_mlir_data!(iter_reactant, MLIR.IR.argument(body, 1))
 
     block_accus = []
     for j in eachindex(args)
-        if args[j] isa Union{Reactant.TracedRNumber, Reactant.TracedRArray}
+        if args[j] isa Union{TracedRNumber, TracedRArray}
             for k in eachindex(accus)
                 (isnothing(args[j]) || isnothing(accus[k])) && continue
                 args[j].mlir_data == accus[k].mlir_data || continue
-                tmp = Reactant.TracedUtils.set_mlir_data!(
-                    deepcopy(args[j]), Reactant.MLIR.IR.argument(body, 1 + k)
+                tmp = TracedUtils.set_mlir_data!(
+                    deepcopy(args[j]), MLIR.IR.argument(body, 1 + k)
                 )
                 push!(block_accus, tmp)
                 @goto break2
@@ -230,56 +230,56 @@ Trace the for loop controlflow.
     args_muted = args[muted_mask]
 
     for (am, old_value) in zip(args_muted, pointer_before[muted_mask])
-        type = Reactant.MLIR.IR.type(am.mlir_data) #TODO: mlir_type
-        Reactant.MLIR.IR.push_argument!(cond, type)
-        new_value = Reactant.MLIR.IR.push_argument!(body, type)
-        #@warn "changed $(Reactant.MLIR.IR.Value(old_value)) to $new_value"
-        change_value!(Reactant.MLIR.IR.Value(old_value), new_value, body)
+        type = MLIR.IR.type(am.mlir_data) #TODO: mlir_type
+        MLIR.IR.push_argument!(cond, type)
+        new_value = MLIR.IR.push_argument!(body, type)
+        #@warn "changed $(MLIR.IR.Value(old_value)) to $new_value"
+        change_value!(MLIR.IR.Value(old_value), new_value, body)
     end
 
     iter_next = iter_step > 0 ? iter_reactant + iter_step : iter_reactant - abs(iter_step)
-    Reactant.Ops.return_(iter_next, t..., args_muted...)
+    Ops.return_(iter_next, t..., args_muted...)
 
-    Reactant.MLIR.IR.deactivate(body)
-    Reactant.Ops.deactivate_constant_context!(body)
+    MLIR.IR.deactivate(body)
+    Ops.deactivate_constant_context!(body)
 
-    while_op = Reactant.MLIR.Dialects.stablehlo.while_(
-        Reactant.MLIR.IR.Value[
-            Reactant.TracedUtils.get_mlir_data(iterator_begin),
-            Reactant.TracedUtils.get_mlir_data.(accus)...,
-            Reactant.MLIR.IR.Value.(pointer_before[muted_mask])...,
+    while_op = MLIR.Dialects.stablehlo.while_(
+        MLIR.IR.Value[
+            TracedUtils.get_mlir_data(iterator_begin),
+            TracedUtils.get_mlir_data.(accus)...,
+            MLIR.IR.Value.(pointer_before[muted_mask])...,
         ];
-        cond = Reactant.MLIR.IR.Region(),
-        body = Reactant.MLIR.IR.Region(),
-        result_0 = Reactant.MLIR.IR.Type[
-            Reactant.Ops.mlir_type(iterator_begin),
-            Reactant.Ops.mlir_type.(accus)...,
-            Reactant.Ops.mlir_type.(args_muted)...,
+        cond = MLIR.IR.Region(),
+        body = MLIR.IR.Region(),
+        result_0 = MLIR.IR.Type[
+            Ops.mlir_type(iterator_begin),
+            Ops.mlir_type.(accus)...,
+            Ops.mlir_type.(args_muted)...,
         ],
     )
 
-    Reactant.MLIR.API.mlirRegionTakeBody(
-        Reactant.MLIR.IR.region(while_op, 1), Reactant.MLIR.IR.region(tmp_while_op, 1)
+    MLIR.API.mlirRegionTakeBody(
+        MLIR.IR.region(while_op, 1), MLIR.IR.region(tmp_while_op, 1)
     )
-    Reactant.MLIR.API.mlirRegionTakeBody(
-        Reactant.MLIR.IR.region(while_op, 2), Reactant.MLIR.IR.region(tmp_while_op, 2)
+    MLIR.API.mlirRegionTakeBody(
+        MLIR.IR.region(while_op, 2), MLIR.IR.region(tmp_while_op, 2)
     )
 
     init_mlir_result_offset = max(1, julia_use_iter ? 1 : 0) #TODO: suspicions probably min
     n = init_mlir_result_offset + length(accus)
     for (i, muted) in enumerate(args_muted)
-        Reactant.TracedUtils.set_mlir_data!(muted, Reactant.MLIR.IR.result(while_op, n + i))
+        TracedUtils.set_mlir_data!(muted, MLIR.IR.result(while_op, n + i))
     end
 
     loop_attributes!(while_op, current_env)
 
-    Reactant.MLIR.API.mlirOperationDestroy(tmp_while_op)
+    MLIR.API.mlirOperationDestroy(tmp_while_op)
 
     results = []
     for (i, accu) in enumerate(accus[1:n_accu])
         r_i = deepcopy(accu) #TODO: is this needed?
-        Reactant.TracedUtils.set_mlir_data!(
-            r_i, Reactant.MLIR.IR.result(while_op, i + init_mlir_result_offset)
+        TracedUtils.set_mlir_data!(
+            r_i, MLIR.IR.result(while_op, i + init_mlir_result_offset)
         )
         push!(results, r_i)
     end
@@ -287,31 +287,31 @@ Trace the for loop controlflow.
     return length(results) == 1 ? only(results) : Tuple(results)
 end
 
-Reactant.@skip_rewrite_func jit_for_controlflow
+@skip_rewrite_func jit_for_controlflow
 
 """
-    jit_if_controlflow(cond::Reactant.TracedRNumber{Bool}, true_b::Core.Compiler.IRCode, false_b::Core.Compiler.IRCode, args...) -> Type
+    jit_if_controlflow(cond::TracedRNumber{Bool}, true_b::Core.Compiler.IRCode, false_b::Core.Compiler.IRCode, args...) -> Type
 
 During runtime, create an if MLIR operation from two branches `true_b` `false_b` Julia IRCode using the arguments `args`.
 Return either a traced value or a tuple of traced values.
 
 """
 @noinline function jit_if_controlflow(
-        acfs::Tuple{ACF,ACF, IfKind}, cond::Union{Nothing, Reactant.TracedRNumber{Bool}}, r1, r2, args...
+        acfs::Tuple{ACF,ACF, IfKind}, cond::Union{Nothing, TracedRNumber{Bool}}, r1, r2, args...
     )
 
     (tacf, facf, if_kind) = acfs
     synthetic_if = false
     if if_kind.k == Synthetic || if_kind.k == Top
-        cond = acf_signal_return[]::Reactant.TracedRNumber{Bool}
+        cond = acf_signal_return[]::TracedRNumber{Bool}
         synthetic_if = true
     end
 
-    tmp_if_op = Reactant.MLIR.Dialects.stablehlo.if_(
+    tmp_if_op = MLIR.Dialects.stablehlo.if_(
         cond.mlir_data;
-        true_branch = Reactant.MLIR.IR.Region(),
-        false_branch = Reactant.MLIR.IR.Region(),
-        result_0 = [Reactant.MLIR.IR.Type(Nothing)],
+        true_branch = MLIR.IR.Region(),
+        false_branch = MLIR.IR.Region(),
+        result_0 = [MLIR.IR.Type(Nothing)],
     )
 
     begin
@@ -323,27 +323,27 @@ Return either a traced value or a tuple of traced values.
         offset_acf = return_acf ? 2 : 0
     end
 
-    b1 = Reactant.MLIR.IR.Block()
-    push!(Reactant.MLIR.IR.region(tmp_if_op, 1), b1)
-    Reactant.MLIR.IR.activate(b1)
+    b1 = MLIR.IR.Block()
+    push!(MLIR.IR.region(tmp_if_op, 1), b1)
+    MLIR.IR.activate(b1)
     local_args_r1 = deepcopy.(args)
     before_r1 = get_mlir_pointer_or_nothing.(local_args_r1)
     tr1 = !isnothing(r1.value) ? execute_ir(r1.value, local_args_r1...) : ()
     tr1 = upgrade.(tr1)
     after_r1 = get_mlir_pointer_or_nothing.(local_args_r1)
     masked_muted_r1 = before_r1 .!== after_r1
-    Reactant.MLIR.IR.deactivate(b1)
-    b2 = Reactant.MLIR.IR.Block()
-    push!(Reactant.MLIR.IR.region(tmp_if_op, 2), b2)
+    MLIR.IR.deactivate(b1)
+    b2 = MLIR.IR.Block()
+    push!(MLIR.IR.region(tmp_if_op, 2), b2)
 
-    Reactant.MLIR.IR.activate(b2)
+    MLIR.IR.activate(b2)
     local_args_r2 = deepcopy.(args)
     before_r2 = get_mlir_pointer_or_nothing.(local_args_r2)
     tr2 = !isnothing(r2.value) ? execute_ir(r2.value, local_args_r2...) : ()
     tr2 = upgrade.(tr2)
     after_r2 = get_mlir_pointer_or_nothing.(local_args_r2)
     masked_muted_r2 = before_r2 .!== after_r2
-    Reactant.MLIR.IR.deactivate(b2)
+    MLIR.IR.deactivate(b2)
 
     returned_value_return = true_acf_return ? first(tr1) : false_acf_return ? first(tr2) : ()
     true_acf_return && (tr1 = (tr1[2:end]...,))
@@ -368,10 +368,10 @@ Return either a traced value or a tuple of traced values.
     arg2 = (tr2..., local_args_r2[both_mut]..., tr2_muted...)
 
     acf_types = begin
-        Reactant.MLIR.IR.activate(b1)
+        MLIR.IR.activate(b1)
         #TODO: promotion here
         acf1 = if return_acf
-                    (Reactant.Ops.constant(true_acf_return), if false_acf_return default_value(returned_value_return) else  returned_value_return end)
+                    (Ops.constant(true_acf_return), if false_acf_return default_value(returned_value_return) else  returned_value_return end)
                 else
                     ()
                 end
@@ -382,64 +382,64 @@ Return either a traced value or a tuple of traced values.
             arg1 = (acf_return[],)
         end
 
-        Reactant.Ops.return_(acf1..., arg1...)
-        Reactant.MLIR.IR.deactivate(b1)
-        Reactant.MLIR.IR.type.(getfield.(acf1, :mlir_data))
+        Ops.return_(acf1..., arg1...)
+        MLIR.IR.deactivate(b1)
+        MLIR.IR.type.(getfield.(acf1, :mlir_data))
     end
 
     if !isempty(arg2) || contain_acf
-        Reactant.MLIR.IR.activate(b2)
+        MLIR.IR.activate(b2)
         #TODO: promotion here
         acf2 = if return_acf
-                    (Reactant.Ops.constant(false_acf_return), if true_acf_return default_value(returned_value_return) else returned_value_return end)
+                    (Ops.constant(false_acf_return), if true_acf_return default_value(returned_value_return) else returned_value_return end)
                 else
                     ()
                 end
-        Reactant.Ops.return_(acf2..., arg2...)
-        Reactant.MLIR.IR.deactivate(b2)
+        Ops.return_(acf2..., arg2...)
+        MLIR.IR.deactivate(b2)
     end
 
-    return_types = Reactant.MLIR.IR.type.(getfield.(tr2, :mlir_data))
-    mut_types = Reactant.MLIR.IR.type.(getfield.(local_args_r1[both_mut], :mlir_data))
-    mut_types2 = Reactant.MLIR.IR.type.(getfield.(tr2_muted, :mlir_data))
+    return_types = MLIR.IR.type.(getfield.(tr2, :mlir_data))
+    mut_types = MLIR.IR.type.(getfield.(local_args_r1[both_mut], :mlir_data))
+    mut_types2 = MLIR.IR.type.(getfield.(tr2_muted, :mlir_data))
 
-    if_op = Reactant.MLIR.Dialects.stablehlo.if_(
+    if_op = MLIR.Dialects.stablehlo.if_(
         cond.mlir_data;
-        true_branch = Reactant.MLIR.IR.Region(),
-        false_branch = Reactant.MLIR.IR.Region(),
-        result_0 = Reactant.MLIR.IR.Type[acf_types..., return_types..., mut_types..., mut_types2...],
+        true_branch = MLIR.IR.Region(),
+        false_branch = MLIR.IR.Region(),
+        result_0 = MLIR.IR.Type[acf_types..., return_types..., mut_types..., mut_types2...],
     )
-    Reactant.MLIR.API.mlirRegionTakeBody(
-        Reactant.MLIR.IR.region(if_op, 1), Reactant.MLIR.IR.region(tmp_if_op, 1)
+    MLIR.API.mlirRegionTakeBody(
+        MLIR.IR.region(if_op, 1), MLIR.IR.region(tmp_if_op, 1)
     )
-    Reactant.MLIR.API.mlirRegionTakeBody(
-        Reactant.MLIR.IR.region(if_op, 2), Reactant.MLIR.IR.region(tmp_if_op, 2)
+    MLIR.API.mlirRegionTakeBody(
+        MLIR.IR.region(if_op, 2), MLIR.IR.region(tmp_if_op, 2)
     )
 
     results = Vector(undef, length(t2))
     for (i, e) in enumerate(tr2)
         traced = deepcopy(e)
-        traced.mlir_data = Reactant.MLIR.IR.result(if_op, i) #TODO: setmlirdata
+        traced.mlir_data = MLIR.IR.result(if_op, i) #TODO: setmlirdata
         results[i] = traced
     end
 
     arg_offset = length(t1) + offset_acf
     for (i, index) in enumerate(findall((|).(masked_muted_r1, masked_muted_r2)))
-        Reactant.TracedUtils.set_mlir_data!(
-            args[index], Reactant.MLIR.IR.result(if_op, arg_offset + i)
+        TracedUtils.set_mlir_data!(
+            args[index], MLIR.IR.result(if_op, arg_offset + i)
         )
     end
 
     if contain_acf
         if return_acf
-            acf_signal_return[] = Reactant.TracedRNumber{Bool}((), Reactant.MLIR.IR.result(if_op, 1))
-            acf_return[] = value_to_tracedR(Reactant.MLIR.IR.result(if_op, 2))
+            acf_signal_return[] = TracedRNumber{Bool}((), MLIR.IR.result(if_op, 1))
+            acf_return[] = value_to_tracedR(MLIR.IR.result(if_op, 2))
         end
     end
 
-    Reactant.MLIR.API.mlirOperationDestroy(tmp_if_op)
+    MLIR.API.mlirOperationDestroy(tmp_if_op)
 
     return length(results) == 1 ? only(results) : Tuple(results)
 end
 
-Reactant.@skip_rewrite_func jit_if_controlflow
+@skip_rewrite_func jit_if_controlflow

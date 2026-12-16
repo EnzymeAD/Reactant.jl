@@ -61,11 +61,11 @@ function modify_instruction!(frame::CC.InferenceState, index, stmt)
 end
 
 """
-    add_instruction!(ir::CC.CodeInfo, index, stmt; type=CC.NotFound(), next_bb=true)
+    add_instruction!(ir::Core.CodeInfo, index, stmt; type=CC.NotFound(), next_bb=true)
 
 Insert `stmt` into `ir.code` after `index`, offsetting SSA and control flow in all instructions after the insertion point.
 """
-function add_instruction!(ir::CC.CodeInfo, index, stmt; type=CC.NotFound(), next_bb=true)
+function add_instruction!(ir::Core.CodeInfo, index, stmt; type=CC.NotFound(), next_bb=true)
     for (i, c) in enumerate(ir.code)
         ir.code[i] = offset_stmt!(c, index + 1, next_bb)
     end
@@ -89,11 +89,11 @@ function add_instruction!(ir::CC.CodeInfo, index, stmt; type=CC.NotFound(), next
 end
 
 """
-    create_slot!(ir::CC.CodeInfo)::Core.SlotNumber
+    create_slot!(ir::Core.CodeInfo)::Core.SlotNumber
 
 Create a new slot in `ir` and return its SlotNumber.
 """
-function create_slot!(ir::CC.CodeInfo)::Core.SlotNumber
+function create_slot!(ir::Core.CodeInfo)::Core.SlotNumber
     push!(ir.slotflags, 0x00)
     push!(ir.slotnames, Symbol(""))
     Core.SlotNumber(length(ir.slotflags))
@@ -114,14 +114,14 @@ function create_slot!(frame::CC.InferenceState)::Core.SlotNumber
 end
 
 """
-    add_slot_change!(ir::CC.CodeInfo, index, old_slot::Int)
-    add_slot_change!(ir::CC.CodeInfo, index, old_slot::Core.SlotNumber)
+    add_slot_change!(ir::Core.CodeInfo, index, old_slot::Int)
+    add_slot_change!(ir::Core.CodeInfo, index, old_slot::Core.SlotNumber)
 
 Add a slot change at `index` in `ir`, upgrading `old_slot` to a new slot and inserting the upgrade instruction.
 """
-add_slot_change!(ir::CC.CodeInfo, index, old_slot::Int) = add_slot_change!(ir, index, Core.SlotNumber(old_slot))
+add_slot_change!(ir::Core.CodeInfo, index, old_slot::Int) = add_slot_change!(ir, index, Core.SlotNumber(old_slot))
 
-function add_slot_change!(ir::CC.CodeInfo, index, old_slot::Core.SlotNumber)
+function add_slot_change!(ir::Core.CodeInfo, index, old_slot::Core.SlotNumber)
     push!(ir.slotflags, 0x00)
     push!(ir.slotnames, Symbol(""))
     new_slot = Core.SlotNumber(length(ir.slotflags))

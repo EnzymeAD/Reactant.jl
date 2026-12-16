@@ -302,7 +302,7 @@ function extract_multiple_block_ir(
             Tuple{type_from_ssa(new_ir, argtypes, new_returns)...},
         )
         CC.insert_node!(
-            new_ir, CC.SSAValue(n_ssa), tuple, !has_terminator
+            new_ir, Core.SSAValue(n_ssa), tuple, !has_terminator
         )
     else
         length(new_returns) == 1 ? only(new_returns) : nothing
@@ -312,16 +312,16 @@ function extract_multiple_block_ir(
         change_stmt!(new_ir, n_ssa, Core.ReturnNode(retu), Nothing)
     else
         terminator = CC.NewInstruction(Core.ReturnNode(retu), Nothing)
-        CC.insert_node!(new_ir, CC.SSAValue(n_ssa), terminator, true)
+        CC.insert_node!(new_ir, Core.SSAValue(n_ssa), terminator, true)
     end
     return WipExtracting(CC.compact!(new_ir, true))
 end
 
 
-#TODO: replace with Reactant.Ops.mlir_type
+#TODO: replace with Ops.mlir_type
 function mlir_type(x)
-    return Reactant.MLIR.IR.TensorType(
-        size(x), Reactant.MLIR.IR.Type(Reactant.unwrapped_eltype(x))
+    return MLIR.IR.TensorType(
+        size(x), MLIR.IR.Type(unwrapped_eltype(x))
     )
 end
 
@@ -366,7 +366,7 @@ function finish(interp::CC.AbstractInterpreter, wir::WipExtracting, new_args::Ve
     (; ir) = wir
     empty!(ir.argtypes)
     append!(ir.argtypes, new_args)
-    ir = Reactant.rewrite_insts!(ir, interp)[1]
+    ir = rewrite_insts!(ir, interp)[1]
     return ir
 end
 

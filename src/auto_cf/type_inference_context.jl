@@ -25,7 +25,6 @@ invalidate_slot_definition_analysis!(an) = an.slotanalysis = nothing
 end
 
 const meta = Ref(MetaData())
-function get_meta(_::Reactant.ReactantInterp)::MetaData
+function get_meta(_::ReactantInterp)::MetaData
     meta[]
 end
-
