@@ -126,7 +126,7 @@ function dump_mlir(
             fname *= ".mlir"
         else
             if length(mode) > 100
-                mode = mode[1:100]
+                mode = first(mode, 100)
             end
             fname *= "_$(mode).mlir"
         end

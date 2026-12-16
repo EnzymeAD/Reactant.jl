@@ -2225,7 +2225,7 @@ function get_kernel_stats(xplane_file::String)
     return Proto.tensorflow.profiler.KernelStatsDb(reports)
 end
 
-_clip_str(x, N::Int=50) = length(x) > N ? x[1:N] * "..." : x
+_clip_str(x, N::Int=50) = length(x) > N ? first(x, N) * "..." : x
 
 function print_kernel_report(db::Proto.tensorflow.profiler.KernelStatsDb; io::IO=stdout)
     return print_kernel_report(db.reports; io=io)

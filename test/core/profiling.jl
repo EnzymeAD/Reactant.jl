@@ -149,3 +149,9 @@ end
     @test length(traces["/host:CPU"]) == 2
     @test Reactant.Profiler._total_duration(traces, "compile ") == 3
 end
+
+@testset "Profiler._clip_str with Unicode strings" begin
+    @test Reactant.Profiler._clip_str("αβγδεζηθικλ", 4) == "αβγδ..."
+    @test Reactant.Profiler._clip_str("αβγδεζηθικλ", 5) == "αβγδε..."
+    @test Reactant.Profiler._clip_str("αβγ", 5) == "αβγ"
+end

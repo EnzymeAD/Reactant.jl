@@ -1263,7 +1263,7 @@ end
 
 function __add_mhlo_attributes_and_name!(mod::MLIR.IR.Module, f; kwargs...)
     fname = string(f)
-    length(fname) > 10 && (fname = fname[1:7] * "...")
+    length(fname) > 10 && (fname = first(fname, 7) * "...")
     __add_mhlo_attributes_and_name!(mod, fname; kwargs...)
     return nothing
 end
