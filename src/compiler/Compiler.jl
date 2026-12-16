@@ -323,7 +323,7 @@ Base.@nospecializeinfer function compile_mlir!(
         raise isa Bool && (raise = true)
     end
 
-    passes = pass_pipelines(
+    passes = pipeline_passes(
         compile_options,
         client,
         backend;
@@ -336,8 +336,11 @@ Base.@nospecializeinfer function compile_mlir!(
     # `:kernelad` is `:all` with extra passes to differentiate through kernel calls
     is_all = compile_options.optimization_passes === :all || is_kernelad
 
-    run_optimization_pipeline!(
-        mod, compile_options, passes; backend, is_all, is_kernelad, is_sharded
+    run_optimization_pipeline_stage1!(
+        mod, compile_options, passes; backend, is_all, is_kernelad
+    )
+    run_optimization_pipeline_stage2!(
+        mod, compile_options, passes; backend, is_all, is_sharded
     )
 
     # Now we resolve paddings if `optimize_then_pad`
@@ -371,14 +374,7 @@ Base.@nospecializeinfer function compile_mlir!(
 
     run_finalization_passes!(mod, compile_options)
 
-    (;
-        func3,
-        ret,
-        preserved_args,
-        linear_results2,
-        out_tys2,
-        result_shardings_after_masking,
-    ) = rewrite_entry_function!(
+    (; func3, ret, preserved_args, linear_results2, out_tys2, result_shardings_after_masking) = rewrite_entry_function!(
         mod, fnname, compiled_f, in_tys, linear_results, result_shardings
     )
 
@@ -494,8 +490,7 @@ Base.@nospecializeinfer function trace_mlir_fn!(
     return mlir_fn_res
 end
 
-# Builds the pass pipelines that `compile_mlir!` runs.
-function pass_pipelines(
+function pipeline_passes(
     compile_options::CompileOptions,
     client,
     backend::String;
@@ -681,28 +676,22 @@ function pass_pipelines(
     )
 end
 
-# Runs the pass pipeline selected by `compile_options.optimization_passes`.
-function run_optimization_pipeline!(
+function run_optimization_pipeline_stage1!(
     mod,
     compile_options::CompileOptions,
     passes;
     backend::String,
     is_all::Bool,
     is_kernelad::Bool,
-    is_sharded::Bool,
 )
     (;
         kern,
-        jit,
         opt_passes,
         opt_passes2,
         raise_passes,
-        lower_enzymexla_passes,
         kernelad_pre_enzyme_passes,
         kernelad_post_enzyme_passes,
         legalize_chlo_to_stablehlo,
-        recognize_comms,
-        lower_comms,
     ) = passes
 
     # Raise any triton kernel that might exist as a custom call
@@ -738,7 +727,6 @@ function run_optimization_pipeline!(
                         "enzyme-simplify-math", legalize_chlo_to_stablehlo..., opt_passes2
                     ],
                     compile_options.raise_first ? String[] : raise_pass_list,
-                    String[lower_enzymexla_passes, jit],
                 ),
                 ",",
             ),
@@ -891,9 +879,6 @@ function run_optimization_pipeline!(
                             end
                         )...,
                         opt_passes2,
-                        lower_enzymexla_passes,
-                        "lower-impulse-trace-ops{backend=$backend}",
-                        jit,
                     ]
                 else
                     [
@@ -919,9 +904,6 @@ function run_optimization_pipeline!(
                         opt_passes2,
                         kern,
                         raise_passes,
-                        lower_enzymexla_passes,
-                        "lower-impulse-trace-ops{backend=$backend}",
-                        jit,
                     ]
                 end,
                 ",",
@@ -955,8 +937,6 @@ function run_optimization_pipeline!(
                     "canonicalize",
                     "remove-unnecessary-enzyme-ops",
                     "enzyme-simplify-math",
-                    lower_enzymexla_passes,
-                    jit,
                 ],
                 ',',
             ),
@@ -976,8 +956,6 @@ function run_optimization_pipeline!(
                         opt_passes2,
                         enzyme_pass,
                         "canonicalize,remove-unnecessary-enzyme-ops,enzyme-simplify-math",
-                        lower_enzymexla_passes,
-                        jit,
                     ]
                 else
                     [
@@ -989,8 +967,6 @@ function run_optimization_pipeline!(
                         "canonicalize,remove-unnecessary-enzyme-ops,enzyme-simplify-math",
                         kern,
                         raise_passes,
-                        lower_enzymexla_passes,
-                        jit,
                     ]
                 end,
                 ',',
@@ -1003,6 +979,38 @@ function run_optimization_pipeline!(
         run_pass_pipeline!(mod, "enzyme-batch", "enzyme-batch")
     elseif compile_options.optimization_passes isa String
         run_pass_pipeline!(mod, compile_options.optimization_passes, "custom_pass")
+    end
+
+    return nothing
+end
+
+function run_optimization_pipeline_stage2!(
+    mod,
+    compile_options::CompileOptions,
+    passes;
+    backend::String,
+    is_all::Bool,
+    is_sharded::Bool,
+)
+    (; jit, lower_enzymexla_passes, recognize_comms, lower_comms) = passes
+
+    mode = compile_options.optimization_passes
+    if mode === :all ||
+        mode === :kernelad ||
+        mode === :after_enzyme ||
+        mode === :before_enzyme
+        run_pass_pipeline!(mod, join([lower_enzymexla_passes, jit], ","), String(mode))
+    elseif mode === :probprog
+        run_pass_pipeline!(
+            mod,
+            join(
+                [lower_enzymexla_passes, "lower-impulse-trace-ops{backend=$backend}", jit],
+                ",",
+            ),
+            "impulse",
+        )
+    elseif mode === :noopt
+        run_pass_pipeline!(mod, join([lower_enzymexla_passes, jit], ","), "only_enzyme")
     end
 
     if is_all && (
@@ -1113,9 +1121,7 @@ function resolve_padding!(
         [
             MLIR.IR.Location(
                 MLIR.API.mlirValueGetLocation(
-                    MLIR.IR.argument(
-                        MLIR.IR.first_block(MLIR.IR.region(compiled_f, 1)), i
-                    ),
+                    MLIR.IR.argument(MLIR.IR.first_block(MLIR.IR.region(compiled_f, 1)), i)
                 ),
             ) for i in 1:length(linear_args)
         ],
@@ -1161,15 +1167,9 @@ function resolve_padding!(
                 Reactant.TracedUtils.promote_to(
                     TracedRNumber{Reactant.unwrapped_eltype(res)}, 0
                 ).mlir_data;
-                edge_padding_low=MLIR.IR.DenseArrayAttribute(
-                    fill(0, length(padding))
-                ),
-                edge_padding_high=MLIR.IR.DenseArrayAttribute(
-                    collect(reverse(padding))
-                ),
-                interior_padding=MLIR.IR.DenseArrayAttribute(
-                    fill(0, length(padding))
-                ),
+                edge_padding_low=MLIR.IR.DenseArrayAttribute(fill(0, length(padding))),
+                edge_padding_high=MLIR.IR.DenseArrayAttribute(collect(reverse(padding))),
+                interior_padding=MLIR.IR.DenseArrayAttribute(fill(0, length(padding))),
             )
 
             results[i] = MLIR.IR.result(pad_op, 1)
@@ -1202,9 +1202,7 @@ function resolve_padding!(
 
     MLIR.IR.setattr!(compiled_f, "sym_visibility", MLIR.IR.Attribute("private"))
     run_pass_pipeline!(
-        mod,
-        "inline{default-pipeline=canonicalize max-iterations=4}",
-        "inline_pad_opts",
+        mod, "inline{default-pipeline=canonicalize max-iterations=4}", "inline_pad_opts"
     )
 
     compiled_f = func_with_padding
@@ -1269,9 +1267,7 @@ function run_shardy_passes!(
                 [
                     "sdy-propagation-pipeline",
                     "sdy-close-shardings",
-                    get_optimize_comms_passes(
-                        compile_options.optimize_communications
-                    )...,
+                    get_optimize_comms_passes(compile_options.optimize_communications)...,
                     "func.func(sdy-reshard-to-collectives)",
                 ],
                 ",",
@@ -1287,9 +1283,7 @@ function run_shardy_passes!(
             join(
                 [
                     "sdy-close-shardings",
-                    get_optimize_comms_passes(
-                        compile_options.optimize_communications
-                    )...,
+                    get_optimize_comms_passes(compile_options.optimize_communications)...,
                     "xla-sdy-stablehlo-export-pipeline",
                 ],
                 ",",
@@ -1303,9 +1297,7 @@ function run_shardy_passes!(
                 [
                     "sdy-propagation-pipeline",
                     "sdy-close-shardings",
-                    get_optimize_comms_passes(
-                        compile_options.optimize_communications
-                    )...,
+                    get_optimize_comms_passes(compile_options.optimize_communications)...,
                     "func.func(sdy-reshard-to-collectives)",
                     "xla-sdy-stablehlo-export-pipeline",
                 ],
