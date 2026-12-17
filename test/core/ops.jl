@@ -1242,6 +1242,34 @@ end
     @test r_hlo ≈ squeeze_dims(r)
 end
 
+@testset "reduce with captured scalars (#3903)" begin
+    # a + b + c*a*b is associative and has identity zero for any c.
+    function captured_reduce(x, c)
+        init = Reactant.promote_to(Reactant.TracedRNumber{Int64}, 0)
+        body(a, b) = a + b + c * a * b
+        return Ops.reduce(x, init, [1], body)
+    end
+
+    x = Reactant.to_rarray(Int64[1, 2, 3, 4])
+    c = ConcreteRNumber(Int64(2))
+    compiled = @compile captured_reduce(x, c)
+    @test Array(compiled(x, c))[] == 472
+    @test Array(compiled(x, ConcreteRNumber(Int64(0))))[] == 10
+
+    function two_reductions(x, y, c, d)
+        init = Reactant.promote_to(Reactant.TracedRNumber{Int64}, 0)
+        body(a, b, u, v) = (a + u + c * a * u, b + v + d * b * v)
+        return Ops.reduce([x, y], [init, init], [1], body)
+    end
+
+    a = Reactant.to_rarray(Int64[1 2; 3 4])
+    b = Reactant.to_rarray(Int64[2 1; 2 3])
+    d = ConcreteRNumber(Int64(1))
+    r1, r2 = @jit two_reductions(a, b, c, d)
+    @test Array(r1) == [10, 22]
+    @test Array(r2) == [8, 7]
+end
+
 @testset "const dedup" begin
     x = Reactant.to_rarray([11, 12, 13, 14])
     function const_dedup(x)

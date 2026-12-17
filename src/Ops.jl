@@ -3659,19 +3659,22 @@ Produces a [`Reactant.MLIR.Dialects.sdy.sharding_constraint`](@ref) operation wi
     end
 end
 
-function _construct_reduce_function(f::F, Ts::Type...) where {F}
+function _construct_reduce_function(f::F, Ts::Type...; captures=nothing) where {F}
     inputs_1 = [Reactant.promote_to(TracedRNumber{T}, 0) for T in Ts]
     inputs_2 = [Reactant.promote_to(TracedRNumber{T}, 0) for T in Ts]
-    func =
-        Reactant.TracedUtils.make_mlir_fn(
-            f,
-            (inputs_1..., inputs_2...),
-            (),
-            "reduce_fn" * string(f),
-            false;
-            args_in_result=:none,
-            return_dialect=:stablehlo,
-        ).f
+    traced = Reactant.TracedUtils.make_mlir_fn(
+        f,
+        (inputs_1..., inputs_2...),
+        (),
+        "reduce_fn" * string(f),
+        false;
+        args_in_result=:none,
+        return_dialect=:stablehlo,
+        argprefix=gensym("reduce_arg"),
+        resprefix=gensym("reduce_result"),
+        resargprefix=gensym("reduce_resarg"),
+    )
+    func = traced.f
 
     @assert MLIR.IR.nregions(func) == 1
     ftype_attr = MLIR.IR.getattr(func, "function_type")
@@ -3688,7 +3691,41 @@ function _construct_reduce_function(f::F, Ts::Type...) where {F}
     MLIR.API.mlirRegionTakeBody(fn, MLIR.IR.region(func, 1))
     MLIR.IR.rmfromparent!(func)
 
+    n = length(Ts)
+    block = first(fn)
+    ncaptures = MLIR.IR.nargs(block) - 2n
+    if ncaptures > 0
+        captures === nothing && throw(
+            ArgumentError("reduce_window does not support captured traced values")
+        )
+        # make_mlir_fn puts the closure's arguments before the two groups of
+        # reducer arguments. XLA cannot export references to an enclosing region.
+        for value in Iterators.take(keys(traced.seen_args), ncaptures)
+            value isa TracedRNumber ||
+                throw(ArgumentError("reduce only supports scalar traced captures"))
+            push!(captures, value)
+        end
+        _lift_reduce_captures!(block, n, ncaptures)
+    end
     return fn
+end
+
+function _lift_reduce_captures!(block, n, ncaptures)
+    # Turn (captures, lhs, rhs) into (captures, lhs, captures', rhs).
+    # Both sides carry the same scalars, so the reducer can return the left copy.
+    ret = MLIR.IR.terminator(block)
+    operands = MLIR.API.MlirValue[]
+    for i in 1:ncaptures
+        arg = MLIR.IR.argument(block, i)
+        # The C API takes a zero-based insertion position.
+        MLIR.API.mlirBlockInsertArgument(
+            block, ncaptures + n + i - 1, MLIR.IR.type(arg), MLIR.IR.location(ret)
+        )
+        push!(operands, arg.ref)
+    end
+    append!(operands, (v.ref for v in MLIR.IR.operands(ret)))
+    MLIR.API.mlirOperationSetOperands(ret, length(operands), operands)
+    return nothing
 end
 
 """
@@ -3772,6 +3809,17 @@ end
 
     reduced_shape = Tuple(deleteat!(collect(Int64, size(xs[1])), dimensions))
 
+    captures = TracedRNumber[]
+    body = _construct_reduce_function(fn, unwrapped_eltype.(xs)...; captures)
+    if !isempty(captures)
+        # Supply each captured scalar as both a broadcast input and its init.
+        # This preserves the value for every possible reduction tree.
+        shape = collect(Int, size(xs[1]))
+        extra = TracedRArray[broadcast_in_dim(c, Int[], shape; location) for c in captures]
+        xs = append!(extra, xs)
+        init_values = TracedRNumber[captures; init_values]
+    end
+
     op = stablehlo.reduce(
         [Reactant.TracedUtils.get_mlir_data(x) for x in xs],
         [Reactant.TracedUtils.get_mlir_data(init_value) for init_value in init_values];
@@ -3781,14 +3829,14 @@ end
             ) for x in xs
         ],
         dimensions=MLIR.IR.Attribute(dimensions .- 1),
-        body=_construct_reduce_function(fn, [unwrapped_eltype(x) for x in xs]...),
+        body,
         location,
     )
 
     return [
         TracedRArray{unwrapped_eltype(xs[i]),length(reduced_shape)}(
             (), MLIR.IR.result(op, i), reduced_shape
-        ) for i in 1:MLIR.IR.nresults(op)
+        ) for i in (length(captures) + 1):MLIR.IR.nresults(op)
     ]
 end
 
