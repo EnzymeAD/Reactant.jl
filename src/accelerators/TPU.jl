@@ -263,6 +263,16 @@ function cloud_tpu_init!()
         ENV["LIBTPU_INIT_ARGS"] =
             get(ENV, "LIBTPU_INIT_ARGS", "") * " --xla_tpu_use_enhanced_launch_barrier=true"
     end
+    # Raise the fusion instruction limit (default 1000) to avoid performance
+    # degradation on large fused kernels.
+    if !occursin(
+        r"(?:^|\s)--?xla_jf_fusion_max_instruction_count_for_window_config(?:=|\s|$)",
+        get(ENV, "LIBTPU_INIT_ARGS", ""),
+    )
+        ENV["LIBTPU_INIT_ARGS"] =
+            get(ENV, "LIBTPU_INIT_ARGS", "") *
+            " --xla_jf_fusion_max_instruction_count_for_window_config=4000"
+    end
 
     # Set tensorstore variables
     ENV["TENSORSTORE_CURL_LOW_SPEED_TIME_SECONDS"] = get(
