@@ -5,7 +5,6 @@ mutable struct SlotAnalysis
     slot_bb_usage::Vector{Set{Int}}
 end
 
-
 #simple version of `CC.scan_slot_def_use`
 function fill_slot_definition_map(frame::CC.InferenceState)
     n_slot = length(frame.src.slotnames)
@@ -43,5 +42,3 @@ function fill_slot_usage_map(frame::CC.InferenceState)
     end
     return v
 end
-
-

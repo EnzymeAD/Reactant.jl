@@ -26,5 +26,5 @@ end
 
 const meta = Ref(MetaData())
 function get_meta(_::ReactantInterp)::MetaData
-    meta[]
+    return meta[]
 end

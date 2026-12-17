@@ -6,7 +6,7 @@ include("type_inference_context.jl")
 @skip_rewrite_func traced_protection
 
 @noinline upgrade(x) = Ops.constant(x)
-@noinline upgrade(x::Union{TracedRNumber, TracedRArray}) = x
+@noinline upgrade(x::Union{TracedRNumber,TracedRArray}) = x
 @skip_rewrite_func upgrade
 
 @enum UpgradeSlot NoUpgrade UpgradeLocally UpgradeDefinition UpgradeDefinitionGlobal
@@ -41,9 +41,8 @@ function reset_frame!(interp::CC.AbstractInterpreter, frame::CC.InferenceState)
         frame.slottypes[i] = argtyp
         (frame.bb_vartables[1]::Vector{CC.VarState})[i] = CC.VarState(argtyp, i > nargtypes)
     end
-    return
+    return nothing
 end
-
 
 warnlength::Int = 2500
 #TODO: back to previous way to do this
@@ -60,7 +59,14 @@ function CC.typeinf(interp::ReactantInterp, frame::CC.InferenceState)
             if length(callstack) - frame.frameid >= minwarn
                 topmethod = callstack[1].linfo
                 topmethod.def isa Method || (topmethod = callstack[2].linfo)
-                print(Core.stderr, "info: inference of ", topmethod, " exceeding ", length(callstack), " frames (may be slow).\n")
+                print(
+                    Core.stderr,
+                    "info: inference of ",
+                    topmethod,
+                    " exceeding ",
+                    length(callstack),
+                    " frames (may be slow).\n",
+                )
                 minwarn *= 2
             end
             topcallee = (callstack[end]::CC.InferenceState)
@@ -85,31 +91,37 @@ function CC.typeinf(interp::ReactantInterp, frame::CC.InferenceState)
             prev = length(callee.tasks) + 1
             #CUSTOM TYPE INFERENCE
             begin
-                current_state = if true && (@static (VERSION < v"1.13" && VERSION > v"1.12")) &&
+                current_state =
+                    if true &&
+                        (@static (VERSION < v"1.13" && VERSION > v"1.12")) &&
                         callee.mod == Main &&
                         is_traced(callee.linfo.specTypes) &&
                         (typeof(interp) == ReactantInterp)
+                        meta = get_meta(interp)
+                        AUTO_CF_LOG[] && (
+                            haskey(meta.analysis_map, mi_key(callee.linfo)) ||
+                            @info "auto control flow tracing enabled: $(callee.linfo)"
+                        )
+                        mi_analysis = get!(meta.analysis_map, mi_key(callee.linfo)) do
+                            normalize_exit!(callee)
+                            AUTO_CF_LOG[] && @error "callee" callee.cfg callee.src
+                            cf_tree = control_flow_extraction(callee.cfg)
+                            acf_propagation!(cf_tree)
+                            return Analysis(; tree=cf_tree)
+                        end
 
-                    meta = get_meta(interp)
-                    AUTO_CF_LOG[] && (haskey(meta.analysis_map, mi_key(callee.linfo)) || @info "auto control flow tracing enabled: $(callee.linfo)")
-                    mi_analysis = get!(meta.analysis_map, mi_key(callee.linfo)) do
-                        normalize_exit!(callee)
-                        AUTO_CF_LOG[] && @error "callee" callee.cfg callee.src
-                        cf_tree = control_flow_extraction(callee.cfg)
-                        acf_propagation!(cf_tree)
-                        Analysis(; tree = cf_tree)
-                    end
-
-                    tmp = typeinf_local_traced(interp, callee, nextstates[nextstateid], mi_analysis)
-                    if isnothing(tmp)
-                        reset_frame!(interp, callee)
-                        CC.CurrentState()
+                        tmp = typeinf_local_traced(
+                            interp, callee, nextstates[nextstateid], mi_analysis
+                        )
+                        if isnothing(tmp)
+                            reset_frame!(interp, callee)
+                            CC.CurrentState()
+                        else
+                            tmp
+                        end
                     else
-                        tmp
+                        CC.typeinf_local(interp, callee, nextstates[nextstateid])
                     end
-                else
-                    CC.typeinf_local(interp, callee, nextstates[nextstateid])
-                end
                 nextstates[nextstateid] = current_state
                 reverse!(callee.tasks, prev)
             end
@@ -137,7 +149,9 @@ function CC.typeinf(interp::ReactantInterp, frame::CC.InferenceState)
             for i in callee.cycleid:length(callstack)
                 caller = callstack[i]::CC.InferenceState
                 @assert caller.cycleid == callee.cycleid
-                if !isempty(caller.tasks) || isdefined(nextstates[i + 1 - frame.frameid], :result) || !isempty(caller.ip)
+                if !isempty(caller.tasks) ||
+                    isdefined(nextstates[i + 1 - frame.frameid], :result) ||
+                    !isempty(caller.ip)
                     no_active_ips_in_cycle = false
                     break
                 end
@@ -163,12 +177,18 @@ function CC.typeinf(interp::ReactantInterp, frame::CC.InferenceState)
         time_before = time_now
     end
     #@assert all(nextresult -> !isdefined(nextresult, :result), nextstates)
-    AUTO_CF_LOG[] && haskey(get_meta(interp).analysis_map, mi_key(frame.linfo)) && @error "end type inference:" frame.linfo  frame.src
+    AUTO_CF_LOG[] &&
+        haskey(get_meta(interp).analysis_map, mi_key(frame.linfo)) &&
+        @error "end type inference:" frame.linfo frame.src
     return CC.is_inferred(frame)
 end
 
-
-function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.InferenceState, nextresult::CC.CurrentState, mi_analysis::Analysis)
+function typeinf_local_traced(
+    interp::CC.AbstractInterpreter,
+    frame::CC.InferenceState,
+    nextresult::CC.CurrentState,
+    mi_analysis::Analysis,
+)
     cf_tree = mi_analysis.tree
     @assert !CC.is_inferred(frame)
     W = frame.ip
@@ -189,7 +209,13 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
         currsaw_latestworld = nextresult.currsaw_latestworld
         stmt = frame.src.code[currpc]
 
-        result = CC.abstract_eval_basic_statement(interp, stmt, CC.StatementState(currstate, currsaw_latestworld), frame, nextresult.result)
+        result = CC.abstract_eval_basic_statement(
+            interp,
+            stmt,
+            CC.StatementState(currstate, currsaw_latestworld),
+            frame,
+            nextresult.result,
+        )
         #@info "$stmt : $result"
         cf_tree = move_tree_position(cf_tree, currbb)
         traced_cf = current_tree_traced_cf(cf_tree)
@@ -231,7 +257,12 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
                 elseif isa(stmt, Core.GotoIfNot)
                     condx = stmt.cond
                     condslot = CC.ssa_def_slot(condx, frame)
-                    condt = CC.abstract_eval_value(interp, condx, CC.StatementState(currstate, currsaw_latestworld), frame)
+                    condt = CC.abstract_eval_value(
+                        interp,
+                        condx,
+                        CC.StatementState(currstate, currsaw_latestworld),
+                        frame,
+                    )
 
                     #AutoCF: detect traced cf
                     begin
@@ -254,7 +285,6 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
                                     protect_goto_if_not!(frame, currbb)
                                     return nothing
                                 end
-
                             end
                         end
                     end
@@ -265,10 +295,13 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
                         @goto find_next_bb
                     end
                     orig_condt = condt
-                    if !(isa(condt, Core.Const) || isa(condt, CC.Conditional)) && isa(condslot, Core.SlotNumber)
+                    if !(isa(condt, Core.Const) || isa(condt, CC.Conditional)) &&
+                        isa(condslot, Core.SlotNumber)
                         # if this non-`Conditional` object is a slot, we form and propagate
                         # the conditional constraint on it
-                        condt = CC.Conditional(condslot, Core.Const(true), Core.Const(false))
+                        condt = CC.Conditional(
+                            condslot, Core.Const(true), Core.Const(false)
+                        )
                     end
                     condval = CC.maybe_extract_const_bool(condt)
                     nothrow = (condval !== nothing) || CC.:(⊑)(𝕃ᵢ, orig_condt, Bool)
@@ -276,7 +309,9 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
                         CC.add_curr_ssaflag!(frame, CC.IR_FLAG_NOTHROW)
                     else
                         CC.update_exc_bestguess!(interp, TypeError, frame)
-                        CC.propagate_to_error_handler!(currstate, currsaw_latestworld, frame, 𝕃ᵢ)
+                        CC.propagate_to_error_handler!(
+                            currstate, currsaw_latestworld, frame, 𝕃ᵢ
+                        )
                         CC.merge_effects!(interp, frame, CC.EFFECTS_THROWS)
                     end
 
@@ -315,7 +350,13 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
                         # We continue with the true branch, but process the false
                         # branch here.
                         if isa(condt, CC.Conditional)
-                            else_change = CC.conditional_change(𝕃ᵢ, currstate, condt, #=then_or_else=# false)
+                            else_change = CC.conditional_change(
+                                𝕃ᵢ,
+                                currstate,
+                                condt,
+                                #=then_or_else=#
+                                false,
+                            )
                             if else_change !== nothing
                                 elsestate = Base.copy(currstate)
                                 CC.stoverwrite1!(elsestate, else_change)
@@ -325,19 +366,47 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
                                 elsestate = currstate
                             end
                             if condslot isa Core.SlotNumber # refine the type of this conditional object itself for this else branch
-                                CC.stoverwrite1!(elsestate, CC.condition_object_change(currstate, condt, condslot, #=then_or_else=# false))
+                                CC.stoverwrite1!(
+                                    elsestate,
+                                    CC.condition_object_change(
+                                        currstate,
+                                        condt,
+                                        condslot,
+                                        #=then_or_else=#
+                                        false,
+                                    ),
+                                )
                             end
-                            else_changed = CC.update_bbstate!(𝕃ᵢ, frame, falsebb, elsestate, currsaw_latestworld)
-                            then_change = CC.conditional_change(𝕃ᵢ, currstate, condt, #=then_or_else=# true)
+                            else_changed = CC.update_bbstate!(
+                                𝕃ᵢ, frame, falsebb, elsestate, currsaw_latestworld
+                            )
+                            then_change = CC.conditional_change(
+                                𝕃ᵢ,
+                                currstate,
+                                condt,
+                                #=then_or_else=#
+                                true,
+                            )
                             thenstate = currstate
                             if then_change !== nothing
                                 CC.stoverwrite1!(thenstate, then_change)
                             end
                             if condslot isa Core.SlotNumber # refine the type of this conditional object itself for this then branch
-                                CC.stoverwrite1!(thenstate, CC.condition_object_change(currstate, condt, condslot, #=then_or_else=# true))
+                                CC.stoverwrite1!(
+                                    thenstate,
+                                    CC.condition_object_change(
+                                        currstate,
+                                        condt,
+                                        condslot,
+                                        #=then_or_else=#
+                                        true,
+                                    ),
+                                )
                             end
                         else
-                            else_changed = CC.update_bbstate!(𝕃ᵢ, frame, falsebb, currstate, currsaw_latestworld)
+                            else_changed = CC.update_bbstate!(
+                                𝕃ᵢ, frame, falsebb, currstate, currsaw_latestworld
+                            )
                         end
                         if else_changed
                             CC.handle_control_backedge!(interp, frame, currpc, stmt.dest)
@@ -346,9 +415,16 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
                         @goto fallthrough
                     end
                 elseif isa(stmt, Core.ReturnNode)
-                    rt = CC.abstract_eval_value(interp, stmt.val, CC.StatementState(currstate, currsaw_latestworld), frame)
+                    rt = CC.abstract_eval_value(
+                        interp,
+                        stmt.val,
+                        CC.StatementState(currstate, currsaw_latestworld),
+                        frame,
+                    )
                     if CC.update_bestguess!(interp, frame, currstate, rt)
-                        CC.update_cycle_worklists!(frame) do caller::CC.InferenceState, caller_pc::Int
+                        CC.update_cycle_worklists!(
+                            frame
+                        ) do caller::CC.InferenceState, caller_pc::Int
                             # no reason to revisit if that call-site doesn't affect the final result
                             return caller.ssavaluetypes[caller_pc] !== Any
                         end
@@ -359,7 +435,12 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
                     ssavaluetypes[currpc] = Any
                     CC.add_curr_ssaflag!(frame, CC.IR_FLAG_NOTHROW)
                     if isdefined(stmt, :scope)
-                        scopet = CC.abstract_eval_value(interp, stmt.scope, CC.StatementState(currstate, currsaw_latestworld), frame)
+                        scopet = CC.abstract_eval_value(
+                            interp,
+                            stmt.scope,
+                            CC.StatementState(currstate, currsaw_latestworld),
+                            frame,
+                        )
                         handler = CC.gethandler(frame, currpc + 1)::CC.TryCatchFrame
                         @assert handler.scopet !== nothing
                         if !CC.(:⊑)(𝕃ᵢ, scopet, handler.scopet)
@@ -384,7 +465,9 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
             result = CC.abstract_eval_basic_statement(interp, stmt, sstate, frame)
             #@info "$stmt : $result"
             if result isa CC.Future{CC.RTEffects}
-                return CC.CurrentState(result, currstate, currsaw_latestworld, bbstart, bbend)
+                return CC.CurrentState(
+                    result, currstate, currsaw_latestworld, bbstart, bbend
+                )
             else
                 @label injected_result
                 (; rt, exct, effects, changes, refinements, currsaw_latestworld) = result
@@ -405,12 +488,17 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
                     if !(stmt isa Core.SlotNumber)
                         terminal_block_if = nothing
                     else
-                        terminal_if_union_handling!(frame, rt, stmt, terminal_block_if) && (invalidate_slot_definition_analysis!(mi_analysis); return nothing)
+                        terminal_if_union_handling!(frame, rt, stmt, terminal_block_if) && (
+                            invalidate_slot_definition_analysis!(mi_analysis);
+                            return nothing
+                        )
                     end
                 end
 
                 if !isnothing(traced_cf)
-                    slot_state = check_and_upgrade_slot!(mi_analysis, traced_cf::Tree, frame, stmt, rt, currstate)
+                    slot_state = check_and_upgrade_slot!(
+                        mi_analysis, traced_cf::Tree, frame, stmt, rt, currstate
+                    )
                     #TODO: inference doesn't need to be fully reset in every case: simpler for correctness to handle that this way for now.
                     #slot_state == NoUpgrade || @warn "Apply Rule" slot_state stmt
                     if slot_state === UpgradeDefinition #Slot Upgrade ...
@@ -437,7 +525,9 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
                 CC.stoverwrite1!(currstate, changes)
             end
             if refinements isa CC.SlotRefinement
-                CC.apply_refinement!(𝕃ᵢ, refinements.slot, refinements.typ, currstate, changes)
+                CC.apply_refinement!(
+                    𝕃ᵢ, refinements.slot, refinements.typ, currstate, changes
+                )
             elseif refinements isa Vector{Any}
                 for i in 1:length(refinements)
                     newtyp = refinements[i]
@@ -458,7 +548,6 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
                     return nothing
                 end
             end
-
 
             CC.record_ssa_assign!(𝕃ᵢ, currpc, rt, frame)
         end # for currpc in bbstart:bbend
@@ -510,7 +599,7 @@ function move_tree_position(tree::Tree, currbb::Int)::Tree
     return tree
 end
 
-function current_tree_traced_cf(tree::Tree)::Union{Nothing, Tree}
+function current_tree_traced_cf(tree::Tree)::Union{Nothing,Tree}
     isnothing(tree.node) && return nothing
     #NOTE: even non traced loop must be returned by this in order to upgrade control-flow
     tree.node isa LoopStructure && return tree
@@ -518,7 +607,7 @@ function current_tree_traced_cf(tree::Tree)::Union{Nothing, Tree}
     return current_tree_traced_cf(tree.parent[])
 end
 
-function current_if_terminal(tree::Tree, currbb::Int)::Union{Nothing, IfStructure}
+function current_if_terminal(tree::Tree, currbb::Int)::Union{Nothing,IfStructure}
     for child in tree.children
         child.traced == Yes || continue
         node = child.node
@@ -529,15 +618,17 @@ function current_if_terminal(tree::Tree, currbb::Int)::Union{Nothing, IfStructur
     return nothing
 end
 
-function terminal_if_union_handling!(frame::CC.InferenceState, rt::Type, stmt, terminal_block_if::IfStructure)
+function terminal_if_union_handling!(
+    frame::CC.InferenceState, rt::Type, stmt, terminal_block_if::IfStructure
+)
     if rt isa Union
         union_types = Base.uniontypes(rt)
         if length(union_types) > 1
             #TODO: proper check: must change an union only in case like this: Union{Int, Traced{Int}}
             if length(is_traced.(union_types)) == 1
                 if haskey(terminal_block_if.meta, :unbalanced_slots)
-                 stmt in terminal_block_if.meta[:unbalanced_slots] &&
-                    error("cannot support $stmt : $rt")
+                    stmt in terminal_block_if.meta[:unbalanced_slots] &&
+                        error("cannot support $stmt : $rt")
                 else
                     terminal_block_if.meta[:unbalanced_slots] = Set{Core.SlotNumber}()
                 end
@@ -568,15 +659,14 @@ function terminal_if_union_handling!(frame::CC.InferenceState, rt::Type, stmt, t
     return false
 end
 
-
 #HACK: add a general T to Traced{T} conversion
-function traced_iterator(::Type{Union{Nothing, Tuple{T, T}}}) where {T}
+function traced_iterator(::Type{Union{Nothing,Tuple{T,T}}}) where {T}
     is_traced(T) && return T
     Tout = TracedRNumber{T}
-    return Union{Nothing, Tuple{Tout, Nothing}}
+    return Union{Nothing,Tuple{Tout,Nothing}}
 end
 
-traced_iterator(t::Type{Tuple{T, T}}) where {T} = traced_iterator(Union{Nothing, t})
+traced_iterator(t::Type{Tuple{T,T}}) where {T} = traced_iterator(Union{Nothing,t})
 
 traced_iterator(t) = begin
     if !is_traced(t)
@@ -585,8 +675,7 @@ traced_iterator(t) = begin
     t
 end
 
-
-function can_upgrade_loop(traced_cf::Union{Nothing, Tree}, rt)
+function can_upgrade_loop(traced_cf::Union{Nothing,Tree}, rt)
     !isnothing(traced_cf) || return false
     traced_cf.node isa LoopStructure || return false
     traced_cf.traced == No || return false
@@ -596,7 +685,6 @@ end
 
 #NOTE: for JETLS
 can_upgrade_loop(::Nothing, ::Any) = false
-
 
 # a = expr
 # =>
@@ -627,7 +715,7 @@ function apply_slot_upgrade!(frame::CC.InferenceState, pos::Int, rt)::Bool
                 stmt.args[1],
                 Expr(:call, GlobalRef(@__MODULE__, :upgrade), Core.SSAValue(pos)),
             );
-            next_bb = false,
+            next_bb=false,
         )
     elseif r isa Core.SlotNumber || r isa Core.SSAValue || true #TODO: for expr we must create a new call and the expr
         frame.src.code[pos] = Expr(
@@ -639,8 +727,9 @@ function apply_slot_upgrade!(frame::CC.InferenceState, pos::Int, rt)::Bool
     return true
 end
 
-
-@inline function check_and_upgrade_slot!(an::Analysis, tree::Tree, frame::CC.InferenceState, stmt, rt, currstate)
+@inline function check_and_upgrade_slot!(
+    an::Analysis, tree::Tree, frame::CC.InferenceState, stmt, rt, currstate
+)
     stmt isa Expr || return NoUpgrade
     stmt.head == :(=) || return NoUpgrade
     rt_traced = is_traced(rt)::Bool
@@ -684,9 +773,9 @@ end
         slot_definition_bb in last_cf.body_bbs && return NoUpgrade
         for_stack_cond =
             (last_cf.kind == For) && (
-            slot_definition_bb == last_cf.header_bb ||
+                slot_definition_bb == last_cf.header_bb ||
                 in_branch(an.tree, slot_definition_bb)
-        )
+            )
         while_stack_cond =
             (last_cf.kind == While) && (slot_definition_bb + 1 == last_cf.header_bb) #While loops to header block: slot upgrade must be done before this block
         if for_stack_cond || while_stack_cond
@@ -746,7 +835,7 @@ function while_cond_upgrade!(frame::CC.InferenceState, cfg, bb)
     src = frame.src
     terminator_pos = terminator_index(cfg, bb)
     (; cond) = src.code[terminator_pos]::Core.GotoIfNot
-    to_upgrade_slots = Dict{Int, Core.SlotNumber}()
+    to_upgrade_slots = Dict{Int,Core.SlotNumber}()
     to_visit = Any[cond]
     current_pos = terminator_pos
     while !isempty(to_visit)

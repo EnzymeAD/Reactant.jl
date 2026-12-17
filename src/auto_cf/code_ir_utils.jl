@@ -5,7 +5,6 @@ terminator_index(cfg::CC.CFG, bb::Int) = cfg.blocks[bb].stmts.stop
 start_index(ir::CC.IRCode, bb::Int) = start_index(ir.cfg, bb)
 start_index(cfg::CC.CFG, bb::Int) = bb == 1 ? 1 : cfg.index[bb - 1]
 
-
 """
     method_instance(f::Function, sign::Tuple{Vararg{Type}}, world) -> Union{Base.MethodInstance, Nothing}
 
@@ -19,13 +18,11 @@ function method_instance(f::Function, sign::Tuple{Vararg{Type}}, world)
     return mi
 end
 
-
 delete_value!(A, v) = begin
     index = findfirst(A .== v)
-    isnothing(index) && return
+    isnothing(index) && return nothing
     deleteat!(A, index)
 end
-
 
 """
     change_stmt!(ir::CC.IRCode, ssa::Int, stmt, return_type::Type) -> CC.Instruction
@@ -37,7 +34,7 @@ function change_stmt!(ir::CC.IRCode, ssa::Int, stmt, return_type::Type)
     if o_stmt isa Core.GotoIfNot
         fb = o_stmt.dest
         #NOTE: GotoIfNot can be 0 because of IR extraction, ignore them as they are only extraction artefacts
-        if fb != 0 &&  !(stmt isa Core.GotoNode && stmt.label == fb)
+        if fb != 0 && !(stmt isa Core.GotoNode && stmt.label == fb)
             bb = CC.block_for_inst(ir, ssa)
             succs = ir.cfg.blocks[bb].succs
             delete_value!(succs, fb)
@@ -45,7 +42,8 @@ function change_stmt!(ir::CC.IRCode, ssa::Int, stmt, return_type::Type)
         end
     end
 
-    if o_stmt isa Core.GotoNode && !(stmt isa Union{Core.GotoNode, Core.GotoIfNot, Core.ReturnNode})
+    if o_stmt isa Core.GotoNode &&
+        !(stmt isa Union{Core.GotoNode,Core.GotoIfNot,Core.ReturnNode})
         #NOTE: A Goto is replace with a non terminator stmt: link the block to the next one in the cfg
         bb = CC.block_for_inst(ir, ssa)
         @assert bb < length(ir.cfg.blocks) "the last stmt $stmt must be a terminator"
@@ -69,9 +67,7 @@ end
     change_stmt!(ir::CC.IRCode, ssa::Int, goto::Core.GotoNode, return_type::Type) -> CC.Instruction
 Specialization of [`change_stmt!`](@ref) for `Core.GotoNode` to deal with control flow graph changes
 """
-function change_stmt!(
-        ir::CC.IRCode, ssa::Int, goto::Core.GotoNode, return_type::Type
-    )
+function change_stmt!(ir::CC.IRCode, ssa::Int, goto::Core.GotoNode, return_type::Type)
     bb::Int64 = CC.block_for_inst(ir, ssa)
     succs = ir.cfg.blocks[bb].succs
     for s in succs
@@ -95,7 +91,7 @@ function clear_block_ir!(ir::CC.IRCode, blocks::Set{Int})
             change_stmt!(ir, i, nothing, Nothing)
         end
     end
-    return
+    return nothing
 end
 
 """
@@ -105,14 +101,14 @@ end
 function type_from_ssa(ir::CC.IRCode, argtypes::Vector, v)
     return [
         begin
-                if e isa Core.SSAValue
-                    ir.stmts.type[e.id]
+            if e isa Core.SSAValue
+                ir.stmts.type[e.id]
             elseif e isa Core.Argument
-                    argtypes[e.n]
+                argtypes[e.n]
             else
-                    typeof(e)
+                typeof(e)
             end
-            end for e in v
+        end for e in v
     ]
 end
 
@@ -163,7 +159,7 @@ end
     Check if `stmt` is a terminator
 """
 function is_a_terminator(stmt)
-    return stmt isa Union{Core.GotoNode, Core.ReturnNode, Core.GotoIfNot}
+    return stmt isa Union{Core.GotoNode,Core.ReturnNode,Core.GotoIfNot}
 end
 
 """
@@ -205,20 +201,19 @@ function offset_stmt!(dict::Dict, stmt, offset::Dict, ir::CC.IRCode, bb_map)
     end
 end
 
-
 """
     extract_multiple_block_ir(ir, to_extract_set::Set, args::Dict, new_returns::Vector)::WipExtracting
     Extract from `ir` a list of blocks `to_extract_set`, creating an new independant IR containing only these blocks.
     All unlinked SSA are added to the `args` dictionnary and all values of `new_returns` are returned by the new IR.
 """
 function extract_multiple_block_ir(
-        ir::CC.IRCode, to_extract_set::Set{Int}, args::Dict, new_returns::Vector
-    )::WipExtracting
+    ir::CC.IRCode, to_extract_set::Set{Int}, args::Dict, new_returns::Vector
+)::WipExtracting
     @assert isempty(ir.new_nodes.stmts)
     to_extract = sort(collect(to_extract_set))
     #for each extracted basic block, get the new offset.
     #useful to deal with non-contiguous extraction because in this case, the offset doesn't follow `ir` block offset anymore
-    bb_offset::Dict{Int, Int} = Dict()
+    bb_offset::Dict{Int,Int} = Dict()
     new_n_stmt = 0
     if !isempty(to_extract)
         cumulative_offset = (first(ir.cfg.blocks[first(to_extract)].stmts)) - 1
@@ -240,7 +235,7 @@ function extract_multiple_block_ir(
     cfg = new_cfg(ir, to_extract, block_map)
     #PhiNode uses the global IR, either shift it or add it to the new IR argument
     for (i, rb) in enumerate(new_returns)
-        rb isa Union{Core.SSAValue, Core.Argument} || continue
+        rb isa Union{Core.SSAValue,Core.Argument} || continue
         new_returns[i] = offset_stmt!(args, rb, bb_offset, ir, block_map)
     end
 
@@ -270,7 +265,6 @@ function extract_multiple_block_ir(
 
     di = ir.debuginfo
 
-
     debug_info = CC.DebugInfoStream(instruction_stream.line)
     debug_info.linetable = di.linetable
     debug_info.edges = di.edges[sort(collect(keys(d_edges)))]
@@ -280,14 +274,9 @@ function extract_multiple_block_ir(
     #JuliaIR block can end without a terminator
     new_ir, has_terminator, n_ssa = if !isempty(instruction_stream)
         (
-            CC.IRCode(
-                instruction_stream,
-                cfg,
-                debug_info,
-                argtypes,
-                Expr[],
-                CC.VarState[],
-            ), is_a_terminator(instruction_stream.stmt[end]), length(instruction_stream),
+            CC.IRCode(instruction_stream, cfg, debug_info, argtypes, Expr[], CC.VarState[]),
+            is_a_terminator(instruction_stream.stmt[end]),
+            length(instruction_stream),
         )
     else
         new_ir = CC.IRCode()
@@ -301,9 +290,7 @@ function extract_multiple_block_ir(
             Expr(:call, Core.GlobalRef(Core, :tuple), new_returns...),
             Tuple{type_from_ssa(new_ir, argtypes, new_returns)...},
         )
-        CC.insert_node!(
-            new_ir, Core.SSAValue(n_ssa), tuple, !has_terminator
-        )
+        CC.insert_node!(new_ir, Core.SSAValue(n_ssa), tuple, !has_terminator)
     else
         length(new_returns) == 1 ? only(new_returns) : nothing
     end
@@ -317,12 +304,9 @@ function extract_multiple_block_ir(
     return WipExtracting(CC.compact!(new_ir, true))
 end
 
-
 #TODO: replace with Ops.mlir_type
 function mlir_type(x)
-    return MLIR.IR.TensorType(
-        size(x), MLIR.IR.Type(unwrapped_eltype(x))
-    )
+    return MLIR.IR.TensorType(size(x), MLIR.IR.Type(unwrapped_eltype(x)))
 end
 
 """
@@ -349,7 +333,7 @@ end
     Return the type of a stmt in `ir`
     TODO: replace by CC.argextype
 """
-function typeof_ir(ir::CC.IRCode, e::Union{Core.Argument, Core.SSAValue})
+function typeof_ir(ir::CC.IRCode, e::Union{Core.Argument,Core.SSAValue})
     return if e isa Core.Argument
         ir.argtypes[e.n]
     else
@@ -385,7 +369,8 @@ function add_phi_value!(v::Vector, phi::Core.PhiNode, edge::Set{Int}, header_bb:
         find_element = true
         push!(v, phi.values[i]) #TODO: add break after
     end
-    return (!find_element && !isnothing(header_index)) && (push!(v, phi.values[header_index]))
+    return (!find_element && !isnothing(header_index)) &&
+           (push!(v, phi.values[header_index]))
 end
 
 """
@@ -400,8 +385,8 @@ function cond_ssa(ir::CC.IRCode, bb::Int)
     protection = ir.stmts.stmt[terminator.cond.id]
     (
         protection isa Expr &&
-            protection.head == :call &&
-            protection.args[1] == Core.GlobalRef(@__MODULE__, :traced_protection)
+        protection.head == :call &&
+        protection.args[1] == Core.GlobalRef(@__MODULE__, :traced_protection)
     ) || return nothing
     return protection.args[2]
 end

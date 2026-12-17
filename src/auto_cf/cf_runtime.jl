@@ -1,7 +1,7 @@
 #Added results to support early return and break does not appear in the JuliaIR -> handle them using runtime ref const.
 # TODO: optimizer after autocf pass: set them to nothing
-const acf_signal_return = Ref{Union{Nothing, TracedRNumber{Bool}}}(nothing)
-const acf_return = Ref{Union{Nothing, Any}}(nothing)
+const acf_signal_return = Ref{Union{Nothing,TracedRNumber{Bool}}}(nothing)
+const acf_return = Ref{Union{Nothing,Any}}(nothing)
 
 """
     jit_while_controlflow(acf::ACF, n_accu::Int, loop_cond::Hidden, loop_body::Hidden, args_...) -> Tuple
@@ -9,33 +9,36 @@ const acf_return = Ref{Union{Nothing, Any}}(nothing)
 Trace the while loop controlflow.
 """
 @noinline function jit_while_controlflow(
-        acf::ACF, n_accu::Int, loop_cond::Hidden, loop_body::Hidden, args_...
-    )
+    acf::ACF, n_accu::Int, loop_cond::Hidden, loop_body::Hidden, args_...
+)
     args_full = deepcopy(args_)
     #args_full composition: body_accumulator cond_accumulator environment
     contain_acf = acf.down_return
     offset_acf = contain_acf ? 2 : 0
-    types_acf = contain_acf ? (MLIR.IR.TensorType(Int[],MLIR.IR.Type(Bool)), MLIR.IR.TensorType(Int[],MLIR.IR.Type(Bool)) ) : ()
+    types_acf = if contain_acf
+        (
+            MLIR.IR.TensorType(Int[], MLIR.IR.Type(Bool)),
+            MLIR.IR.TensorType(Int[], MLIR.IR.Type(Bool)),
+        )
+    else
+        ()
+    end
     accus = args_full[1:n_accu]
 
     while_op = MLIR.Dialects.stablehlo.while_(
         MLIR.IR.Value[TracedUtils.get_mlir_data.(accus)...];
-        cond = MLIR.IR.Region(),
-        body = MLIR.IR.Region(),
-        result_0 = MLIR.IR.Type[types_acf..., Ops.mlir_type.(accus)...],
+        cond=MLIR.IR.Region(),
+        body=MLIR.IR.Region(),
+        result_0=MLIR.IR.Type[types_acf..., Ops.mlir_type.(accus)...],
     )
 
     mlir_loop_args = MLIR.IR.Type[types_acf..., Ops.mlir_type.(accus)...]
-    cond = MLIR.IR.Block(
-        mlir_loop_args, [MLIR.IR.Location() for _ in mlir_loop_args]
-    )
+    cond = MLIR.IR.Block(mlir_loop_args, [MLIR.IR.Location() for _ in mlir_loop_args])
     push!(MLIR.IR.region(while_op, 1), cond)
 
     accus_copy = deepcopy(accus)
     for i in 1:n_accu
-        TracedUtils.set_mlir_data!(
-            args_full[i], MLIR.IR.argument(cond, i + offset_acf)
-        )
+        TracedUtils.set_mlir_data!(args_full[i], MLIR.IR.argument(cond, i + offset_acf))
     end
 
     MLIR.IR.activate(cond)
@@ -43,33 +46,29 @@ Trace the while loop controlflow.
 
     cond_r = execute_ir(loop_cond.value, accus_copy..., args_full...)
     if contain_acf
-        acf_v = MLIR.IR.argument(cond,1)
+        acf_v = MLIR.IR.argument(cond, 1)
         not_ = MLIR.IR.result(MLIR.Dialects.stablehlo.not(acf_v), 1)
         and_ = MLIR.IR.result(MLIR.Dialects.stablehlo.and(not_, cond_r[1].mlir_data), 1)
         #return_args = (value_to_tracedR(v) for v in (MLIR.IR.argument(cond,1), MLIR.IR.argument(cond,2)))
-        cond_r = (TracedRNumber{Bool}((), and_), )
+        cond_r = (TracedRNumber{Bool}((), and_),)
     end
     Ops.return_(cond_r...)
 
     MLIR.IR.deactivate(cond)
     Ops.deactivate_constant_context!(cond)
 
-    body = MLIR.IR.Block(
-        mlir_loop_args, [MLIR.IR.Location() for _ in mlir_loop_args]
-    )
+    body = MLIR.IR.Block(mlir_loop_args, [MLIR.IR.Location() for _ in mlir_loop_args])
     push!(MLIR.IR.region(while_op, 2), body)
 
     for i in 1:n_accu
-        TracedUtils.set_mlir_data!(
-            accus_copy[i], MLIR.IR.argument(body, i + offset_acf)
-        )
+        TracedUtils.set_mlir_data!(accus_copy[i], MLIR.IR.argument(body, i + offset_acf))
     end
 
     MLIR.IR.activate(body)
     Ops.activate_constant_context!(body)
 
     body_r, current_env = @with env => Dict() begin
-         execute_ir(loop_body.value, accus_copy..., args_full...), env[]::Dict
+        execute_ir(loop_body.value, accus_copy..., args_full...), env[]::Dict
     end
 
     acf_v_body = ()
@@ -90,10 +89,13 @@ Trace the while loop controlflow.
         types_acf = (types_acf[1], return_type)
 
         new_while_op = MLIR.Dialects.stablehlo.while_(
-            MLIR.IR.Value[TracedUtils.get_mlir_data.(acf_value)..., TracedUtils.get_mlir_data.(accus)...];
-            cond = MLIR.IR.Region(),
-            body = MLIR.IR.Region(),
-            result_0 = MLIR.IR.Type[types_acf..., Ops.mlir_type.(accus)...],
+            MLIR.IR.Value[
+                TracedUtils.get_mlir_data.(acf_value)...,
+                TracedUtils.get_mlir_data.(accus)...,
+            ];
+            cond=MLIR.IR.Region(),
+            body=MLIR.IR.Region(),
+            result_0=MLIR.IR.Type[types_acf..., Ops.mlir_type.(accus)...],
         )
 
         change_block_type!(first(MLIR.IR.region(while_op, 1)), 2, return_type)
@@ -127,23 +129,23 @@ end
 Trace the for loop controlflow.
 """
 @noinline function jit_for_controlflow(
-        acf::ACF,
-        iterator,
-        for_body::Hidden,
-        iterator_index::Int,
-        (n_accu, n_internal_accu)::Tuple{Int, Int},
-        args_full...,
-    )
+    acf::ACF,
+    iterator,
+    for_body::Hidden,
+    iterator_index::Int,
+    (n_accu, n_internal_accu)::Tuple{Int,Int},
+    args_full...,
+)
     #only support UnitRange atm
     (start, stop, iterator_begin, iter_step) =
-    if iterator isa Union{Base.OneTo, UnitRange, TracedUnitRange, StepRange, TStepRange}
-        start = first(iterator)
-        stop = last(iterator)
-        iter_step = iterator isa Union{StepRange, TStepRange} ? iterator.step : 1
-        (start, stop, Ops.constant(start), iter_step)
-    else
-        error("unsupported type $(typeof(iterator))")
-    end
+        if iterator isa Union{Base.OneTo,UnitRange,TracedUnitRange,StepRange,TStepRange}
+            start = first(iterator)
+            stop = last(iterator)
+            iter_step = iterator isa Union{StepRange,TStepRange} ? iterator.step : 1
+            (start, stop, Ops.constant(start), iter_step)
+        else
+            error("unsupported type $(typeof(iterator))")
+        end
 
     start = first(iterator)
     stop = last(iterator)
@@ -158,17 +160,13 @@ Trace the for loop controlflow.
     args = args_full[(n_accu + n_internal_accu + 1):end]
     tmp_while_op = MLIR.Dialects.stablehlo.while_(
         MLIR.IR.Value[];
-        cond = MLIR.IR.Region(),
-        body = MLIR.IR.Region(),
-        result_0 = MLIR.IR.Type[Ops.mlir_type.(accus)...],
+        cond=MLIR.IR.Region(),
+        body=MLIR.IR.Region(),
+        result_0=MLIR.IR.Type[Ops.mlir_type.(accus)...],
     )
 
-    mlir_loop_args = MLIR.IR.Type[
-        Ops.mlir_type(iterator_), Ops.mlir_type.(accus)...,
-    ]
-    cond = MLIR.IR.Block(
-        mlir_loop_args, [MLIR.IR.Location() for _ in mlir_loop_args]
-    )
+    mlir_loop_args = MLIR.IR.Type[Ops.mlir_type(iterator_), Ops.mlir_type.(accus)...]
+    cond = MLIR.IR.Block(mlir_loop_args, [MLIR.IR.Location() for _ in mlir_loop_args])
     push!(MLIR.IR.region(tmp_while_op, 1), cond)
 
     MLIR.IR.activate(cond)
@@ -180,9 +178,7 @@ Trace the for loop controlflow.
     Ops.deactivate_constant_context!(cond)
     MLIR.IR.deactivate(cond)
 
-    body = MLIR.IR.Block(
-        mlir_loop_args, [MLIR.IR.Location() for _ in mlir_loop_args]
-    )
+    body = MLIR.IR.Block(mlir_loop_args, [MLIR.IR.Location() for _ in mlir_loop_args])
     push!(MLIR.IR.region(tmp_while_op, 2), body)
 
     for (i, arg) in enumerate(accus)
@@ -198,7 +194,7 @@ Trace the for loop controlflow.
 
     block_accus = []
     for j in eachindex(args)
-        if args[j] isa Union{TracedRNumber, TracedRArray}
+        if args[j] isa Union{TracedRNumber,TracedRArray}
             for k in eachindex(accus)
                 (isnothing(args[j]) || isnothing(accus[k])) && continue
                 args[j].mlir_data == accus[k].mlir_data || continue
@@ -249,9 +245,9 @@ Trace the for loop controlflow.
             TracedUtils.get_mlir_data.(accus)...,
             MLIR.IR.Value.(pointer_before[muted_mask])...,
         ];
-        cond = MLIR.IR.Region(),
-        body = MLIR.IR.Region(),
-        result_0 = MLIR.IR.Type[
+        cond=MLIR.IR.Region(),
+        body=MLIR.IR.Region(),
+        result_0=MLIR.IR.Type[
             Ops.mlir_type(iterator_begin),
             Ops.mlir_type.(accus)...,
             Ops.mlir_type.(args_muted)...,
@@ -297,9 +293,8 @@ Return either a traced value or a tuple of traced values.
 
 """
 @noinline function jit_if_controlflow(
-        acfs::Tuple{ACF,ACF, IfKind}, cond::Union{Nothing, TracedRNumber{Bool}}, r1, r2, args...
-    )
-
+    acfs::Tuple{ACF,ACF,IfKind}, cond::Union{Nothing,TracedRNumber{Bool}}, r1, r2, args...
+)
     (tacf, facf, if_kind) = acfs
     synthetic_if = false
     if if_kind.k == Synthetic || if_kind.k == Top
@@ -309,9 +304,9 @@ Return either a traced value or a tuple of traced values.
 
     tmp_if_op = MLIR.Dialects.stablehlo.if_(
         cond.mlir_data;
-        true_branch = MLIR.IR.Region(),
-        false_branch = MLIR.IR.Region(),
-        result_0 = [MLIR.IR.Type(Nothing)],
+        true_branch=MLIR.IR.Region(),
+        false_branch=MLIR.IR.Region(),
+        result_0=[MLIR.IR.Type(Nothing)],
     )
 
     begin
@@ -345,7 +340,13 @@ Return either a traced value or a tuple of traced values.
     masked_muted_r2 = before_r2 .!== after_r2
     MLIR.IR.deactivate(b2)
 
-    returned_value_return = true_acf_return ? first(tr1) : false_acf_return ? first(tr2) : ()
+    returned_value_return = if true_acf_return
+        first(tr1)
+    elseif false_acf_return
+        first(tr2)
+    else
+        ()
+    end
     true_acf_return && (tr1 = (tr1[2:end]...,))
     false_acf_return && (tr2 = (tr2[2:end]...,))
     t1 = typeof.(tr1)
@@ -358,10 +359,10 @@ Return either a traced value or a tuple of traced values.
     masked_unique_muted_r2 = collect((&).(masked_muted_r2, (!).(both_mut)))
 
     tr1_muted = (
-        local_args_r1[masked_unique_muted_r1]..., upgrade.(args[masked_unique_muted_r2])...,
+        local_args_r1[masked_unique_muted_r1]..., upgrade.(args[masked_unique_muted_r2])...
     )
     tr2_muted = (
-        upgrade.(args[masked_unique_muted_r1])..., local_args_r2[masked_unique_muted_r2]...,
+        upgrade.(args[masked_unique_muted_r1])..., local_args_r2[masked_unique_muted_r2]...
     )
 
     arg1 = (tr1..., local_args_r1[both_mut]..., tr1_muted...)
@@ -371,10 +372,17 @@ Return either a traced value or a tuple of traced values.
         MLIR.IR.activate(b1)
         #TODO: promotion here
         acf1 = if return_acf
-                    (Ops.constant(true_acf_return), if false_acf_return default_value(returned_value_return) else  returned_value_return end)
+            (
+                Ops.constant(true_acf_return),
+                if false_acf_return
+                    default_value(returned_value_return)
                 else
-                    ()
-                end
+                    returned_value_return
+                end,
+            )
+        else
+            ()
+        end
 
         if if_kind.k == Synthetic
             arg1 = zero_.(arg2)
@@ -391,10 +399,17 @@ Return either a traced value or a tuple of traced values.
         MLIR.IR.activate(b2)
         #TODO: promotion here
         acf2 = if return_acf
-                    (Ops.constant(false_acf_return), if true_acf_return default_value(returned_value_return) else returned_value_return end)
+            (
+                Ops.constant(false_acf_return),
+                if true_acf_return
+                    default_value(returned_value_return)
                 else
-                    ()
-                end
+                    returned_value_return
+                end,
+            )
+        else
+            ()
+        end
         Ops.return_(acf2..., arg2...)
         MLIR.IR.deactivate(b2)
     end
@@ -405,16 +420,12 @@ Return either a traced value or a tuple of traced values.
 
     if_op = MLIR.Dialects.stablehlo.if_(
         cond.mlir_data;
-        true_branch = MLIR.IR.Region(),
-        false_branch = MLIR.IR.Region(),
-        result_0 = MLIR.IR.Type[acf_types..., return_types..., mut_types..., mut_types2...],
+        true_branch=MLIR.IR.Region(),
+        false_branch=MLIR.IR.Region(),
+        result_0=MLIR.IR.Type[acf_types..., return_types..., mut_types..., mut_types2...],
     )
-    MLIR.API.mlirRegionTakeBody(
-        MLIR.IR.region(if_op, 1), MLIR.IR.region(tmp_if_op, 1)
-    )
-    MLIR.API.mlirRegionTakeBody(
-        MLIR.IR.region(if_op, 2), MLIR.IR.region(tmp_if_op, 2)
-    )
+    MLIR.API.mlirRegionTakeBody(MLIR.IR.region(if_op, 1), MLIR.IR.region(tmp_if_op, 1))
+    MLIR.API.mlirRegionTakeBody(MLIR.IR.region(if_op, 2), MLIR.IR.region(tmp_if_op, 2))
 
     results = Vector(undef, length(t2))
     for (i, e) in enumerate(tr2)
@@ -425,9 +436,7 @@ Return either a traced value or a tuple of traced values.
 
     arg_offset = length(t1) + offset_acf
     for (i, index) in enumerate(findall((|).(masked_muted_r1, masked_muted_r2)))
-        TracedUtils.set_mlir_data!(
-            args[index], MLIR.IR.result(if_op, arg_offset + i)
-        )
+        TracedUtils.set_mlir_data!(args[index], MLIR.IR.result(if_op, arg_offset + i))
     end
 
     if contain_acf

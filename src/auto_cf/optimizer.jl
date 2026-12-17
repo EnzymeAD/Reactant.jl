@@ -8,7 +8,7 @@ include("mlir_utils.jl")
     convert_to_ircode can change type infered CodeInfo CFG by removing non-reachable block,
     ControlFlow analysis use blocks information and must be shifted.
 """
-function analysis_reassign_block_id!(tree::Tree, new_block_map::Union{Nothing, Vector{Int}})
+function analysis_reassign_block_id!(tree::Tree, new_block_map::Union{Nothing,Vector{Int}})
     isempty(tree) && return false
     isnothing(new_block_map) && return false
     #@info "rewrite analysis blocks"
@@ -43,12 +43,11 @@ function analysis_reassign_block_id!(tree::Tree, new_block_map::Union{Nothing, V
         for c in t.children
             reassign_tree!(c)
         end
-        return
+        return nothing
     end
     reassign_tree!(tree)
     return true
 end
-
 
 function remove_non_traced_control_flow_structure!(t::Tree)
     offset = 0
@@ -62,10 +61,10 @@ function remove_non_traced_control_flow_structure!(t::Tree)
             offset += length(child.children) - 1 # -1 for the removed child
         end
     end
-    return
+    return nothing
 end
 
-const env = ScopedValue{Union{Nothing, Dict{Symbol, Any}}}(nothing)
+const env = ScopedValue{Union{Nothing,Dict{Symbol,Any}}}(nothing)
 const mod = @__MODULE__
 macro ctx(args...)
     exprs = []
@@ -81,12 +80,12 @@ macro ctx(args...)
     end)
 end
 
-
-function loop_attributes!(loop_op::MLIR.IR.Operation, env::Dict{Symbol, Any})
+function loop_attributes!(loop_op::MLIR.IR.Operation, env::Dict{Symbol,Any})
     mincut = get(env, :mincut, true)
     checkpointing = get(env, :checkpointing, false)
     mincut || MLIR.IR.setattr!(loop_op, "enzyme.disable_mincut", MLIR.IR.UnitAttribute())
-    (checkpointing isa Bool && checkpointing) && MLIR.IR.setattr!(loop_op, "enzyme.enable_checkpointing", MLIR.IR.Attribute(true))
+    (checkpointing isa Bool && checkpointing) &&
+        MLIR.IR.setattr!(loop_op, "enzyme.enable_checkpointing", MLIR.IR.Attribute(true))
     if checkpointing isa ReactantCore.Periodic
         MLIR.IR.setattr!(
             loop_op, "enzyme.checkpoint_period", MLIR.IR.Attribute(checkpointing.n)
@@ -110,15 +109,12 @@ function compute_new_block_map(sv::CC.OptimizationState, ir::CC.IRCode)
         i = unreacheable_block ? i : i + 1
         push!(new_block_map, i)
     end
-    contains_unreacheable ? new_block_map : nothing
+    return contains_unreacheable ? new_block_map : nothing
 end
 
 function run_passes_ipo_safe_auto_cf(
-        interp::ReactantInterp,
-        ci::Core.CodeInfo,
-        sv::CC.OptimizationState,
-        tree::Tree,
-    )
+    interp::ReactantInterp, ci::Core.CodeInfo, sv::CC.OptimizationState, tree::Tree
+)
     ir = CC.convert_to_ircode(ci, sv)
     new_block_map = compute_new_block_map(sv, ir)
     ir = CC.slot2reg(ir, ci, sv)
@@ -151,25 +147,23 @@ function run_passes_ipo_safe_auto_cf(
 end
 
 struct TStepRange{T}
-    min::Union{T, TracedRNumber{T}}
+    min::Union{T,TracedRNumber{T}}
     step::T #TODO:add support to traced step
-    max::Union{T, TracedRNumber{T}}
+    max::Union{T,TracedRNumber{T}}
 end
 
-@noinline Base.iterate(i::TracedUnitRange{T}, _::Nothing = nothing) where {T} =
-    Base.inferencebarrier(i)::Union{Nothing, Tuple{T, Nothing}}
+@noinline Base.iterate(i::TracedUnitRange{T}, _::Nothing=nothing) where {T} =
+    Base.inferencebarrier(i)::Union{Nothing,Tuple{T,Nothing}}
 
 function (::Colon)(
-        min::Union{T, TracedRNumber{T}},
-        step::T,
-        max::Union{T, TracedRNumber{T}},
-    ) where {T}
+    min::Union{T,TracedRNumber{T}}, step::T, max::Union{T,TracedRNumber{T}}
+) where {T}
     return TStepRange(min, step, max)
 end
 Base.first(a::TStepRange) = a.min
 Base.last(a::TStepRange) = a.max
-@noinline Base.iterate(i::TStepRange{T}, _::Nothing = nothing) where {T} =
-    Base.inferencebarrier(i)::Union{Nothing, Tuple{TracedRNumber{T}, Nothing}}
+@noinline Base.iterate(i::TStepRange{T}, _::Nothing=nothing) where {T} =
+    Base.inferencebarrier(i)::Union{Nothing,Tuple{TracedRNumber{T},Nothing}}
 
 #keep using the base iterate for upgraded loop.
 Base.iterate(T::Type, args...) = Base.inferencebarrier(args)::T
@@ -236,7 +230,9 @@ end
     Apply static Julia IR change to `ir` in order to tracing the if defined in `if_`.
     Create a call to `jit_if_controlflow` which will during runtime trace the two branch of it following the two extracted IRCode.
 """
-function apply_transformation!(interp::ReactantInterp, ir::Core.Compiler.IRCode, if_::IfStructure)
+function apply_transformation!(
+    interp::ReactantInterp, ir::Core.Compiler.IRCode, if_::IfStructure
+)
     (;
         header_bb::Int,
         terminal_bb::Int,
@@ -247,7 +243,7 @@ function apply_transformation!(interp::ReactantInterp, ir::Core.Compiler.IRCode,
         true_acf::ACF,
         false_acf::ACF,
         if_kind::IfKind,
-        meta::Dict{Symbol, Any},
+        meta::Dict{Symbol,Any},
     ) = if_
 
     true_phi_ssa = []
@@ -259,14 +255,14 @@ function apply_transformation!(interp::ReactantInterp, ir::Core.Compiler.IRCode,
     if contains_return(true_acf) || contains_return(false_acf)
         return_bb = length(ir.cfg.blocks)
         for index in ir.cfg.blocks[return_bb].stmts
-        ir.stmts.stmt[index] isa Core.PhiNode || break
+            ir.stmts.stmt[index] isa Core.PhiNode || break
             push!(phi_index, index)
             phi = ir.stmts.stmt[index]::Core.PhiNode
             if_returned_type::Type = ir.stmts.type[index]
             push!(if_returned_types, if_returned_type)
             add_phi_value!(true_phi_ssa, phi, true_bbs, 0)
             add_phi_value!(false_phi_ssa, phi, false_bbs, 0)
-    end
+        end
     end
     #In the last block of if, collect all phi_values
     for index in ir.cfg.blocks[terminal_bb].stmts
@@ -304,7 +300,9 @@ function apply_transformation!(interp::ReactantInterp, ir::Core.Compiler.IRCode,
     #Mutate IR
     #replace GotoIfNot -> GotoNode
 
-    ssa_goto = terminator_index(ir, header_bb == 0 ? max(true_bbs..., false_bbs...) : header_bb)
+    ssa_goto = terminator_index(
+        ir, header_bb == 0 ? max(true_bbs..., false_bbs...) : header_bb
+    )
     change_stmt!(
         ir, terminator_index(ir, max(owned_bbs...)), Core.GotoNode(terminal_bb), Any
     )
@@ -314,7 +312,6 @@ function apply_transformation!(interp::ReactantInterp, ir::Core.Compiler.IRCode,
         #remove the traced_protection for standard traced if structure
         change_stmt!(ir, ssa_goto - 1, nothing, Nothing)
     end
-
 
     #PhiNodes simplifications:
     n_result = length(phi_index)
@@ -333,29 +330,28 @@ function apply_transformation!(interp::ReactantInterp, ir::Core.Compiler.IRCode,
         )
     end
 
-    sign = (Tuple{ACF,ACF, IfKind}, Union{Nothing, TracedRNumber{Bool}}, Hidden, Hidden, new_args_v...)
+    sign = (
+        Tuple{ACF,ACF,IfKind},
+        Union{Nothing,TracedRNumber{Bool}},
+        Hidden,
+        Hidden,
+        new_args_v...,
+    )
     #@error sign
     mi = method_instance(jit_if_controlflow, sign, CC.get_inference_world(interp))
     isnothing(mi) && error("invalid Method Instance")
 
     #TODO: add debug parameter with length(true_phi_ssa) and IRCode
-    all_args = ((true_acf, false_acf, if_kind), cond, Hidden(r1), Hidden(r2) , value...)
+    all_args = ((true_acf, false_acf, if_kind), cond, Hidden(r1), Hidden(r2), value...)
     expr = Expr(:invoke, mi, GlobalRef(@__MODULE__, :jit_if_controlflow), all_args...)
 
     #all phi nodes are replaced and return one result: special case: the if can be created in the final block
     if all((==).(new_phi, nothing)) && n_result == 1
-        change_stmt!(
-            ir,
-            first(phi_index),
-            expr,
-            ir.stmts.type[first(phi_index)]
-        )
+        change_stmt!(ir, first(phi_index), expr, ir.stmts.type[first(phi_index)])
         @goto out
     end
     if_ssa = if n_result == 1
-        ni = Core.Compiler.NewInstruction(
-            expr, only(if_returned_types)
-        )
+        ni = Core.Compiler.NewInstruction(expr, only(if_returned_types))
         Core.Compiler.insert_node!(ir, ssa_goto, ni, false)
     else
         tuple = Core.Compiler.NewInstruction(expr, Tuple{if_returned_types...})
@@ -374,7 +370,10 @@ function apply_transformation!(interp::ReactantInterp, ir::Core.Compiler.IRCode,
             isempty(removed_index_phi) && continue
             deleteat!(current_phi.edges, removed_index_phi)
             deleteat!(current_phi.values, removed_index_phi)
-            push!(current_phi.edges, header_bb == 0 ? max(true_bbs..., false_bbs...) : header_bb)
+            push!(
+                current_phi.edges,
+                header_bb == 0 ? max(true_bbs..., false_bbs...) : header_bb,
+            )
             #modify phi branch: in the case of several result, get result_i in if definition block
             if n_result == 1
                 push!(current_phi.values, if_ssa)
@@ -390,13 +389,12 @@ function apply_transformation!(interp::ReactantInterp, ir::Core.Compiler.IRCode,
     return ir
 end
 
-function runtime_inner_type(e::Union{RArray, RNumber})
+function runtime_inner_type(e::Union{RArray,RNumber})
     return MLIR.IR.type(e.mlir_data)
 end
 runtime_inner_type(e) = typeof(e)
 
 Base.getindex(::Tuple{}, ::Tuple{}) = ()
-
 
 default_value(x) = begin
     if size(x) == ()
@@ -437,7 +435,6 @@ function list_phi_nodes_values(ir::CC.IRCode, in_bb::Int32, phi_bb::Int32)
     return r
 end
 
-
 function apply_transformation!(interp::ReactantInterp, ir::CC.IRCode, f::LoopStructure)
     return if f.kind == While
         apply_transformation_while!(interp, ir, f)
@@ -472,7 +469,7 @@ function get_return_index_inside(ir::CC.IRCode, bbs::Set{Int})
         bb in bbs || continue
         return phi.values[i], type
     end
-    error("Invalid Phi Node")
+    return error("Invalid Phi Node")
 end
 
 function replace_ssa_in_return_phi_node(ir::CC.IRCode, bbs::Set{Int}, new_ssa)
@@ -485,19 +482,17 @@ function replace_ssa_in_return_phi_node(ir::CC.IRCode, bbs::Set{Int}, new_ssa)
     end
 end
 
-
-
 """
     apply_transformation_while!(ir::CC.IRCode, f::LoopStructure)
 
 Modify the `IRCode` to enable the tracing of `LoopStructure` while.
 """
-function apply_transformation_while!(interp::ReactantInterp, ir::CC.IRCode, f::LoopStructure)
-    (indexes, body_while_ssa, type_traced_ssa) = remove_phi_node_while_body!(
-        ir, f
-    )
+function apply_transformation_while!(
+    interp::ReactantInterp, ir::CC.IRCode, f::LoopStructure
+)
+    (indexes, body_while_ssa, type_traced_ssa) = remove_phi_node_while_body!(ir, f)
 
-    ssa_in_return::Union{Nothing, Tuple{Any, Any}} = nothing
+    ssa_in_return::Union{Nothing,Tuple{Any,Any}} = nothing
     #=if f.advanced_cf.down_return
         ssa_in_return = get_return_index_inside(ir, f.body_bbs)
         push!(body_while_ssa, ssa_in_return[1])
@@ -565,7 +560,7 @@ function apply_transformation_while!(interp::ReactantInterp, ir::CC.IRCode, f::L
         ssa_while = CC.insert_node!(
             ir,
             Core.SSAValue(before_while_header_pos),
-            Core.Compiler.NewInstruction(expr, Tuple{return_type..., type_traced_ssa...}),
+            Core.Compiler.NewInstruction(expr, Tuple{return_type...,type_traced_ssa...}),
             true,
         )
         for (i, index) in enumerate(indexes)
@@ -608,7 +603,7 @@ function apply_transformation_loop!(interp::ReactantInterp, ir::CC.IRCode, f::Lo
     n_accu_internal = 0
     #find all internal accumulators
     for (i, ssa) in enumerate(body_phi_ssa)
-        (CC.argextype(ssa, ir) <: (Union{Tuple{T, Nothing}, Nothing} where {T})) && continue
+        (CC.argextype(ssa, ir)<:(Union{Tuple{T,Nothing},Nothing} where {T})) && continue
         ssa in terminal_phi_ssa && continue
         n_accu_internal += 1
         push!(results, internal_accu_ssa[i])
@@ -646,7 +641,7 @@ function apply_transformation_loop!(interp::ReactantInterp, ir::CC.IRCode, f::Lo
 
     while_output_type = (typeof_ir(ir, ssa) for ssa in terminal_phi_ssa)
     #first element in new_args_v/ value is the iterator first step: only the iterator definition is needed
-    sign = (ACF, t, Hidden, Int, Tuple{Int, Int}, while_output_type..., new_args_v[2:end]...)
+    sign = (ACF, t, Hidden, Int, Tuple{Int,Int}, while_output_type..., new_args_v[2:end]...)
     mi = method_instance(
         jit_for_controlflow, CC.widenconst.(sign), CC.get_inference_world(interp)
     )
@@ -691,14 +686,11 @@ function apply_transformation_loop!(interp::ReactantInterp, ir::CC.IRCode, f::Lo
     end
 end
 
-
-function get_mlir_pointer_or_nothing(x::Union{TracedRNumber, TracedRArray})
+function get_mlir_pointer_or_nothing(x::Union{TracedRNumber,TracedRArray})
     return TracedUtils.get_mlir_data(x).ref
 end
 
-
 get_mlir_pointer_or_nothing(_) = nothing
-
 
 function post_order(tree::Tree)::Vector{Tree}
     v = Tree[]
@@ -708,26 +700,38 @@ function post_order(tree::Tree)::Vector{Tree}
     return push!(v, tree)
 end
 
-
 """
     control_flow_transform!(interp::ReactantInterp, tree::Tree, ir::CC.IRCode)::CC.IRCode
     Applies changes to traced control flow following context defined in `tree`. The `ir` argument is not valid anymore.
 """
-function control_flow_transform!(interp::ReactantInterp, tree::Tree, ir::CC.IRCode)::CC.IRCode
+function control_flow_transform!(
+    interp::ReactantInterp, tree::Tree, ir::CC.IRCode
+)::CC.IRCode
     for c_tree in post_order(tree)[1:(end - 1)]
-        node = c_tree.node::Union{IfStructure, LoopStructure}
+        node = c_tree.node::Union{IfStructure,LoopStructure}
         apply_transformation!(interp, ir, node)
         begin #WIP support for early return & break
-           #ACF: synthetic if handling
+            #ACF: synthetic if handling
             if node isa LoopStructure
                 if node.advanced_cf.down_return
                     if isnothing(c_tree.parent[].node)
                         last_bb = length(ir.cfg.blocks)
-                        false_bbs = Set(node.terminal_bb:last_bb-1)
+                        false_bbs = Set(node.terminal_bb:(last_bb - 1))
                         #TODO: add support of ACF in synthetic_if
                         meta = Dict{Symbol,Any}()
                         meta[:root] = ()
-                        top_if = IfStructure(0, last_bb, ACF(), ACF(), Set(), false_bbs, Set(), false_bbs, IfKind(Top), meta)
+                        top_if = IfStructure(
+                            0,
+                            last_bb,
+                            ACF(),
+                            ACF(),
+                            Set(),
+                            false_bbs,
+                            Set(),
+                            false_bbs,
+                            IfKind(Top),
+                            meta,
+                        )
                         ir = CC.compact!(ir, false)
                         @error "before synthetic if transformation" top_if ir
                         apply_transformation!(interp, ir, top_if)
@@ -736,7 +740,10 @@ function control_flow_transform!(interp::ReactantInterp, tree::Tree, ir::CC.IRCo
                     end
                 end
             elseif node isa IfStructure
-                if node.true_acf.current == Return || node.false_acf.current == Return || node.true_acf.down_return || node.false_acf.down_return
+                if node.true_acf.current == Return ||
+                    node.false_acf.current == Return ||
+                    node.true_acf.down_return ||
+                    node.false_acf.down_return
                     p_tree = (c_tree.parent[]::Tree).node
                     if isnothing(p_tree)
                         error("TODO") #TODO: how to properly handle the root?
@@ -744,7 +751,18 @@ function control_flow_transform!(interp::ReactantInterp, tree::Tree, ir::CC.IRCo
                         meta = Dict{Symbol,Any}()
                         bbs = Set()
                         push!(bbs, node.terminal_bb)
-                        synthetic_if = IfStructure(0, p_tree.header_bb, ACF(), ACF(), Set(), bbs, Set(), bbs, IfKind(Synthetic) , meta)
+                        synthetic_if = IfStructure(
+                            0,
+                            p_tree.header_bb,
+                            ACF(),
+                            ACF(),
+                            Set(),
+                            bbs,
+                            Set(),
+                            bbs,
+                            IfKind(Synthetic),
+                            meta,
+                        )
                         ir = CC.compact!(ir, false)
                         apply_transformation!(interp, ir, synthetic_if)
                     end
@@ -760,19 +778,14 @@ end
 #TODO: clean synthetic insertion in the tree
 
 #Specialization to run the custom pass to rewrite the JuliaIR (after type inference) to enable tracing of control-flow structures
-function auto_cf_optimize(
-        interp::ReactantInterp,
-        opt::CC.OptimizationState
-    )
+function auto_cf_optimize(interp::ReactantInterp, opt::CC.OptimizationState)
     analysis = get(get_meta(interp).analysis_map, mi_key(opt.linfo), nothing)
     standard_pipeline = isnothing(analysis) || isempty(analysis.tree)
     ir = if standard_pipeline
         CC.run_passes_ipo_safe(opt.src, opt)
     else
         AUTO_CF_LOG[] && @error "start custom optimizer: $(opt.linfo) \n $analysis.tree"
-        run_passes_ipo_safe_auto_cf(
-            interp, opt.src, opt, (analysis::Analysis).tree
-        )
+        run_passes_ipo_safe_auto_cf(interp, opt.src, opt, (analysis::Analysis).tree)
     end
 
     AUTO_CF_LOG[] && (standard_pipeline || @error "end custom optimizer: $(opt.linfo)")
