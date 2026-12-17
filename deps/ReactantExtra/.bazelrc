@@ -1,10 +1,10 @@
 build --announce_rc
 
 # Public read-only cache. GCS expires objects by age without tracking AC->CAS
-# references, so retry evicted remote inputs instead of aborting with exit 39
-# under Bazel 7's default toplevel download mode (where retries default to 0).
-common:public_cache --remote_cache="https://storage.googleapis.com/enzyme-presubmit-bazel-cache/" --remote_upload_local_results=false --experimental_remote_cache_eviction_retries=5
-common:jll_cache --remote_cache="https://storage.googleapis.com/jll-gcp-cache/" --remote_upload_local_results=false --experimental_remote_cache_eviction_retries=5
+# references, so enable in-build action rewinding to regenerate evicted remote
+# inputs in place instead of aborting or livelocking on parallel evictions.
+common:public_cache --remote_cache="https://storage.googleapis.com/enzyme-presubmit-bazel-cache/" --remote_upload_local_results=false --rewind_lost_inputs
+common:jll_cache --remote_cache="https://storage.googleapis.com/jll-gcp-cache/" --remote_upload_local_results=false --rewind_lost_inputs
 
 # Cache pushes are limited to Enzyme's CI system.
 common:public_cache_push --config=public_cache --remote_upload_local_results=true --google_default_credentials
@@ -20,7 +20,8 @@ common --experimental_repo_remote_exec
 common --cxxopt=-std=c++20 --host_cxxopt=-std=c++20
 common --cxxopt=-w --host_cxxopt=-w
 common --define=grpc_no_ares=true
-common --noenable_bzlmod
+common --noenable_bzlmod --enable_workspace
+common --incompatible_disallow_empty_glob=false
 
 build --copt=-DMLIR_CAPI_BUILDING_LIBRARY=1
 build --copt=-DMLIR_CAPI_ENABLE_WINDOWS_DLL_DECLSPEC=1
