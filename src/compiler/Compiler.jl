@@ -1001,6 +1001,17 @@ Base.@nospecializeinfer function compile_mlir!(
     use_shardy_partitioner = false
     result_shardings = missing
     if is_sharded && legal_to_run_shardy_passes
+        update_non_divisible =
+            compile_options.shardy_passes === :none || @something(
+                compile_options.update_non_divisible_input_output_shardings,
+                !(runtime isa Val{:IFRT}),
+            )
+        sdy_propagation_pipeline = if update_non_divisible
+            "sdy-propagation-pipeline"
+        else
+            "sdy-propagation-pipeline{update-non-divisible-input-output-shardings=false}"
+        end
+
         mod_copied = copy(mod)
 
         if compile_options.shardy_passes isa ShardyPropagationOptions
@@ -1009,7 +1020,7 @@ Base.@nospecializeinfer function compile_mlir!(
         else
             run_pass_pipeline!(
                 mod_copied,
-                join(["sdy-propagation-pipeline", "sdy-close-shardings"], ","),
+                join([sdy_propagation_pipeline, "sdy-close-shardings"], ","),
                 "sdy_prop_capture_res_shardings",
             )
         end
@@ -1040,7 +1051,7 @@ Base.@nospecializeinfer function compile_mlir!(
                 mod,
                 join(
                     [
-                        "sdy-propagation-pipeline",
+                        sdy_propagation_pipeline,
                         "sdy-close-shardings",
                         get_optimize_comms_passes(
                             compile_options.optimize_communications
@@ -1074,7 +1085,7 @@ Base.@nospecializeinfer function compile_mlir!(
                 mod,
                 join(
                     [
-                        "sdy-propagation-pipeline",
+                        sdy_propagation_pipeline,
                         "sdy-close-shardings",
                         get_optimize_comms_passes(
                             compile_options.optimize_communications

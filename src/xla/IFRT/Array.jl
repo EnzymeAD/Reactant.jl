@@ -209,25 +209,33 @@ function XLA.to_host(buffer::Array, data, reactant_sharding)
     client = XLA.client(buffer)
     all_devices = XLA.get_device.((client,), reactant_sharding.mesh.device_ids)
 
-    if any(XLA.is_addressable, all_devices)
+    if all(XLA.is_addressable, all_devices)
         # Take a fast path if all devices are addressable
+        if data isa Base.RefValue || ndims(data) == 0
+            XLA.to_host(first(single_device_arrays), data, Reactant.Sharding.NoSharding())
+            return nothing
+        end
+
         array_slices, _ = XLA.sharding_to_concrete_array_indices(
             convert(XLA.CondensedOpSharding, hlo_sharding),
             size(data),
             reactant_sharding.mesh.logical_device_ids,
         )
-        array_slices = [
-            slice for
-            (device, slice) in zip(all_devices, array_slices) if XLA.is_addressable(device)
-        ]
 
         @assert length(array_slices) == length(single_device_arrays)
 
+        shard_buf = nothing
         for (slice, arr) in zip(array_slices, single_device_arrays)
-            data_slice = data isa Base.RefValue ? data : data[slice...]
-            XLA.to_host(arr, data_slice, Reactant.Sharding.NoSharding())
-            data isa Base.RefValue || (data[slice...] .= data_slice)
+            any(isempty, slice) && continue
+            buf_shape = reverse(size(arr))
+            if shard_buf === nothing || size(shard_buf) != buf_shape
+                shard_buf = Base.Array{eltype(data)}(undef, buf_shape...)
+            end
+            XLA.to_host(arr, shard_buf, Reactant.Sharding.NoSharding())
+            # Non-divisible IFRT shards are padded to uniform TileShape on device.
+            data[slice...] .= view(shard_buf, Base.OneTo.(length.(slice))...)
         end
+        return nothing
     end
 
     # Here we need to copy data from all the processes to the host
@@ -320,7 +328,13 @@ function replicate_array_to_all_devices(array::Array, sharding, mesh, size_arr)
         Reactant.Compiler.run_pass_pipeline!(
             mod,
             join(
-                ["sdy-propagation-pipeline", "sdy-close-shardings", "canonicalize", "cse"],
+                [
+                    "sdy-propagation-pipeline{update-non-divisible-input-output-shardings=false}",
+                    "sdy-close-shardings",
+                    "canonicalize",
+                    "cse",
+                    "xla-sdy-stablehlo-export-pipeline",
+                ],
                 ",",
             ),
         )
@@ -330,7 +344,7 @@ function replicate_array_to_all_devices(array::Array, sharding, mesh, size_arr)
             num_partitions=length(mesh.device_ids),
             mesh_ids=vec(mesh.device_ids),
             xla_executable_build_options=(;
-                use_shardy_partitioner=true, use_spmd_partitioning=true
+                use_shardy_partitioner=false, use_spmd_partitioning=true
             ),
         )
 

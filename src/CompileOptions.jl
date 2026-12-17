@@ -209,6 +209,15 @@ Fine-grained control over the compilation options for the Reactant compiler.
     non-divisible sharding axes) is applied. Defaults to `true`. _(Only for Sharded Inputs)_
   - `optimize_communications`: If `true`, additional passes for optimizing communication
     in sharded computations will be run. Defaults to `true`. _(Only for Sharded Inputs)_
+  - `update_non_divisible_input_output_shardings`: Whether Shardy's textual
+    `sdy-propagation-pipeline` (`:post_sdy_propagation`, `:to_mhlo_shardings`) truncates
+    non-divisible input and output shardings to evenly divisible sub-axes. Defaults to
+    `nothing`, which disables truncation (`false`) on IFRT (where padded shards are
+    supported) and keeps truncation enabled (`true`) on PJRT. Has no effect for
+    `shardy_passes = :none` (where XLA runs propagation) or `ShardyPropagationOptions`
+    (which delegates to `MLIR.API.addSdyPropagationPipeline` using Shardy's default
+    `true`; explicitly passing `false` with `ShardyPropagationOptions` throws an
+    `ArgumentError`). _(Only for Sharded Inputs)_
 
 ## Julia Codegen Options
 
@@ -303,6 +312,7 @@ struct CompileOptions
     shardy_passes::Union{Symbol,ShardyPropagationOptions}
     optimize_then_pad::Bool
     optimize_communications::Union{Bool,OptimizeCommunicationOptions}
+    update_non_divisible_input_output_shardings::Union{Nothing,Bool}
     # triton_options
     raise_triton_custom_call::Bool
     lower_triton::Bool
@@ -352,6 +362,7 @@ function CompileOptions(;
     shardy_passes::Union{Symbol,ShardyPropagationOptions}=:post_sdy_propagation,
     optimize_then_pad::Bool=true,
     optimize_communications::Union{Bool,OptimizeCommunicationOptions}=true,
+    update_non_divisible_input_output_shardings::Union{Nothing,Bool}=nothing,
     assert_nonallocating::Bool=false,
     donated_args::Symbol=:auto,
     sync::Bool=false,
@@ -406,6 +417,15 @@ function CompileOptions(;
 
     if shardy_passes isa Symbol
         @assert shardy_passes in [:none, :to_mhlo_shardings, :post_sdy_propagation]
+    elseif shardy_passes isa ShardyPropagationOptions &&
+        update_non_divisible_input_output_shardings === false
+        throw(
+            ArgumentError(
+                "`update_non_divisible_input_output_shardings=false` is not supported " *
+                "when `shardy_passes` is a `ShardyPropagationOptions` because " *
+                "`MLIR.API.addSdyPropagationPipeline` does not expose this option.",
+            ),
+        )
     end
 
     return CompileOptions(
@@ -425,6 +445,7 @@ function CompileOptions(;
         shardy_passes,
         optimize_then_pad,
         optimize_communications,
+        update_non_divisible_input_output_shardings,
         raise_triton_custom_call,
         lower_triton,
         assert_nonallocating,
@@ -488,6 +509,7 @@ function __compile_options_with_reversed_propagation(compile_options::CompileOpt
         compile_options.shardy_passes,
         compile_options.optimize_then_pad,
         compile_options.optimize_communications,
+        compile_options.update_non_divisible_input_output_shardings,
         compile_options.raise_triton_custom_call,
         compile_options.lower_triton,
         compile_options.assert_nonallocating,
@@ -538,6 +560,7 @@ function __compile_options_with_updated_sync(compile_options::CompileOptions, sy
         compile_options.shardy_passes,
         compile_options.optimize_then_pad,
         compile_options.optimize_communications,
+        compile_options.update_non_divisible_input_output_shardings,
         compile_options.raise_triton_custom_call,
         compile_options.lower_triton,
         compile_options.assert_nonallocating,
