@@ -206,6 +206,17 @@ load("@rules_cc//cc:extensions.bzl", "compatibility_proxy_repo")
 
 compatibility_proxy_repo()
 
+# rules_cc 0.2.25's unix_cc_toolchain_config implicitly depends on
+# @apple_support//xcode:version_config (defined in apple_support 2.8.0,
+# declared via bazel_dep in rules_cc's MODULE.bazel rather than WORKSPACE).
+http_archive(
+    name = "apple_support",
+    sha256 = "7830e480103a26c9627ae95933adfb17f1f0522a9482fcc38ea0e52093db9b19",
+    urls = [
+        "https://github.com/bazelbuild/apple_support/releases/download/2.8.0/apple_support.2.8.0.tar.gz",
+    ],
+)
+
 load("@xla//third_party/py:python_init_rules.bzl", "python_init_rules")
 
 python_init_rules()
