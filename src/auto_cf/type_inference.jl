@@ -198,7 +198,7 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
     end
 
     if currbb != 1
-        currbb = frame.currbb = CC._bits_findnext(W.bits, 1)::Int # next basic block
+        currbb = frame.currbb = Base._bits_findnext(W.bits, 1)::Int # next basic block
     end
     currstate = Base.copy(states[currbb]::CC.VarTable)
     currsaw_latestworld = saw_latestworld[currbb]
@@ -280,7 +280,7 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
                         CC.merge_effects!(interp, frame, CC.EFFECTS_THROWS)
                     end
 
-                    if !CC.isempty(frame.pclimitations)
+                    if !Base.isempty(frame.pclimitations)
                         # we can't model the possible effect of control
                         # dependencies on the return
                         # directly to all the return values (unless we error first)
@@ -480,7 +480,7 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
         # Case 3: Control flow ended along the current path (converged, return or throw)
         begin
             @label find_next_bb
-            currbb = frame.currbb = CC._bits_findnext(W.bits, 1)::Int # next basic block
+            currbb = frame.currbb = Base._bits_findnext(W.bits, 1)::Int # next basic block
             currbb == -1 && break # the working set is empty
             currbb > nbbs && break
 
