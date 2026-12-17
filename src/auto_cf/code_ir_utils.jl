@@ -15,7 +15,7 @@ function method_instance(f::Function, sign::Tuple{Vararg{Type}}, world)
     tt = Base.signature_type(f, sign)
     match, _ = CC._findsup(tt, nothing, world)
     isnothing(match) && return nothing
-    mi = CC.specialize_method(match)
+    mi = Base.specialize_method(match)
     return mi
 end
 
@@ -252,7 +252,7 @@ function extract_multiple_block_ir(
         range_bb = ir.cfg.blocks[bb].stmts[[1, end]]
         for old_stmt in range_bb[1]:range_bb[2]
             new_stmt += 1
-            CC.setindex!(instruction_stream, ir.stmts[old_stmt], new_stmt) #TODO: check if needed
+            Base.setindex!(instruction_stream, ir.stmts[old_stmt], new_stmt) #TODO: check if needed
             #ssa offset
             instruction_stream.stmt[new_stmt] = offset_stmt!(
                 args, ir.stmts.stmt[old_stmt], bb_offset, ir, block_map

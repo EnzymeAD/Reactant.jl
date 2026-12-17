@@ -200,11 +200,11 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
     if currbb != 1
         currbb = frame.currbb = CC._bits_findnext(W.bits, 1)::Int # next basic block
     end
-    currstate = CC.copy(states[currbb]::CC.VarTable)
+    currstate = Base.copy(states[currbb]::CC.VarTable)
     currsaw_latestworld = saw_latestworld[currbb]
 
     while currbb <= nbbs
-        CC.delete!(W, currbb)
+        Base.delete!(W, currbb)
         bbstart = first(bbs[currbb].stmts)
         bbend = last(bbs[currbb].stmts)
 
@@ -259,8 +259,8 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
                         end
                     end
 
-                    if condt === CC.Bottom
-                        ssavaluetypes[currpc] = CC.Bottom
+                    if condt === Base.Bottom
+                        ssavaluetypes[currpc] = Base.Bottom
                         empty!(frame.pclimitations)
                         @goto find_next_bb
                     end
@@ -292,8 +292,8 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
                     if condval === true
                         @goto fallthrough
                     else
-                        if !nothrow && !CC.hasintersect(CC.widenconst(orig_condt), Bool)
-                            ssavaluetypes[currpc] = CC.Bottom
+                        if !nothrow && !Base.hasintersect(CC.widenconst(orig_condt), Bool)
+                            ssavaluetypes[currpc] = Base.Bottom
                             @goto find_next_bb
                         end
 
@@ -317,10 +317,10 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
                         if isa(condt, CC.Conditional)
                             else_change = CC.conditional_change(𝕃ᵢ, currstate, condt, #=then_or_else=# false)
                             if else_change !== nothing
-                                elsestate = CC.copy(currstate)
+                                elsestate = Base.copy(currstate)
                                 CC.stoverwrite1!(elsestate, else_change)
                             elseif condslot isa Core.SlotNumber
-                                elsestate = CC.copy(currstate)
+                                elsestate = Base.copy(currstate)
                             else
                                 elsestate = currstate
                             end
@@ -372,7 +372,7 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
                         end
                     end
                     @goto fallthrough
-                elseif CC.isexpr(stmt, :leave)
+                elseif Base.isexpr(stmt, :leave)
                     ssavaluetypes[currpc] = Any
                     @goto fallthrough
                 end
@@ -425,8 +425,8 @@ function typeinf_local_traced(interp::CC.AbstractInterpreter, frame::CC.Inferenc
                 #NOTE: Slot upgrade must be placed before any slot/ssa table change
             end
 
-            if rt === CC.Bottom
-                ssavaluetypes[currpc] = CC.Bottom
+            if rt === Base.Bottom
+                ssavaluetypes[currpc] = Base.Bottom
                 # Special case: Bottom-typed PhiNodes do not error (but must also be unused)
                 if isa(stmt, Core.PhiNode)
                     continue

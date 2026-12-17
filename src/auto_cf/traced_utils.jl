@@ -2,7 +2,7 @@ using Reactant
 const CC = Core.Compiler
 
 is_traced(t::Type) = parentmodule(t) == Reactant
-is_traced(t::UnionAll) = is_traced(CC.unwrap_unionall(t))
+is_traced(t::UnionAll) = is_traced(Base.unwrap_unionall(t))
 is_traced(u::Union) = (|)(is_traced.(Base.uniontypes(u))...)
 
 function is_traced(t::Type{<:Tuple})

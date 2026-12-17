@@ -553,7 +553,7 @@ function apply_transformation_while!(interp::ReactantInterp, ir::CC.IRCode, f::L
     return if length(indexes) == 0
         CC.insert_node!(
             ir,
-            CC.SSAValue(start_index(ir, f.terminal_bb)),
+            Core.SSAValue(start_index(ir, f.terminal_bb)),
             Core.Compiler.NewInstruction(expr, Any),
             false,
         )
@@ -591,7 +591,7 @@ function apply_transformation_loop!(interp::ReactantInterp, ir::CC.IRCode, f::Lo
     new_args_dict = Dict()
     (traced_ssa_for_bodies, traced_ssa_for_bodies_types) = remove_phi_node_for_body!(ir, f)
 
-    ir_back = CC.copy(ir)
+    ir_back = Base.copy(ir)
     last_bb = max(f.body_bbs...)
 
     results = []
@@ -673,7 +673,7 @@ function apply_transformation_loop!(interp::ReactantInterp, ir::CC.IRCode, f::Lo
     return if length(phi_index) == 0
         CC.insert_node!(
             ir,
-            CC.SSAValue(start_index(ir, f.terminal_bb)),
+            Core.SSAValue(start_index(ir, f.terminal_bb)),
             Core.Compiler.NewInstruction(expr, Any),
             false,
         )
