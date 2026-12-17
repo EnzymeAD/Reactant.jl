@@ -20,7 +20,6 @@ import ..Reactant:
     MPI_REQUEST_WIDTH
 import Reactant: OptimizeCommunicationOptions, ShardyPropagationOptions, CompileOptions
 using JSON: JSON
-using Setfield: @set
 using ..Reactant.TracedUtils: get_mlir_data, get_paths
 using Reactant_jll: Reactant_jll
 
@@ -1002,9 +1001,9 @@ Base.@nospecializeinfer function compile_mlir!(
         profile = if poseidon.profile
             poseidon_profile(mod, compiled_f, seen_args, linear_args, is_sharded, client)
         end
-        profile === nothing || (poseidon = @set poseidon.profile_file = profile)
+        pipeline = String(poseidon; profile_file=something(profile, poseidon.profile_file))
         try
-            run_pass_pipeline!(mod, String(poseidon), "poseidon_rewrite")
+            run_pass_pipeline!(mod, pipeline, "poseidon_rewrite")
         finally
             profile === nothing || rm(profile; force=true)
         end

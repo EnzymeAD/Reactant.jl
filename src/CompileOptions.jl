@@ -45,10 +45,10 @@ pass runs after full optimization (`optimize=:all`) and before any MultiFloat co
     seed::Int = 0
 end
 
-function Base.String(options::PoseidonOptions)
+function Base.String(options::PoseidonOptions; profile_file::String=options.profile_file)
     return (
         "func.func(poseidon-rewrite{herbie-results=\"$(options.herbie_results)\" " *
-        "run-herbie=$(options.run_herbie) profile=\"$(options.profile_file)\" " *
+        "run-herbie=$(options.run_herbie) profile=\"$(profile_file)\" " *
         "choice=$(options.choice) remark-fpcore=$(options.remark_fpcore) " *
         "herbie-binary=\"$(options.herbie_binary)\" " *
         "herbie-platform=\"$(options.herbie_platform)\" " *
