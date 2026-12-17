@@ -233,11 +233,10 @@ function sharding_to_concrete_array_indices(
         @assert length(partitions) == length(shape)
         shape = reverse(shape)
 
-        # XLA will automatically pad the inputs that don't match the final shape
+        # XLA pads non-divisible dimensions up to `cld(dim, n_shards) * n_shards`
+        # (matching `xla::HloSharding::TileShape`).
         partitionable_shape = map(zip(shape, partitions)) do (dim, n_shards)
-            dim % n_shards == 0 && return dim
-            res = dim + n_shards ÷ 2
-            return res - res % n_shards
+            return cld(dim, n_shards) * n_shards
         end
         partitionable_shape = Tuple(partitionable_shape)
 

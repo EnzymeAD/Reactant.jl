@@ -911,6 +911,7 @@ function sharding_to_array_slices(
             (tmp,);
             input_shardings=IdDict(tmp => sharding),
             return_hlo_modules=false,
+            update_non_divisible_input_output_shardings=true,
         )
 
         xla_hlo_sharding = convert(

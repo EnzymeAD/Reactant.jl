@@ -380,6 +380,7 @@ function get_common_compile_options()
         :reshape_propagate => :(:up),
         :optimize_then_pad => true,
         :optimize_communications => true,
+        :update_non_divisible_input_output_shardings => nothing,
         :cudnn_hlo_optimize => false,
         :legalize_chlo_to_stablehlo => false,
         :compile_options => missing,
