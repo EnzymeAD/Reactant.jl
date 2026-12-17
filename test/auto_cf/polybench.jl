@@ -1,11 +1,11 @@
 #module Polybench
 using ..Reactant
 using Test
-function kernel_correlation(D::AbstractMatrix{T})  where {T}
+function kernel_correlation(D::AbstractMatrix{T}) where {T}
     n, m = size(D)
-    mean = zeros(T, m)::AbstractArray{T, 1}
-    stddev = zeros(T, m)::AbstractArray{T, 1} #TODO: need better type inference for zeros with traced: stddev is used in a ternary
-    corr = zeros(T, m, m)::AbstractArray{T, 2}
+    mean = zeros(T, m)::AbstractArray{T,1}
+    stddev = zeros(T, m)::AbstractArray{T,1} #TODO: need better type inference for zeros with traced: stddev is used in a ternary
+    corr = zeros(T, m, m)::AbstractArray{T,2}
     for j in axes(D, 2)
         mean[j] = 0.0
         for i in axes(D, 1)
@@ -398,7 +398,6 @@ function kernel_lu(A)
     return A
 end
 
-
 function kernel_ludcmp(A, b, x, y)
     for i in axes(A, 1)
         for j in 1:(i - 1)
@@ -756,7 +755,8 @@ end
 @testset "kernel_gesummv" begin
     tf = Reactant.to_rarray(collect(reshape(0:0.065:1, 1, 16)))
     tA = Reactant.to_rarray(collect(reshape(1:1.0:256, 16, 16)))
-    @test @jit(kernel_gesummv(2.0, 0.01, tA, tA, tf)) ≈ kernel_gesummv(2.0, 0.01, tA, tA, tf)
+    @test @jit(kernel_gesummv(2.0, 0.01, tA, tA, tf)) ≈
+        kernel_gesummv(2.0, 0.01, tA, tA, tf)
 end
 
 @testset "kernel_symm" begin
@@ -927,9 +927,9 @@ end
 end
 
 @testset "kernel_nussinov" begin
-    f = [1,2,3,0,1,2,3,0,1,2,3,0,1,2,3,0]
+    f = [1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0]
     tf = Reactant.to_rarray(f)
-    A = zeros(16,16)
+    A = zeros(16, 16)
     tA = Reactant.to_rarray(A)
     @test @jit(kernel_nussinov(tf, tA)) ≈ kernel_nussinov(f, A)
 end

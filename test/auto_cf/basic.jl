@@ -87,30 +87,48 @@ end
 @testset "basic promotion" begin
     a = Reactant.ConcreteRNumber(64)
     @test @jit(promote_loop(a)) == promote_loop(a)
-    @test count("stablehlo.while", (@code_hlo optimize=false promote_loop(a)).ir) == 1
+    @test count("stablehlo.while", (@code_hlo optimize = false promote_loop(a)).ir) == 1
     @test @jit(promote_loop_twin(a)) == promote_loop_twin(a)
-    @test count("stablehlo.while", (@code_hlo optimize=false promote_loop_twin(a)).ir) == 2
+    @test count("stablehlo.while", (@code_hlo optimize = false promote_loop_twin(a)).ir) ==
+        2
     @test @jit(promote_loop_slot_write(a)) == promote_loop_slot_write(a)
-    @test count("stablehlo.while", (@code_hlo optimize=false promote_loop_slot_write(a)).ir) == 1
+    @test count(
+        "stablehlo.while", (@code_hlo optimize = false promote_loop_slot_write(a)).ir
+    ) == 1
     @test @jit(double_promote_loop_slot_write(a)) == double_promote_loop_slot_write(a)
-    @test count("stablehlo.while", (@code_hlo optimize=false double_promote_loop_slot_write(a)).ir) == 2
+    @test count(
+        "stablehlo.while", (@code_hlo optimize = false double_promote_loop_slot_write(a)).ir
+    ) == 2
 
     A = collect(reshape(1:100, 10, 10))
     tA = Reactant.to_rarray(A)
     @test @jit(simple_promote_loop_mutable(tA)) == simple_promote_loop_mutable(A)
-    @test count("stablehlo.while", (@code_hlo optimize=false simple_promote_loop_mutable(tA)).ir) == 1
+    @test count(
+        "stablehlo.while", (@code_hlo optimize = false simple_promote_loop_mutable(tA)).ir
+    ) == 1
     @test @jit(simple_promote_loop_mutable_repeated(tA)) ==
         simple_promote_loop_mutable_repeated(A)
-     @test count("stablehlo.while", (@code_hlo optimize=false simple_promote_loop_mutable_repeated(tA)).ir) == 1
+    @test count(
+        "stablehlo.while",
+        (@code_hlo optimize = false simple_promote_loop_mutable_repeated(tA)).ir,
+    ) == 1
     @test @jit(simple_promote_loop_mutable_repeated_twin(tA)) ==
         simple_promote_loop_mutable_repeated_twin(A)
-    @test count("stablehlo.while", (@code_hlo optimize=false simple_promote_loop_mutable_repeated_twin(tA)).ir) == 2
-    @test @jit(simple_promote_loop_mutable_twin(tA)) ==
-        simple_promote_loop_mutable_twin(A)
-    @test count("stablehlo.while", (@code_hlo optimize=false simple_promote_loop_mutable_twin(tA)).ir) == 2
+    @test count(
+        "stablehlo.while",
+        (@code_hlo optimize = false simple_promote_loop_mutable_repeated_twin(tA)).ir,
+    ) == 2
+    @test @jit(simple_promote_loop_mutable_twin(tA)) == simple_promote_loop_mutable_twin(A)
+    @test count(
+        "stablehlo.while",
+        (@code_hlo optimize = false simple_promote_loop_mutable_twin(tA)).ir,
+    ) == 2
     @test @jit(promote_loop_non_upgraded_slot(tA, a)) ==
         promote_loop_non_upgraded_slot(A, a)
-    @test count("stablehlo.while", (@code_hlo optimize=false promote_loop_non_upgraded_slot(tA,a)).ir) == 1
+    @test count(
+        "stablehlo.while",
+        (@code_hlo optimize = false promote_loop_non_upgraded_slot(tA, a)).ir,
+    ) == 1
 
     @test @jit(double_loop_traced_iterator(tA)) == double_loop_traced_iterator(A)
 end
@@ -302,12 +320,11 @@ end
     a = Reactant.ConcreteRNumber(true)
     n = Reactant.ConcreteRNumber(16)
     i = 12
-    @test @jit(simple_while(n, i)) == simple_while(n,i)
+    @test @jit(simple_while(n, i)) == simple_while(n, i)
     @test @jit(double_while(n)) == double_while(n)
     @test @jit(internal_accu_while(n)) == internal_accu_while(n)
-    @test @jit(multi_cond(n, i)) == multi_cond(n,i)
+    @test @jit(multi_cond(n, i)) == multi_cond(n, i)
 end
-
 
 function multiple_upgrade(a)
     r = 0
@@ -336,33 +353,36 @@ function trace_macro(x)
 end
 
 function structure_metamorphosis(x)
-    while x<5
+    while x < 5
         x += 1
         return x
     end
-    x*= 2
+    x *= 2
     return x
 end
 
 @testset "fancy" begin
     n = Reactant.ConcreteRNumber(16)
     @test @jit(multiple_upgrade(n)) == multiple_upgrade(n)
-    @test count("stablehlo.while", (@code_hlo optimize=false multiple_upgrade(n)).ir) == 4
+    @test count("stablehlo.while", (@code_hlo optimize = false multiple_upgrade(n)).ir) == 4
     @test @jit(trace_macro(n)) == trace_macro(n)
-    @test (@jit(structure_metamorphosis(n)) == structure_metamorphosis(n)) && (count("stablehlo.if", (@code_hlo optimize=false structure_metamorphosis(n)).ir) == 1)
+    @test (@jit(structure_metamorphosis(n)) == structure_metamorphosis(n)) && (
+        count("stablehlo.if", (@code_hlo optimize = false structure_metamorphosis(n)).ir) ==
+        1
+    )
 end
 
 function basic_return(x)
-    while x<5
+    while x < 5
         x += 1
         x < 2 && return x
     end
-    x*= 2
+    x *= 2
     return x
 end
 
 function basic_return4(x)
-    while x<5
+    while x < 5
         x += 1
         if x == 2
             return x + 3
@@ -371,7 +391,7 @@ function basic_return4(x)
         end
         x -= 1
     end
-    x*= 2
+    x *= 2
     return x
 end
 
@@ -379,7 +399,6 @@ end
     n = Reactant.ConcreteRNumber(16)
     #@code_hlo optimize=false basic_return(n)
 end
-
 
 using Reactant.ReactantCore
 using Reactant: @ctx
@@ -423,7 +442,6 @@ function nested_while_checkpoint(a)
     return a
 end
 
-
 function nested_for_checkpoint(a)
     for i in 1:10
         @ctx checkpointing
@@ -438,19 +456,20 @@ end
 
 @testset "checkpointing" begin
     n = Reactant.ConcreteRNumber(16)
-    @test count("enzyme.disable_mincut", (@code_hlo optimize=false while_disable_mincut(n)).ir) == 1
-    while_c = (@code_hlo optimize=false while_checkpoints(n)).ir
+    @test count(
+        "enzyme.disable_mincut", (@code_hlo optimize = false while_disable_mincut(n)).ir
+    ) == 1
+    while_c = (@code_hlo optimize = false while_checkpoints(n)).ir
     @test count("enzyme.disable_mincut", while_c) == 1
     @test count("enzyme.enable_checkpointing = true", while_c) == 1
     @test count("enzyme.checkpoint_period = 3", while_c) == 2
     @test count("enzyme.binomial_checkpointing", while_c) == 1
-    nested_while_c = (@code_hlo optimize=false nested_while_checkpoint(n)).ir
+    nested_while_c = (@code_hlo optimize = false nested_while_checkpoint(n)).ir
     @test count("enzyme.disable_mincut", nested_while_c) == 1
     @test count("enzyme.enable_checkpointing = true", nested_while_c) == 1
-    nested_for_c = (@code_hlo optimize=false nested_for_checkpoint(n)).ir
+    nested_for_c = (@code_hlo optimize = false nested_for_checkpoint(n)).ir
     @test count("enzyme.disable_mincut", nested_for_c) == 1
     @test count("enzyme.enable_checkpointing = true", nested_for_c) == 1
 end
-
 
 #TODO: mixed stuff with traced and non traced CFG structure

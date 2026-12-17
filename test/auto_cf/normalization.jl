@@ -19,17 +19,17 @@ function simple(x)
 end
 
 function simple_ssa(k)
-  i = 0
-  if k > 0
-    i += k
-  else
-    i -= k
-  end
+    i = 0
+    if k > 0
+        i += k
+    else
+        i -= k
+    end
 end
 
 function complex(k)
     for i in 0:k
-        if i>50
+        if i > 50
             return i
         end
         return k
@@ -46,16 +46,16 @@ function normalized_if(c)
 end
 
 @testset "CFG normalization" begin
-        frame = get_frame(Base.method_instance(simple_ssa, (Int,)))
-        Reactant.normalize_exit!(frame)
-        @test all(getfield.(frame.cfg.blocks, :succs) == [[3,2], [4], [4], []])
-        frame = get_frame(Base.method_instance(simple, (Int,)))
-        Reactant.normalize_exit!(frame)
-        @test all(getfield.(frame.cfg.blocks, :succs) == [[3,2], [4], [4], []])
-        frame = get_frame(Base.method_instance(complex, (Int,)))
-        Reactant.normalize_exit!(frame)
-        @test length(frame.cfg.blocks) == 10 && frame.cfg.blocks[end].preds == [3,4,8,9]
-        frame = get_frame(Base.method_instance(normalized_if, (Int,)))
-        Reactant.normalize_exit!(frame)
-        @test all(getfield.(frame.cfg.blocks, :succs) == [[3,2], [4], [4], []])
+    frame = get_frame(Base.method_instance(simple_ssa, (Int,)))
+    Reactant.normalize_exit!(frame)
+    @test all(getfield.(frame.cfg.blocks, :succs) == [[3, 2], [4], [4], []])
+    frame = get_frame(Base.method_instance(simple, (Int,)))
+    Reactant.normalize_exit!(frame)
+    @test all(getfield.(frame.cfg.blocks, :succs) == [[3, 2], [4], [4], []])
+    frame = get_frame(Base.method_instance(complex, (Int,)))
+    Reactant.normalize_exit!(frame)
+    @test length(frame.cfg.blocks) == 10 && frame.cfg.blocks[end].preds == [3, 4, 8, 9]
+    frame = get_frame(Base.method_instance(normalized_if, (Int,)))
+    Reactant.normalize_exit!(frame)
+    @test all(getfield.(frame.cfg.blocks, :succs) == [[3, 2], [4], [4], []])
 end
