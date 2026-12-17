@@ -9,6 +9,11 @@ using .TracedUtils: get_mlir_data, get_paths, set_paths!
     TracedToTypes = 6
     NoStopTracedTrack = 7
     TracedToJAX = 8
+    NoStopTracedTrackWithArrays = 9
+end
+
+@inline function is_no_stop_traced_track(mode::TraceMode)
+    return mode == NoStopTracedTrack || mode == NoStopTracedTrackWithArrays
 end
 
 function convert_to_jax_dtype_struct end
@@ -63,6 +68,12 @@ Base.@nospecializeinfer function traced_type_inner(
     @nospecialize(ndevices),
     @nospecialize(runtime)
 )
+    if T isa Union
+        return Union{
+            traced_type_inner(T.a, seen, mode, track_numbers, ndevices, runtime),
+            traced_type_inner(T.b, seen, mode, track_numbers, ndevices, runtime),
+        }
+    end
     if mode == ArrayToConcrete && T <: track_numbers
         if runtime isa Val{:PJRT}
             return ConcretePJRTNumber{T,_unwrap_val(ndevices)}
@@ -71,8 +82,9 @@ Base.@nospecializeinfer function traced_type_inner(
         else
             error("Unsupported runtime $runtime")
         end
-    elseif (mode == NoStopTracedTrack || mode == TracedTrack || mode == TracedSetPath) &&
-        T <: track_numbers
+    elseif (
+        is_no_stop_traced_track(mode) || mode == TracedTrack || mode == TracedSetPath
+    ) && T <: track_numbers
         return TracedRNumber{T}
     end
     return T
@@ -365,7 +377,7 @@ Base.@nospecializeinfer function traced_type_inner(
         error("Unsupported runtime $runtime")
     elseif mode == TracedToJAX
         return jax_dtype_struct_type(T)
-    elseif mode == TracedTrack || mode == NoStopTracedTrack || mode == TracedSetPath
+    elseif mode == TracedTrack || is_no_stop_traced_track(mode) || mode == TracedSetPath
         return T
     else
         throw("Abstract RArray cannot be made concrete in mode $mode")
@@ -397,7 +409,7 @@ Base.@nospecializeinfer function traced_type_inner(
         error("Unsupported runtime $runtime")
     elseif mode == TracedToJAX
         return jax_dtype_struct_type(T)
-    elseif mode == TracedTrack || mode == NoStopTracedTrack || mode == TracedSetPath
+    elseif mode == TracedTrack || is_no_stop_traced_track(mode) || mode == TracedSetPath
         return T
     else
         throw("Abstract RNumber cannot be made concrete in mode $mode")
@@ -488,18 +500,31 @@ Base.@nospecializeinfer function traced_type_inner(
     if A isa UnionAll
         A´ = Base.unwrap_unionall(A)
         T, N = A´.parameters
+        if T isa Type && T <: ReactantPrimitive
+            if mode == ArrayToConcrete
+                if Base.isconcretetype(T)
+                    A_wrapper = if runtime isa Val{:PJRT}
+                        ConcretePJRTArray
+                    elseif runtime isa Val{:IFRT}
+                        ConcreteIFRTArray
+                    else
+                        error("Unsupported runtime $runtime")
+                    end
+                    A´´ = A_wrapper{T,N}
+                    return N isa Core.TypeVar ? UnionAll(N, A´´) : A´´
+                end
+            elseif mode == NoStopTracedTrackWithArrays && T <: track_numbers
+                if Base.isconcretetype(T)
+                    A´´ = TracedRArray{T,N}
+                    return N isa Core.TypeVar ? UnionAll(N, A´´) : A´´
+                end
+            else
+                return A
+            end
+        end
         traced_T = traced_type_inner(T, seen, mode, track_numbers, ndevices, runtime)
 
         A_wrapper = A´.name.wrapper
-        if mode == ArrayToConcrete && T <: ReactantPrimitive
-            if runtime isa Val{:PJRT}
-                A_wrapper = ConcretePJRTArray
-            elseif runtime isa Val{:IFRT}
-                A_wrapper = ConcreteIFRTArray
-            else
-                error("Unsupported runtime $runtime")
-            end
-        end
 
         # WARN replacing typevars first is required to construct the UnionAlls correctly
         A´´ = A_wrapper{traced_T,N}
@@ -510,17 +535,34 @@ Base.@nospecializeinfer function traced_type_inner(
         return A_ret2
     else
         N = ndims(A)
-        if mode == ArrayToConcrete && T <: ReactantPrimitive
-            runtime isa Val{:PJRT} && return ConcretePJRTArray{T,N,_unwrap_val(ndevices)}
-            if runtime isa Val{:IFRT}
-                # For IFRT, when ndevices is 1, it's not sharded
-                if ndevices isa Val{1}
-                    return ConcreteIFRTArray{T,N,Nothing}
-                else
-                    return ConcreteIFRTArray{T,N}
+        if T <: ReactantPrimitive
+            if mode == ArrayToConcrete
+                if Base.isconcretetype(T)
+                    runtime isa Val{:PJRT} &&
+                        return ConcretePJRTArray{T,N,_unwrap_val(ndevices)}
+                    if runtime isa Val{:IFRT}
+                        # For IFRT, when ndevices is 1, it's not sharded
+                        if ndevices isa Val{1}
+                            return ConcreteIFRTArray{T,N,Nothing}
+                        else
+                            return ConcreteIFRTArray{T,N}
+                        end
+                    end
+                    error("Unsupported runtime $runtime")
                 end
+                return Array{
+                    traced_type_inner(T, seen, mode, track_numbers, ndevices, runtime),N
+                }
+            elseif mode == NoStopTracedTrackWithArrays && T <: track_numbers
+                if Base.isconcretetype(T)
+                    return TracedRArray{T,N}
+                end
+                return Array{
+                    traced_type_inner(T, seen, mode, track_numbers, ndevices, runtime),N
+                }
+            else
+                return A
             end
-            error("Unsupported runtime $runtime")
         else
             return Array{
                 traced_type_inner(T, seen, mode, track_numbers, ndevices, runtime),N
@@ -891,7 +933,7 @@ Base.@nospecializeinfer function traced_type_inner(
             enum_basetype(T), seen, mode, track_numbers, ndevices, runtime
         )
         return ConcreteEnum{T,N}
-    elseif mode == NoStopTracedTrack
+    elseif is_no_stop_traced_track(mode)
         return TracedEnum{T}
     end
     return T
@@ -1201,7 +1243,7 @@ Base.@nospecializeinfer function make_tracer_via_immutable_constructor(
             id = seen[prev]
             push!(path, id)
             return nothing
-        elseif mode != NoStopTracedTrack && haskey(seen, prev)
+        elseif !is_no_stop_traced_track(mode) && haskey(seen, prev)
             return seen[prev]
         end
     elseif mode == TracedToTypes
@@ -1285,7 +1327,7 @@ Base.@nospecializeinfer function make_tracer_unknown(
             id = seen[prev]
             push!(path, id)
             return nothing
-        elseif mode != NoStopTracedTrack && haskey(seen, prev)
+        elseif !is_no_stop_traced_track(mode) && haskey(seen, prev)
             return seen[prev]
         end
     elseif mode == TracedToTypes
@@ -1579,7 +1621,7 @@ Base.@nospecializeinfer function make_tracer(
         end
         return prev
     end
-    if mode == NoStopTracedTrack
+    if is_no_stop_traced_track(mode)
         set_paths!(prev, (get_paths(prev)..., path))
         if !haskey(seen, prev)
             seen[prev] = prev # don't return!
@@ -1668,7 +1710,7 @@ Base.@nospecializeinfer function make_tracer(
         end
         return prev
     end
-    if mode == NoStopTracedTrack
+    if is_no_stop_traced_track(mode)
         set_paths!(prev, (get_paths(prev)..., path))
         if !haskey(seen, prev)
             seen[prev] = prev # don't return!
@@ -1748,7 +1790,7 @@ Base.@nospecializeinfer function make_tracer(
         end
         return prev
     end
-    if mode == NoStopTracedTrack
+    if is_no_stop_traced_track(mode)
         set_paths!(prev, (get_paths(prev)..., path))
         if !haskey(seen, prev)
             seen[prev] = prev # don't return!
@@ -1797,7 +1839,7 @@ Base.@nospecializeinfer function make_tracer(
                 return ConcreteIFRTNumber(prev; sharding, device, client)
             error("Unsupported runtime $runtime")
         else
-            if mode == TracedTrack || mode == NoStopTracedTrack
+            if mode == TracedTrack || is_no_stop_traced_track(mode)
                 res = TracedRNumber{RT}((path,), get_mlir_data(broadcast_to_size(prev, ())))
                 if Base.ismutable(prev) && !haskey(seen, prev)
                     return seen[prev] = res
@@ -1880,7 +1922,7 @@ Base.@nospecializeinfer function make_tracer(
     RT = Core.Typeof(prev)
     # TODO(#2231): If someone wants to shard the same array with different shardings, we need to
     #      somehow handle this correctly... Right now we just use the first sharding.
-    if mode != NoStopTracedTrack && haskey(seen, prev)
+    if !is_no_stop_traced_track(mode) && haskey(seen, prev)
         if mode == TracedToTypes
             visited = seen[prev]
             push!(path, visited)
@@ -1888,18 +1930,32 @@ Base.@nospecializeinfer function make_tracer(
         end
         return seen[prev]
     end
-    if eltype(RT) <: ReactantPrimitive
+    ET = eltype(RT)
+    if ET <: ReactantPrimitive
         if mode == ArrayToConcrete
-            runtime isa Val{:PJRT} &&
-                (return seen[prev] = ConcretePJRTArray(prev; sharding, device, client))
-            runtime isa Val{:IFRT} &&
-                (return seen[prev] = ConcreteIFRTArray(prev; sharding, device, client))
-            error("Unsupported runtime $runtime")
+            if Base.isconcretetype(ET)
+                runtime isa Val{:PJRT} &&
+                    (return seen[prev] = ConcretePJRTArray(prev; sharding, device, client))
+                runtime isa Val{:IFRT} &&
+                    (return seen[prev] = ConcreteIFRTArray(prev; sharding, device, client))
+                error("Unsupported runtime $runtime")
+            end
         elseif mode == TracedToTypes
             # Original array can get mutated so we store a copy:
             push!(path, copy(prev))
             seen[prev] = VisitedObject(length(seen) + 1)
             return nothing
+        elseif mode == NoStopTracedTrackWithArrays && ET <: track_numbers
+            if Base.isconcretetype(ET)
+                res_const = promote_to(TracedRArray{ET,ndims(RT)}, prev)
+                res = TracedRArray{ET,ndims(RT)}(
+                    (path,), get_mlir_data(res_const), size(prev)
+                )
+                seen[gensym("array")] = res
+                return res
+            end
+        else
+            return prev
         end
     elseif mode == TracedToTypes
         push!(path, RT)
@@ -1977,7 +2033,7 @@ Base.@nospecializeinfer function make_tracer(
     kwargs...,
 ) where {Key,Value}
     RT = Core.Typeof(prev)
-    if mode != NoStopTracedTrack && haskey(seen, prev)
+    if !is_no_stop_traced_track(mode) && haskey(seen, prev)
         if mode == TracedToTypes
             visited = seen[prev]
             push!(path, visited)
@@ -2146,7 +2202,7 @@ Base.@nospecializeinfer function make_tracer(
         push!(path, Core.Box)
         return make_tracer(seen, prev2, path, mode; sharding, kwargs...)
     end
-    if mode != NoStopTracedTrack && haskey(seen, prev)
+    if !is_no_stop_traced_track(mode) && haskey(seen, prev)
         return seen[prev]
     end
     if prev2 isa UndefinedBox
@@ -2597,7 +2653,7 @@ Base.@nospecializeinfer function make_tracer(
             ConcreteIFRTNumber(Integer(prev); sharding, device, client)
         )
         error("Unsupported runtime $runtime")
-    elseif mode == NoStopTracedTrack
+    elseif is_no_stop_traced_track(mode)
         # Plain enum branch results need the same constant promotion as numbers.
         payload = make_tracer(
             seen,

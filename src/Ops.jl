@@ -2681,7 +2681,7 @@ end
         seen_true_results,
         tb_result,
         (true_fn_names[2],),
-        Reactant.NoStopTracedTrack;
+        Reactant.NoStopTracedTrackWithArrays;
         track_numbers,
     )
     for (i, arg) in enumerate(tb_traced_args)
@@ -2746,7 +2746,7 @@ end
         seen_false_results,
         fb_result,
         (false_fn_names[2],),
-        Reactant.NoStopTracedTrack;
+        Reactant.NoStopTracedTrackWithArrays;
         track_numbers,
     )
     for (i, arg) in enumerate(fb_traced_args)
@@ -3182,7 +3182,7 @@ result = Ops.case(
             seen_branch_results[b],
             branch_results[b],
             (branch_names[b][2],),
-            Reactant.NoStopTracedTrack;
+            Reactant.NoStopTracedTrackWithArrays;
             track_numbers,
         )
         for (i, arg) in enumerate(branch_traced_args[b])

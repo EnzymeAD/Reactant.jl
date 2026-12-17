@@ -560,3 +560,36 @@ reflect_hasfield(x) = x .+ hasfield(KindOptions, :a)
     @test @jit(reflect_parentmodule(x)) ≈ [1.0 + length(string(@__MODULE__))]
     @test @jit(reflect_hasfield(x)) ≈ [2.0]
 end
+
+@testset "traced_type for plain arrays and Union primitives (#3981)" begin
+    rt = Reactant.XLA.runtime()
+    sh = Sharding.NoSharding()
+
+    @test traced_type(Vector{Int}, Val(Reactant.NoStopTracedTrack), Number, sh, rt) ==
+        Vector{Int}
+    @test traced_type(Array{Float64}, Val(Reactant.NoStopTracedTrack), Number, sh, rt) ==
+        Array{Float64}
+    @test traced_type(
+        Vector{Union{Int,Float64}}, Val(Reactant.NoStopTracedTrack), Number, sh, rt
+    ) == Vector{Union{Int,Float64}}
+
+    @test traced_type(
+        Vector{Int}, Val(Reactant.NoStopTracedTrackWithArrays), Number, sh, rt
+    ) == TracedRArray{Int,1}
+    @test traced_type(
+        Array{Float64}, Val(Reactant.NoStopTracedTrackWithArrays), Number, sh, rt
+    ) == TracedRArray{Float64}
+    @test traced_type(
+        Vector{Int}, Val(Reactant.NoStopTracedTrackWithArrays), Union{}, sh, rt
+    ) == Vector{Int}
+    @test traced_type(
+        Vector{Union{Int,Float64}},
+        Val(Reactant.NoStopTracedTrackWithArrays),
+        Number,
+        sh,
+        rt,
+    ) == Vector{Union{TracedRNumber{Int},TracedRNumber{Float64}}}
+
+    u_ra = Reactant.to_rarray((; u=Union{Int,Float64}[1, 2.0]); track_numbers=true)
+    @test u_ra.u[1] isa ConcreteRNumber{Int} && u_ra.u[2] isa ConcreteRNumber{Float64}
+end

@@ -647,6 +647,19 @@ function overloaded_unsafe_getindex(::IndexLinear, a::Array{T,N}, idxs...) where
     return Base.unsafe_getindex(Reactant.promote_to(TracedRArray, a), idxs...)
 end
 
+function overloaded_unsafe_getindex(
+    ::IndexStyle, a::SubArray{T,N}, idxs...
+) where {T<:Reactant.ReactantPrimitive,N}
+    if Reactant.use_overlayed_version(parentindices(a))
+        p = Reactant.promote_to(TracedRArray, parent(a))
+        if a isa Base.FastSubArray && length(idxs) == 1
+            return Base.unsafe_getindex(p, a.offset1 + a.stride1 * idxs[1])
+        end
+        return Base.unsafe_getindex(p, Base.reindex(parentindices(a), idxs)...)
+    end
+    return Base.unsafe_getindex(Reactant.promote_to(TracedRArray, a), idxs...)
+end
+
 function maybe_assert_scalar_setindexing(
     ::TracedRArray{T,N}, ::Vararg{Union{Int,TracedRNumber{Int}},N}
 ) where {T,N}

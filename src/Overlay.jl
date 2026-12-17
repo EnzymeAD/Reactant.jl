@@ -314,6 +314,16 @@ end
     end
 end
 
+@reactant_overlay function Base._getindex(
+    l::IndexStyle, x::SubArray{T,N}, idxs...
+) where {T<:ReactantPrimitive,N}
+    if use_overlayed_version(idxs)
+        return call_with_native(TracedIndexing.overloaded_unsafe_getindex, l, x, idxs...)
+    else
+        return call_with_native(Base._getindex, l, x, idxs...)
+    end
+end
+
 # LinearAlgebra
 ## Various factorizations
 ## TODO(#2258): specialize for `cholesky!` --> cholcopy
