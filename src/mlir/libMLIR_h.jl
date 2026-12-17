@@ -26579,6 +26579,10 @@ function ReactantRocmDeviceGetGcnArchName(buffer, size, device_id)
     )::Cvoid
 end
 
+function ReactantHipSetDevice(device_id)
+    @ccall Reactant_jll.libReactantExtra.ReactantHipSetDevice(device_id::Int32)::Int32
+end
+
 function deviceDescriptionToString(device)
     @ccall Reactant_jll.libReactantExtra.deviceDescriptionToString(
         device::Ptr{DeviceDescription}
