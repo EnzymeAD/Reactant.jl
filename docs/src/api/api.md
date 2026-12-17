@@ -60,6 +60,12 @@ RaiseOptions
 Reactant.DefaultXLACompileOptions
 ```
 
+### Numerical Rewriting Options
+
+```@docs
+PoseidonOptions
+```
+
 ### Sharding Specific Options
 
 ```@docs
