@@ -33,7 +33,13 @@ accurate, and gives no value that is not finite where the reference is finite. W
 `"measured"` keeps instead the fastest of the programs it measured, the function as written
 included, that give no value that is not finite where the reference is finite and meet the
 tolerance, each timed on the same arguments: accuracy beyond the tolerance may be traded
-for speed. If none meets it, the most accurate is kept and a warning says so. With
+for speed. If none meets it, the most accurate is kept and a warning says so. `"measured"`
+tries at most three of Herbie's candidates for a chain output, and every candidate of a
+rule unit (a sum, a product or a windowed sum, computed in a wider type or in limbs); of
+candidates that measure equally, the one listed first, in a lower representation, is kept.
+`choices`, with `"measured"`, names the candidate to build for each core or unit, by its
+name without the function's (`"r0" => "wide-accumulator-2xf32"`), and nothing is measured.
+With
 `remark_fpcore`, each chain output's FPCore expression and sensitivity are reported as MLIR
 remarks, and what `"measured"` kept is logged. The other fields are the pass's options of
 the same name. The pass runs after full optimization (`optimize=:all`) and before any
@@ -46,6 +52,7 @@ MultiFloat conversion.
     profile_file::String = ""
     choice::String = "most-accurate"
     tolerance::Union{Nothing,Float64} = nothing
+    choices::Dict{String,String} = Dict{String,String}()
     remark_fpcore::Bool = false
     herbie_binary::String = ""
     herbie_platform::String = ""

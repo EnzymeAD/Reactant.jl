@@ -1014,13 +1014,18 @@ Base.@nospecializeinfer function compile_mlir!(
         poseidon.tolerance === nothing ||
             measured ||
             error("PoseidonOptions: a tolerance needs choice=\"measured\"")
+        isempty(poseidon.choices) ||
+            measured ||
+            error("PoseidonOptions: choices needs choice=\"measured\"")
         call = if poseidon.profile || measured
             poseidon_call(compiled_f, seen_args, linear_args, is_sharded, client)
         end
         profile = poseidon.profile ? poseidon_profile(mod, call) : nothing
         profile_file = something(profile, poseidon.profile_file)
         try
-            if measured
+            if measured && !isempty(poseidon.choices)
+                poseidon_build!(mod, poseidon.choices, call)
+            elseif measured
                 poseidon_measure!(mod, poseidon, profile_file, call)
             else
                 run_pass_pipeline!(mod, String(poseidon; profile_file), "poseidon_rewrite")
@@ -1603,8 +1608,26 @@ function poseidon_profile(mod, call)
 end
 
 # The candidates `choice="measured"` compiles for each core, at most: Herbie's most
-# accurate distinct ones that can be built.
+# accurate distinct ones that can be built. A rule unit's are all compiled.
 const POSEIDON_MEASURED_CANDIDATES = 3
+
+# Builds into the function of `call` the candidates `choices` names, by core or unit name
+# without the function's.
+function poseidon_build!(mod, choices, call)
+    path, io = mktemp()
+    try
+        JSON.print(io, Dict("$(call.name)/$k" => v for (k, v) in choices))
+        close(io)
+        run_pass_pipeline!(
+            mod,
+            "func.func(poseidon-rewrite{choice=measured choices=\"$path\"})",
+            "poseidon_rewrite",
+        )
+    finally
+        rm(path; force=true)
+    end
+    return nothing
+end
 
 # For each floating-point result, against the reference `refs`: the relative error of each
 # element whose reference is a normal number of its type, a value that is not finite
@@ -1728,7 +1751,11 @@ function poseidon_measure!(mod, options, profile_file, call)
                 cores[core]["candidates"];
                 by=c -> (something(c["error"], Inf), something(c["cost"], Inf)),
             )
-            exprs = first(unique(c -> c["expr"], listed), POSEIDON_MEASURED_CANDIDATES)
+            exprs = unique(c -> c["expr"], listed)
+            # A rule unit lists its candidates rung by rung, and the stable sort keeps
+            # that order: a later one is kept only if it measures strictly better.
+            cores[core]["start"] === nothing ||
+                (exprs = first(exprs, POSEIDON_MEASURED_CANDIDATES))
             tried[core] = [c["expr"] for c in exprs]
             best = nothing
             for c in exprs
