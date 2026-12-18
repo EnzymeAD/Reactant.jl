@@ -11,7 +11,7 @@ const MPI_BACKEND = lowercase(ENV["REACTANT_MPI_BACKEND"])
 const RUN_CPU_MPI_TESTS = MPI_BACKEND == "cpu"
 RUN_CPU_MPI_TESTS && Reactant.set_default_backend("cpu")
 
-const RUN_GPU_MPI_TESTS = MPI_BACKEND == "cuda" # rocm not currently supported
+const RUN_GPU_MPI_TESTS = MPI_BACKEND in ["cuda", "rocm"]
 # gpu backend gets set in ReactantMPIExt.initialize! below
 
 const ReactantMPIExt =

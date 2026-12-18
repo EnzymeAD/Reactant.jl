@@ -467,7 +467,7 @@ Base.@nospecializeinfer function compile_mlir!(
     end
     lower_enzymexla_math_pass = "lower-enzymexla-math{backend=$math_backend}"
     lower_comm_pass = if compile_options.comm_options.lowering_target === :jit
-        if backend == "cuda"
+        if backend == "cuda" || backend == "rocm"
             "legalize-mpi-to-nccl,lower-comm-to-jit{mpi_request_width=$(MPI_REQUEST_WIDTH[])},reconcile-unrealized-casts"
         else
             "lower-comm-to-jit{mpi_request_width=$(MPI_REQUEST_WIDTH[])},reconcile-unrealized-casts"
