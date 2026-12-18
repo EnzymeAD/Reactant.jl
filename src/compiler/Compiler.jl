@@ -19,6 +19,7 @@ import ..Reactant:
     TracedType,
     MPI_REQUEST_WIDTH
 import Reactant: OptimizeCommunicationOptions, ShardyPropagationOptions, CompileOptions
+using JSON: JSON
 using ..Reactant.TracedUtils: get_mlir_data, get_paths
 using Reactant_jll: Reactant_jll
 
@@ -27,6 +28,7 @@ include("CompilationError.jl")
 include("OptimizationPasses.jl")
 include("Codegen.jl")
 include("Thunk.jl")
+include("PoseidonReference.jl")
 
 const DEBUG_PRINT_CODEGEN = Ref(false)
 
@@ -1004,6 +1006,27 @@ Base.@nospecializeinfer function compile_mlir!(
         end
     end
 
+    # Before full optimization the elementwise chains are split across batched scalar
+    # functions, where the rewrite finds nothing to do.
+    if compile_options.poseidon !== nothing && compile_options.optimization_passes === :all
+        poseidon = compile_options.poseidon
+        measured = poseidon.choice == "measured"
+        call = if poseidon.profile || measured
+            poseidon_call(compiled_f, seen_args, linear_args, is_sharded, client)
+        end
+        profile = poseidon.profile ? poseidon_profile(mod, call) : nothing
+        profile_file = something(profile, poseidon.profile_file)
+        try
+            if measured
+                poseidon_measure!(mod, poseidon, profile_file, call)
+            else
+                run_pass_pipeline!(mod, String(poseidon; profile_file), "poseidon_rewrite")
+            end
+        finally
+            profile === nothing || rm(profile; force=true)
+        end
+    end
+
     if compile_options.multifloat !== nothing
         run_pass_pipeline!(mod, String(compile_options.multifloat), "multifloat")
     end
@@ -1338,6 +1361,296 @@ function __resolve_device_and_client(client, seen_args, linear_args, is_sharded)
     end
 
     return (client, device)
+end
+
+# What running the function being compiled on the arguments it is compiled for needs: its
+# name and number of results, and the arguments' buffers on the device they are on.
+function poseidon_call(compiled_f, seen_args, linear_args, is_sharded, client)
+    if !(XLA.runtime(client) isa Val{:PJRT}) || is_sharded
+        error("PoseidonOptions needs the PJRT runtime and unsharded arguments to run the \
+               function")
+    end
+    concrete = IdDict(v => k for (k, v) in seen_args if v isa TracedType)
+    buffers = map(linear_args) do arg
+        carg = get(concrete, arg, nothing)
+        if !(carg isa Union{Reactant.ConcretePJRTArray,Reactant.ConcretePJRTNumber})
+            error("PoseidonOptions needs a concrete value for each argument to run the \
+                   function")
+        end
+        return only(XLA.unsynced_buffer(carg.data))
+    end
+    device = isempty(buffers) ? XLA.default_device(client) : XLA.device(first(buffers))
+    name = String(MLIR.IR.getattr(compiled_f, "sym_name"))
+    nresults = MLIR.IR.nresults(MLIR.IR.Type(MLIR.IR.getattr(compiled_f, "function_type")))
+    return (; name, nresults, buffers, device, client)
+end
+
+function poseidon_func(mod, name)
+    MLIR.IR.@dispose sym_table = MLIR.IR.SymbolTable(mod) begin
+        MLIR.IR.lookup(sym_table, "main") === nothing ||
+            error("PoseidonOptions cannot run a module with a @main")
+        return MLIR.IR.lookup(sym_table, name)
+    end
+end
+
+# A host array of type `type` filled from `buffer`.
+function poseidon_to_host(buffer, type)
+    value = Array{MLIR.IR.julia_type(eltype(type))}(undef, reverse(size(type)))
+    GC.@preserve value XLA.to_host(buffer, pointer(value), nothing)
+    return value
+end
+
+# The arguments of `call` on the host, in the types of the function `func`.
+function poseidon_arguments(call, func)
+    ftype = MLIR.IR.Type(MLIR.IR.getattr(func, "function_type"))
+    return [
+        poseidon_to_host(buffer, MLIR.IR.input(ftype, i)) for
+        (i, buffer) in enumerate(call.buffers)
+    ]
+end
+
+# Compiles the function of `call` in `mod`, which this changes, as XLA's main, runs it on
+# the call's arguments, and returns its results on the host.
+function poseidon_run(mod, call)
+    func = poseidon_func(mod, call.name)
+    ftype = MLIR.IR.Type(MLIR.IR.getattr(func, "function_type"))
+    nresults = MLIR.IR.nresults(ftype)
+    MLIR.IR.setattr!(func, "sym_name", MLIR.IR.Attribute("main"))
+    MLIR.IR.setattr!(func, "sym_visibility", MLIR.IR.Attribute("public"))
+    run_pass_pipeline!(mod, "drop-unsupported-attributes", "drop_enzymexla_attributes")
+    exec = XLA.compile(
+        call.client,
+        mod;
+        compile_options=XLA.make_compile_options(;
+            device_id=Int64(XLA.device_ordinal(call.device))
+        ),
+        num_parameters=length(call.buffers),
+        num_outputs=nresults,
+        is_sharded=false,
+        num_replicas=1,
+        num_partitions=1,
+    )
+    buffers = call.buffers
+    outputs = GC.@preserve buffers XLA.execute_sharded(
+        exec,
+        call.device,
+        Tuple(buffer.buffer for buffer in buffers),
+        ntuple(Returns(UInt8(0)), length(buffers)),
+        Val(nresults),
+    )
+    return [
+        poseidon_to_host(only(output), MLIR.IR.result(ftype, i)) for
+        (i, output) in enumerate(outputs)
+    ]
+end
+
+# Runs a copy of `mod` with `poseidon-profile`'s results added, differentiated as
+# `Enzyme.autodiff` is, on the arguments of `call`, and writes the ranges and sensitivities
+# it returns to a file in the format of `poseidon-rewrite`'s profile. Returns the file's
+# path.
+function poseidon_profile(mod, call)
+    profiled = copy(mod)
+    try
+        run_pass_pipeline!(
+            profiled,
+            join(
+                [
+                    "poseidon-profile",
+                    enzyme_pass,
+                    "canonicalize",
+                    "remove-unnecessary-enzyme-ops",
+                    "enzyme-simplify-math",
+                ],
+                ",",
+            ),
+            "poseidon_profile",
+        )
+        func = poseidon_func(profiled, call.name)
+        ftype = MLIR.IR.Type(MLIR.IR.getattr(func, "function_type"))
+        # Where each result goes: the core, then the input and which bound, or the
+        # statistic.
+        places = map((call.nresults + 1):MLIR.IR.nresults(ftype)) do i
+            attrs = MLIR.IR.getattr(func, "res_attrs")[i - 1]
+            core = String(attrs["poseidon.core"])
+            bound = MLIR.API.mlirDictionaryAttrGetElementByName(attrs, "poseidon.bound")
+            bound.ptr == C_NULL &&
+                return (core, "sensitivity", String(attrs["poseidon.sensitivity"]))
+            min = String(MLIR.IR.Attribute(bound)) == "min"
+            return (core, String(attrs["poseidon.input"]), min ? 1 : 2)
+        end
+        outputs = poseidon_run(profiled, call)
+
+        # JSON has no number for the values that are not finite.
+        json_number(x) = if isfinite(x)
+            Float64(x)
+        elseif isnan(x)
+            "nan"
+        elseif x > 0
+            "inf"
+        else
+            "-inf"
+        end
+        profile = Dict{String,Dict{String,Dict{String,Any}}}()
+        for ((core, key, place), value) in zip(places, outputs[(call.nresults + 1):end])
+            measured = get!(profile, core) do
+                return Dict("ranges" => Dict{String,Any}(), "sensitivity" => Dict{String,Any}())
+            end
+            if key == "sensitivity"
+                measured["sensitivity"][place] = json_number(only(value))
+            else
+                range = get!(() -> Any[nothing, nothing], measured["ranges"], key)
+                range[place] = json_number(only(value))
+            end
+        end
+        path, io = mktemp()
+        JSON.print(io, profile)
+        close(io)
+        return path
+    finally
+        MLIR.IR.dispose(profiled)
+    end
+end
+
+# The candidates `choice="measured"` compiles for each core, at most: Herbie's most
+# accurate distinct ones that can be built.
+const POSEIDON_MEASURED_CANDIDATES = 3
+
+# For each floating-point result, against the reference `refs`: the relative error of each
+# element whose reference is a normal number of its type, a value that is not finite
+# counting as an infinite error, and whether it is finite wherever the reference is a
+# finite number of its type.
+function poseidon_errors(outputs, refs)
+    errors = []
+    for (y, ref) in zip(outputs, refs)
+        T = eltype(y)
+        T <: AbstractFloat || continue
+        finite, relative = true, Float64[]
+        for (yi, ri) in zip(y, ref)
+            isfinite(ri) && abs(ri) <= floatmax(T) || continue
+            isfinite(yi) || (finite = false)
+            abs(ri) >= floatmin(T) || continue
+            push!(relative, isfinite(yi) ? Float64(abs(big(yi) - ri) / abs(ri)) : Inf)
+        end
+        push!(errors, (; finite, relative))
+    end
+    return errors
+end
+
+# A variant is acceptable when each result is finite wherever the reference is, and its
+# largest error over the elements the function itself gets finite is no larger than the
+# function's; of acceptable variants, the one with the lowest largest error and then the
+# lowest mean error is the most accurate.
+function poseidon_acceptable(errors, original)
+    return all(zip(errors, original)) do (e, o)
+        kept = isfinite.(o.relative)
+        return e.finite &&
+               maximum(e.relative[kept]; init=0.0) <= maximum(o.relative[kept]; init=0.0)
+    end
+end
+function poseidon_score(errors)
+    largest = maximum((maximum(e.relative; init=0.0) for e in errors); init=0.0)
+    mean = sum(
+        (sum(e.relative; init=0.0) / max(length(e.relative), 1) for e in errors); init=0.0
+    )
+    return (largest, mean)
+end
+
+# `poseidon-rewrite` with `choice=measured`: the candidates Herbie gives for each core of the
+# function of `call` are compiled into the function and run on the call's arguments, and a
+# candidate is kept when it makes the results more accurate against the function evaluated
+# in BigFloat (`poseidon_reference`) without making any of them less accurate. At most
+# POSEIDON_MEASURED_CANDIDATES candidates of one core are tried at a time, the other cores
+# as written; then the cores' winners together, and if that is not acceptable or not more
+# accurate than the best winner alone, the winners added one at a time, best first, each
+# kept if the whole stays acceptable and improves.
+function poseidon_measure!(mod, options, profile_file, call)
+    func = poseidon_func(mod, call.name)
+    refs = try
+        poseidon_reference(func, poseidon_arguments(call, func))
+    catch e
+        e isa PoseidonNoReference || rethrow()
+        error("PoseidonOptions(choice=\"measured\") cannot measure @$(call.name): \
+               $(sprint(showerror, e))")
+    end
+    dir = mktempdir()
+    try
+        run_pass_pipeline!(
+            mod, String(options; profile_file, candidates=dir), "poseidon_rewrite"
+        )
+        file = joinpath(dir, call.name * ".json")
+        isfile(file) || return nothing
+        cores = JSON.parsefile(file)
+        build!(m, chosen) = begin
+            path = joinpath(dir, "choices.json")
+            open(io -> JSON.print(io, chosen), path, "w")
+            run_pass_pipeline!(
+                m,
+                "func.func(poseidon-rewrite{choice=measured choices=\"$path\"})",
+                "poseidon_rewrite",
+            )
+        end
+        # The errors of the function's results with the candidates `chosen` built in.
+        variant(chosen) = begin
+            m = copy(mod)
+            try
+                isempty(chosen) || build!(m, chosen)
+                poseidon_errors(poseidon_run(m, call), refs)
+            finally
+                MLIR.IR.dispose(m)
+            end
+        end
+        original = variant(Dict{String,String}())
+        compiled = 1
+        winners = Pair{String,Tuple}[]
+        for core in sort!(collect(keys(cores)))
+            listed = sort(
+                cores[core]["candidates"];
+                by=c -> (something(c["error"], Inf), something(c["cost"], Inf)),
+            )
+            exprs = first(unique(c -> c["expr"], listed), POSEIDON_MEASURED_CANDIDATES)
+            best = nothing
+            for c in exprs
+                errors = variant(Dict(core => c["expr"]))
+                compiled += 1
+                acceptable, score = poseidon_acceptable(errors, original), poseidon_score(errors)
+                @debug "poseidon-rewrite choice=measured" core c["expr"] acceptable score
+                acceptable || continue
+                if score < something(best, (; score=poseidon_score(original))).score
+                    best = (; expr=c["expr"], score)
+                end
+            end
+            best === nothing || push!(winners, core => (best.expr, best.score))
+        end
+        sort!(winners; by=w -> w.second[2])
+        chosen = Dict(core => expr for (core, (expr, _)) in winners)
+        if length(winners) > 1
+            errors = variant(chosen)
+            compiled += 1
+            if !poseidon_acceptable(errors, original) ||
+                !(poseidon_score(errors) < poseidon_score(original)) ||
+                !(poseidon_score(errors) < winners[1].second[2])
+                chosen, score = Dict{String,String}(), poseidon_score(original)
+                for (core, (expr, _)) in winners
+                    trial = merge(chosen, Dict(core => expr))
+                    errors = variant(trial)
+                    compiled += 1
+                    if poseidon_acceptable(errors, original) &&
+                        poseidon_score(errors) < score
+                        chosen, score = trial, poseidon_score(errors)
+                    end
+                end
+            end
+        end
+        if options.remark_fpcore
+            @info "poseidon-rewrite choice=measured" func = call.name compiled original = poseidon_score(
+                original
+            ) kept = chosen
+        end
+        isempty(chosen) || build!(mod, chosen)
+        return nothing
+    finally
+        rm(dir; recursive=true, force=true)
+    end
 end
 
 function compile_xla(f, args; kwargs...)

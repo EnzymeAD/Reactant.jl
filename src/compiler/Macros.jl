@@ -384,5 +384,6 @@ function get_common_compile_options()
         :compile_options => missing,
         :strip_llvm_debuginfo => false,
         :speculate_partial_ifs => false,
+        :poseidon => nothing,
     )
 end

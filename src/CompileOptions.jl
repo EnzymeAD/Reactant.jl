@@ -11,6 +11,64 @@ function Base.String(options::MultiFloatOptions)
     )
 end
 
+"""
+    PoseidonOptions(; herbie_results="", run_herbie=false, profile=run_herbie, ...)
+
+Options of Poseidon's `poseidon-rewrite` pass, which replaces chains of elementwise
+floating-point ops with more accurate expressions found by Herbie. Herbie's answers are
+read from `herbie_results`, a `results.json` of an earlier run, or Herbie is run when
+`run_herbie` is set (`herbie_binary` names it).
+
+With `profile`, the function is first run on the arguments it is compiled for, to measure
+the range of each input of each chain and, by reverse-mode differentiation, the
+sensitivity of the function's results to each chain output. Herbie is asked to be accurate
+over those ranges, and a chain output that no result depends on is left as is
+(`profile_file` names such a profile instead). `choice` is how a rewrite is chosen among
+the candidates: `"most-accurate"` by Herbie's error estimate, `"random"`, drawn from
+`seed`, or `"measured"`, by compiling candidates into the function and running it on the
+arguments it is compiled for, against the function evaluated in 256-bit BigFloat: a
+candidate is kept only if it makes the results more accurate, makes none of them less
+accurate, and gives no value that is not finite where the reference is finite. With
+`remark_fpcore`, each chain output's FPCore expression and sensitivity are reported as MLIR
+remarks, and what `"measured"` kept is logged. The other fields are the pass's options of
+the same name. The pass runs after full optimization (`optimize=:all`) and before any
+MultiFloat conversion.
+"""
+@kwdef struct PoseidonOptions
+    herbie_results::String = ""
+    run_herbie::Bool = false
+    profile::Bool = run_herbie
+    profile_file::String = ""
+    choice::String = "most-accurate"
+    remark_fpcore::Bool = false
+    herbie_binary::String = ""
+    herbie_platform::String = ""
+    herbie_timeout::Int = 1800
+    herbie_threads::Int = 8
+    herbie_seed::Int = 239778888
+    herbie_cache::String = "./.poseidon"
+    seed::Int = 0
+end
+
+function Base.String(
+    options::PoseidonOptions;
+    profile_file::String=options.profile_file,
+    candidates::String="",
+)
+    return (
+        "func.func(poseidon-rewrite{herbie-results=\"$(options.herbie_results)\" " *
+        "run-herbie=$(options.run_herbie) profile=\"$(profile_file)\" " *
+        "choice=$(options.choice) candidates=\"$(candidates)\" " *
+        "remark-fpcore=$(options.remark_fpcore) " *
+        "herbie-binary=\"$(options.herbie_binary)\" " *
+        "herbie-platform=\"$(options.herbie_platform)\" " *
+        "herbie-timeout=$(options.herbie_timeout) " *
+        "herbie-threads=$(options.herbie_threads) " *
+        "herbie-seed=$(options.herbie_seed) herbie-cache=\"$(options.herbie_cache)\" " *
+        "seed=$(options.seed)})"
+    )
+end
+
 # TODO(#2265): document these options at some point
 """
     OptimizeCommunicationOptions
@@ -297,6 +355,7 @@ struct CompileOptions
     speculate_partial_ifs::Bool
     strip::Union{Symbol,Vector{String}}
     multifloat::Union{Nothing,MultiFloatOptions}
+    poseidon::Union{Nothing,PoseidonOptions}
 end
 
 function CompileOptions(;
@@ -340,6 +399,7 @@ function CompileOptions(;
     raise_triton_custom_call::Bool=true,
     lower_triton::Bool=true,
     multifloat::Union{Nothing,MultiFloatOptions}=nothing,
+    poseidon::Union{Nothing,PoseidonOptions}=nothing,
 )
     optimization_passes isa Bool &&
         (optimization_passes = ifelse(optimization_passes, :all, :none))
@@ -411,6 +471,7 @@ function CompileOptions(;
         speculate_partial_ifs,
         strip,
         multifloat,
+        poseidon,
     )
 end
 
@@ -472,6 +533,7 @@ function __compile_options_with_reversed_propagation(compile_options::CompileOpt
         compile_options.speculate_partial_ifs,
         compile_options.strip,
         compile_options.multifloat,
+        compile_options.poseidon,
     )
 end
 
@@ -520,6 +582,7 @@ function __compile_options_with_updated_sync(compile_options::CompileOptions, sy
         compile_options.speculate_partial_ifs,
         compile_options.strip,
         compile_options.multifloat,
+        compile_options.poseidon,
     )
 end
 

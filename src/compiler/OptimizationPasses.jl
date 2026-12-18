@@ -343,6 +343,7 @@ function __get_compile_options_and_kwargs(;
     strip=:all,
     strip_llvm_debuginfo=false,
     speculate_partial_ifs=false,
+    poseidon=nothing,
     kwargs...,
 )
     return (
@@ -371,6 +372,7 @@ function __get_compile_options_and_kwargs(;
             strip,
             strip_llvm_debuginfo,
             speculate_partial_ifs,
+            poseidon,
         ),
         kwargs,
     )
