@@ -778,7 +778,10 @@ function Base.sortperm!(
     comparator = (a, b, _, _) -> __lt(ordering, a, b)
 
     idxs = @opcall constant(collect(LinearIndices(x)))
-    _, res = @opcall sort(materialize_traced_array(x), idxs; dimension=dims, comparator)
+    # Julia requires ascending indices for equivalent keys, even with rev=true.
+    _, res = @opcall sort(
+        materialize_traced_array(x), idxs; dimension=dims, comparator, is_stable=true
+    )
     set_mlir_data!(ix, get_mlir_data(res))
     return ix
 end
