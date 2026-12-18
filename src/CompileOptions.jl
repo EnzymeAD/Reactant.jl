@@ -28,7 +28,12 @@ the candidates: `"most-accurate"` by Herbie's error estimate, `"random"`, drawn 
 `seed`, or `"measured"`, by compiling candidates into the function and running it on the
 arguments it is compiled for, against the function evaluated in 256-bit BigFloat: a
 candidate is kept only if it makes the results more accurate, makes none of them less
-accurate, and gives no value that is not finite where the reference is finite. With
+accurate, and gives no value that is not finite where the reference is finite. With a
+`tolerance`, the largest relative error allowed in any result against that reference,
+`"measured"` keeps instead the fastest of the programs it measured, the function as written
+included, that give no value that is not finite where the reference is finite and meet the
+tolerance, each timed on the same arguments: accuracy beyond the tolerance may be traded
+for speed. If none meets it, the most accurate is kept and a warning says so. With
 `remark_fpcore`, each chain output's FPCore expression and sensitivity are reported as MLIR
 remarks, and what `"measured"` kept is logged. The other fields are the pass's options of
 the same name. The pass runs after full optimization (`optimize=:all`) and before any
@@ -40,6 +45,7 @@ MultiFloat conversion.
     profile::Bool = run_herbie
     profile_file::String = ""
     choice::String = "most-accurate"
+    tolerance::Union{Nothing,Float64} = nothing
     remark_fpcore::Bool = false
     herbie_binary::String = ""
     herbie_platform::String = ""

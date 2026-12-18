@@ -36,9 +36,11 @@ const POSEIDON_REFERENCE_OPS = Set([
     "stablehlo.cosine",
     "stablehlo.divide",
     "stablehlo.dot_general",
+    "stablehlo.dynamic_update_slice",
     "stablehlo.exponential",
     "stablehlo.exponential_minus_one",
     "stablehlo.floor",
+    "stablehlo.fma",
     "stablehlo.iota",
     "stablehlo.is_finite",
     "stablehlo.log",
@@ -53,6 +55,7 @@ const POSEIDON_REFERENCE_OPS = Set([
     "stablehlo.pad",
     "stablehlo.power",
     "stablehlo.reduce",
+    "stablehlo.reduce_window",
     "stablehlo.remainder",
     "stablehlo.reshape",
     "stablehlo.reverse",
@@ -156,6 +159,47 @@ function poseidon_block(block, slots)
     throw(PoseidonNoReference("a block without a terminator"))
 end
 
+# `stablehlo.reduce_window` as StableHLO defines it: each input padded with its init value
+# (`padding`, and `base_dilations - 1` between elements), then reduced window by window. The
+# interpreter's handler skips the padding instead, which is the same only when the init value
+# is an identity of the body.
+function poseidon_reduce_window(step, operands, regions)
+    handle = Reactant.Accelerators.JuliaCPU.handle
+    attributes = step.attributes
+    n = length(step.results)
+    N = ndims(first(operands))
+    padding = get(attributes, :padding, zeros(Int, 2, N))
+    dilations = get(attributes, :base_dilations, ones(Int, N))
+    if any(!iszero, padding) || any(!isone, dilations)
+        pad = (;
+            edge_padding_low=padding[1, :],
+            edge_padding_high=padding[2, :],
+            interior_padding=dilations .- 1,
+        )
+        padded = map(1:n) do i
+            x = operands[i]
+            dims = ntuple(N) do j
+                d = N - j + 1
+                s = size(x, j)
+                return padding[1, d] +
+                       padding[2, d] +
+                       (s == 0 ? 0 : (s - 1) * dilations[d] + 1)
+            end
+            return handle(
+                Val(Symbol("stablehlo.pad")),
+                (x, operands[n + i]),
+                pad,
+                ((; eltype=eltype(x), size=dims),),
+            )
+        end
+        operands = (padded..., operands[(n + 1):end]...)
+        attributes = merge(
+            attributes, (; padding=zeros(Int, 2, N), base_dilations=ones(Int, N))
+        )
+    end
+    return handle(step.op, operands, attributes, step.results, regions)
+end
+
 function poseidon_evaluate(block::PoseidonBlock, env, arguments)
     handle = Reactant.Accelerators.JuliaCPU.handle
     foreach((slot, x) -> env[slot] = x, block.arguments, arguments)
@@ -165,7 +209,11 @@ function poseidon_evaluate(block::PoseidonBlock, env, arguments)
             handle(step.op, operands, step.attributes, step.results)
         else
             regions = Tuple((args...) -> poseidon_evaluate(r, env, args) for r in step.regions)
-            handle(step.op, operands, step.attributes, step.results, regions)
+            if step.name == "stablehlo.reduce_window"
+                poseidon_reduce_window(step, operands, regions)
+            else
+                handle(step.op, operands, step.attributes, step.results, regions)
+            end
         end
         outs = length(step.results) == 1 ? (outs,) : outs
         for (slot, value, result) in zip(step.slots, outs, step.results)

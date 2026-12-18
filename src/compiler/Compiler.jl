@@ -1011,6 +1011,9 @@ Base.@nospecializeinfer function compile_mlir!(
     if compile_options.poseidon !== nothing && compile_options.optimization_passes === :all
         poseidon = compile_options.poseidon
         measured = poseidon.choice == "measured"
+        poseidon.tolerance === nothing ||
+            measured ||
+            error("PoseidonOptions: a tolerance needs choice=\"measured\"")
         call = if poseidon.profile || measured
             poseidon_call(compiled_f, seen_args, linear_args, is_sharded, client)
         end
@@ -1409,10 +1412,46 @@ function poseidon_arguments(call, func)
     ]
 end
 
-# Compiles the function of `call` in `mod`, which this changes, as XLA's main, runs it on
-# the call's arguments, and returns its results on the host.
-function poseidon_run(mod, call)
+# Which results of `func` are not one of its arguments returned as it is.
+function poseidon_computed(func)
+    ret = MLIR.IR.terminator(MLIR.IR.first_block(MLIR.IR.region(func, 1)))
+    return [
+        !MLIR.IR.is_block_arg(MLIR.IR.operand(ret, i)) for i in 1:MLIR.IR.noperands(ret)
+    ]
+end
+
+# Drops the results of `func` that `keep` does not mark.
+function poseidon_keep_results!(func, keep)
+    block = MLIR.IR.first_block(MLIR.IR.region(func, 1))
+    ret = MLIR.IR.terminator(block)
+    values = [MLIR.IR.operand(ret, i) for i in 1:MLIR.IR.noperands(ret) if keep[i]]
+    MLIR.IR.dispose(ret)
+    MLIR.IR.@with_block block begin
+        MLIR.Dialects.func.return_(values)
+    end
+    ftype = MLIR.IR.Type(MLIR.IR.getattr(func, "function_type"))
+    inputs = [MLIR.IR.input(ftype, i) for i in 1:MLIR.IR.ninputs(ftype)]
+    MLIR.IR.setattr!(
+        func,
+        "function_type",
+        MLIR.IR.Attribute(MLIR.IR.FunctionType(inputs, MLIR.IR.type.(values))),
+    )
+    res_attrs = MLIR.IR.getattr(func, "res_attrs")
+    if res_attrs isa MLIR.IR.Attribute
+        MLIR.IR.setattr!(
+            func,
+            "res_attrs",
+            MLIR.IR.Attribute([res_attrs[i - 1] for i in eachindex(keep) if keep[i]]),
+        )
+    end
+    return nothing
+end
+
+# Compiles the function of `call` in `mod`, which this changes, as XLA's main, with only the
+# results `keep` marks if given.
+function poseidon_executable(mod, call; keep=nothing)
     func = poseidon_func(mod, call.name)
+    keep === nothing || poseidon_keep_results!(func, keep)
     ftype = MLIR.IR.Type(MLIR.IR.getattr(func, "function_type"))
     nresults = MLIR.IR.nresults(ftype)
     MLIR.IR.setattr!(func, "sym_name", MLIR.IR.Attribute("main"))
@@ -1430,18 +1469,70 @@ function poseidon_run(mod, call)
         num_replicas=1,
         num_partitions=1,
     )
+    return (; exec, ftype, nresults)
+end
+
+function poseidon_execute(program, call)
     buffers = call.buffers
-    outputs = GC.@preserve buffers XLA.execute_sharded(
-        exec,
+    return GC.@preserve buffers XLA.execute_sharded(
+        program.exec,
         call.device,
         Tuple(buffer.buffer for buffer in buffers),
         ntuple(Returns(UInt8(0)), length(buffers)),
-        Val(nresults),
+        Val(program.nresults),
     )
+end
+
+# Runs `program` on the call's arguments and returns its results on the host.
+function poseidon_results(program, call)
     return [
-        poseidon_to_host(only(output), MLIR.IR.result(ftype, i)) for
-        (i, output) in enumerate(outputs)
+        poseidon_to_host(only(output), MLIR.IR.result(program.ftype, i)) for
+        (i, output) in enumerate(poseidon_execute(program, call))
     ]
+end
+
+poseidon_run(mod, call) = poseidon_results(poseidon_executable(mod, call), call)
+
+# Timing of a compiled program for `choice="measured"` with a tolerance: a sample is the mean
+# wall time of `k` calls in a row, each waiting for its results, with `k` such that a sample
+# takes about POSEIDON_TIMING_SAMPLE_NS; a time is the median of POSEIDON_TIMING_SAMPLES
+# samples.
+const POSEIDON_TIMING_SAMPLES = 15
+const POSEIDON_TIMING_SAMPLE_NS = 1_000_000
+const POSEIDON_TIMING_MAX_CALLS = 1000
+
+function poseidon_sample(program, call, k)
+    t = time_ns()
+    for _ in 1:k
+        foreach(output -> wait(only(output)), poseidon_execute(program, call))
+    end
+    return (time_ns() - t) / k
+end
+
+function poseidon_median(x)
+    s = sort(x)
+    n = length(s)
+    return (s[cld(n, 2)] + s[fld(n, 2) + 1]) / 2
+end
+
+# Calls per sample, from two warm-up calls, and the program's time in ns.
+function poseidon_time(program, call)
+    warm = minimum(poseidon_sample(program, call, 1) for _ in 1:2)
+    k = clamp(ceil(Int, POSEIDON_TIMING_SAMPLE_NS / warm), 1, POSEIDON_TIMING_MAX_CALLS)
+    ns = poseidon_median([
+        poseidon_sample(program, call, k) for _ in 1:POSEIDON_TIMING_SAMPLES
+    ])
+    return k, ns
+end
+
+# The times of `programs` in ns, timed together: each round takes one sample of each, in an
+# order rotated from round to round, so that a change of load on the machine falls on all.
+function poseidon_time_together(programs, call)
+    samples = [Float64[] for _ in programs]
+    for r in 1:POSEIDON_TIMING_SAMPLES, i in circshift(eachindex(programs), r)
+        push!(samples[i], poseidon_sample(programs[i].program, call, programs[i].k))
+    end
+    return map(poseidon_median, samples)
 end
 
 # Runs a copy of `mod` with `poseidon-profile`'s results added, differentiated as
@@ -1563,7 +1654,15 @@ end
 # as written; then the cores' winners together, and if that is not acceptable or not more
 # accurate than the best winner alone, the winners added one at a time, best first, each
 # kept if the whole stays acceptable and improves.
+#
+# With `options.tolerance`, every program compiled is also timed, and a program is eligible
+# when each result is finite wherever the reference is and its largest error is within the
+# tolerance. From the most accurate eligible program, each core in turn is given the first
+# of its candidates, or the core as written, that is faster alone than its current choice
+# alone and keeps the whole eligible, fastest first. The eligible programs are then timed
+# together and the fastest is kept; if none is eligible, the most accurate is kept.
 function poseidon_measure!(mod, options, profile_file, call)
+    tolerance = options.tolerance
     func = poseidon_func(mod, call.name)
     refs = try
         poseidon_reference(func, poseidon_arguments(call, func))
@@ -1589,25 +1688,48 @@ function poseidon_measure!(mod, options, profile_file, call)
                 "poseidon_rewrite",
             )
         end
+        # With a tolerance: each program measured, by its candidates. A result that is an
+        # argument returned as it is would be timed as a copy, which the compiled function
+        # does not make, and is exact: those results are left out.
+        programs = Dict{Dict{String,String},Any}()
+        keep = tolerance === nothing ? nothing : poseidon_computed(func)
+        kept_refs = keep === nothing ? refs : refs[keep]
         # The errors of the function's results with the candidates `chosen` built in.
         variant(chosen) = begin
             m = copy(mod)
-            try
+            program = try
                 isempty(chosen) || build!(m, chosen)
-                poseidon_errors(poseidon_run(m, call), refs)
+                poseidon_executable(m, call; keep)
             finally
                 MLIR.IR.dispose(m)
             end
+            errors = poseidon_errors(poseidon_results(program, call), kept_refs)
+            if tolerance !== nothing
+                eligible =
+                    all(e -> e.finite, errors) && poseidon_score(errors)[1] <= tolerance
+                k, ns = poseidon_time(program, call)
+                programs[chosen] = (;
+                    chosen,
+                    errors,
+                    eligible,
+                    k,
+                    ns,
+                    program=eligible ? program : nothing,
+                )
+            end
+            errors
         end
         original = variant(Dict{String,String}())
         compiled = 1
         winners = Pair{String,Tuple}[]
+        tried = Dict{String,Vector{String}}()
         for core in sort!(collect(keys(cores)))
             listed = sort(
                 cores[core]["candidates"];
                 by=c -> (something(c["error"], Inf), something(c["cost"], Inf)),
             )
             exprs = first(unique(c -> c["expr"], listed), POSEIDON_MEASURED_CANDIDATES)
+            tried[core] = [c["expr"] for c in exprs]
             best = nothing
             for c in exprs
                 errors = variant(Dict(core => c["expr"]))
@@ -1641,16 +1763,73 @@ function poseidon_measure!(mod, options, profile_file, call)
                 end
             end
         end
-        if options.remark_fpcore
-            @info "poseidon-rewrite choice=measured" func = call.name compiled original = poseidon_score(
-                original
-            ) kept = chosen
+        if tolerance === nothing
+            if options.remark_fpcore
+                @info "poseidon-rewrite choice=measured" func = call.name compiled original = poseidon_score(
+                    original
+                ) kept = chosen
+            end
+        else
+            chosen, timed =
+                poseidon_fastest(programs, tried, chosen, call, tolerance) do trial
+                    haskey(programs, trial) || (variant(trial); compiled += 1)
+                    return programs[trial]
+                end
+            if options.remark_fpcore
+                kept = programs[chosen]
+                @info "poseidon-rewrite choice=measured" func = call.name compiled original = poseidon_score(
+                    original
+                ) tolerance kept = chosen error = poseidon_score(kept.errors)[1] ms =
+                    something(get(timed, chosen, nothing), kept.ns) / 1e6 timed = Dict(
+                    c => (poseidon_score(programs[c].errors)[1], ns / 1e6) for
+                    (c, ns) in timed
+                )
+            end
         end
         isempty(chosen) || build!(mod, chosen)
         return nothing
     finally
         rm(dir; recursive=true, force=true)
     end
+end
+
+# The choice of `choice="measured"` with a tolerance, from the most accurate choice
+# `accurate`, the programs measured (`programs`, by their choices) and the candidates of each
+# core measured alone (`tried`); `measure(choice)` gives a program's record, measuring it if
+# needed. Returns the choice and the times in ns of the programs timed together.
+function poseidon_fastest(measure, programs, tried, accurate, call, tolerance)
+    eligible = [p for p in values(programs) if p.eligible]
+    if isempty(eligible)
+        @warn "poseidon-rewrite choice=measured: no program measured for @$(call.name) \
+               meets the tolerance; kept the most accurate" tolerance error = poseidon_score(
+            programs[accurate].errors
+        )[1]
+        return accurate, Dict{Dict{String,String},Float64}()
+    end
+    current = if programs[accurate].eligible
+        accurate
+    else
+        argmin(p -> poseidon_score(p.errors), eligible).chosen
+    end
+    for core in sort!(collect(keys(tried)))
+        alone(expr) =
+            programs[expr === nothing ? Dict{String,String}() : Dict(core => expr)].ns
+        now = get(current, core, nothing)
+        faster = filter(e -> e != now && alone(e) < alone(now), [nothing; tried[core]])
+        for expr in sort!(faster; by=alone)
+            trial = if expr === nothing
+                delete!(Dict{String,String}(current), core)
+            else
+                merge(Dict{String,String}(current), Dict(core => expr))
+            end
+            measure(trial).eligible || continue
+            current = trial
+            break
+        end
+    end
+    pool = [p for p in values(programs) if p.eligible]
+    times = poseidon_time_together(pool, call)
+    return pool[argmin(times)].chosen, Dict(p.chosen => t for (p, t) in zip(pool, times))
 end
 
 function compile_xla(f, args; kwargs...)
