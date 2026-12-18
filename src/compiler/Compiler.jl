@@ -1011,19 +1011,32 @@ Base.@nospecializeinfer function compile_mlir!(
     if compile_options.poseidon !== nothing && compile_options.optimization_passes === :all
         poseidon = compile_options.poseidon
         measured = poseidon.choice == "measured"
+        solve = poseidon.choice == "solve"
         poseidon.tolerance === nothing ||
             measured ||
-            error("PoseidonOptions: a tolerance needs choice=\"measured\"")
+            solve ||
+            error("PoseidonOptions: a tolerance needs choice=\"measured\" or \"solve\"")
+        solve &&
+            poseidon.tolerance === nothing &&
+            error("PoseidonOptions: choice=\"solve\" needs a tolerance")
         isempty(poseidon.choices) ||
             measured ||
             error("PoseidonOptions: choices needs choice=\"measured\"")
-        call = if poseidon.profile || measured
+        call = if poseidon.profile || measured || solve
             poseidon_call(compiled_f, seen_args, linear_args, is_sharded, client)
         end
-        profile = poseidon.profile ? poseidon_profile(mod, call) : nothing
+        profile = if solve
+            poseidon_profile(
+                mod, call; precision=true, pairs=poseidon.pairs, probes=poseidon.probes
+            )
+        elseif poseidon.profile
+            poseidon_profile(mod, call)
+        end
         profile_file = something(profile, poseidon.profile_file)
         try
-            if measured && !isempty(poseidon.choices)
+            if solve
+                poseidon_solve!(mod, poseidon, profile_file, call)
+            elseif measured && !isempty(poseidon.choices)
                 poseidon_build!(mod, poseidon.choices, call, poseidon)
             elseif measured
                 poseidon_measure!(mod, poseidon, profile_file, call)
@@ -1544,14 +1557,22 @@ end
 # `Enzyme.autodiff` is, on the arguments of `call`, and writes the ranges and sensitivities
 # it returns to a file in the format of `poseidon-rewrite`'s profile. Returns the file's
 # path.
-function poseidon_profile(mod, call)
+# With `precision`, the precision statistics of each precision unit instead.
+function poseidon_profile(
+    mod, call; precision=false, pairs=false, split="", ops_of=String[], probes=1
+)
     profiled = copy(mod)
     try
         run_pass_pipeline!(
             profiled,
             join(
                 [
-                    "poseidon-profile",
+                    if precision
+                        "poseidon-profile{precision=true pairs=$pairs probes=$probes split=\"$split\"" *
+                        (isempty(ops_of) ? "" : " ops-of=$(join(ops_of, ","))") * "}"
+                    else
+                        "poseidon-profile"
+                    end,
                     enzyme_pass,
                     "canonicalize",
                     "remove-unnecessary-enzyme-ops",
@@ -1568,6 +1589,8 @@ function poseidon_profile(mod, call)
         places = map((call.nresults + 1):MLIR.IR.nresults(ftype)) do i
             attrs = MLIR.IR.getattr(func, "res_attrs")[i - 1]
             core = String(attrs["poseidon.core"])
+            precision &&
+                return (core, "precision", String(attrs["poseidon.precision"]))
             bound = MLIR.API.mlirDictionaryAttrGetElementByName(attrs, "poseidon.bound")
             bound.ptr == C_NULL &&
                 return (core, "sensitivity", String(attrs["poseidon.sensitivity"]))
@@ -1588,6 +1611,12 @@ function poseidon_profile(mod, call)
         end
         profile = Dict{String,Dict{String,Dict{String,Any}}}()
         for ((core, key, place), value) in zip(places, outputs[(call.nresults + 1):end])
+            if key == "precision"
+                get!(() -> Dict("precision" => Dict{String,Any}()), profile, core)["precision"][place] = json_number(
+                    only(value)
+                )
+                continue
+            end
             measured = get!(profile, core) do
                 return Dict("ranges" => Dict{String,Any}(), "sensitivity" => Dict{String,Any}())
             end
@@ -1607,13 +1636,311 @@ function poseidon_profile(mod, call)
     end
 end
 
+# What the last `choice="solve"` tried: the frontier file's and the profile's contents, the
+# original program's time, and each combination compiled.
+const poseidon_solve_log = Ref{Any}(nothing)
+
+# The units of `frontier` to split, profiled op by op: those of at least
+# `options.split_min_ops` operations that the cheapest combination predicted within the
+# tolerance keeps in Float64 and whose Float32 error is predicted above a tenth of it, or
+# none. Each is split at the smallest set of its operations whose own error holds
+# `options.split_share` of the unit's sum: with `options.split_statistic` "projected",
+# SignedErr%i^2, the square of the sum of the adjoint times the operation's own error in
+# Float32; with "bound", SumSqBound%i, the adjoint-weighted size of its result;
+# the function is then profiled with them split. Returns the split file, that profile, and
+# what each pass took.
+function poseidon_split(mod, call, options, frontier, dir)
+    tolerance = options.tolerance
+    points = frontier["frontier"]
+    start = something(findfirst(p -> p["error"] <= tolerance, points), length(points))
+    taken = points[start]["choices"]
+    refine = sort!([
+        k for (k, u) in frontier["units"] if !haskey(taken, k) &&
+        u["ops"] >= options.split_min_ops &&
+        (u["error"] === nothing || u["error"] > tolerance / 10)
+    ])
+    isempty(refine) && return nothing
+    ops_seconds = @elapsed ops_file = poseidon_profile(
+        mod, call; precision=true, pairs=options.pairs, probes=options.probes, ops_of=refine
+    )
+    ops = JSON.parsefile(ops_file)
+    cuts = Dict{String,Vector{Int}}()
+    for k in refine
+        stats = ops[k]["precision"]
+        n = frontier["units"][k]["ops"]
+        e = if options.split_statistic == "bound"
+            [Float64(stats["SumSqBound%$(i)"]) for i in 0:(n - 1)]
+        elseif options.split_statistic == "projected"
+            [Float64(stats["SignedErr%$(i)"])^2 for i in 0:(n - 1)]
+        else
+            error("split_statistic=$(options.split_statistic) is not bound or projected")
+        end
+        total = sum(e)
+        (isfinite(total) && total > 0) || continue
+        order = sortperm(e; rev=true)
+        held, chosen = 0.0, Int[]
+        for i in order
+            held >= options.split_share * total && break
+            push!(chosen, i - 1)
+            held += e[i]
+        end
+        cuts[k] = sort!(chosen)
+    end
+    isempty(cuts) && return nothing
+    file = joinpath(dir, "split.json")
+    open(io -> JSON.print(io, cuts), file, "w")
+    split_seconds = @elapsed profile_file = poseidon_profile(
+        mod, call; precision=true, pairs=options.pairs, probes=options.probes, split=file
+    )
+    return (;
+        file,
+        profile_file,
+        refined=refine,
+        cuts,
+        ops_profiled=sum(frontier["units"][k]["ops"] for k in refine),
+        ops_seconds,
+        split_seconds,
+        ops_profile=ops,
+    )
+end
+
+# For each floating-point result, over the elements of `refs` that are finite, the 2-norm of
+# the difference between `outputs` and `refs` over the 2-norm of `refs`: Inf where an element
+# of `refs` that is not finite differs (`isequal`), where an element of `outputs` is not
+# finite where `refs` is, or where that norm is 0 and they differ. Other results are left
+# out.
+function poseidon_norm_errors(outputs, refs)
+    errors = Float64[]
+    for (y, r) in zip(outputs, refs)
+        eltype(r) <: AbstractFloat || continue
+        d2, n2, kept = 0.0, 0.0, true
+        for (a, b) in zip(y, r)
+            if isfinite(b)
+                isfinite(a) || (kept = false; break)
+                d2 += (Float64(a) - Float64(b))^2
+                n2 += Float64(b)^2
+            elseif !isequal(a, b)
+                kept = false
+                break
+            end
+        end
+        push!(errors, !kept ? Inf : n2 == 0 ? (d2 == 0 ? 0.0 : Inf) : sqrt(d2 / n2))
+    end
+    return errors
+end
+
+# `choice="solve"`: the solver's frontier of precision units for the function of `call`,
+# searched by measured error against the function as written, starting at the cheapest
+# combination predicted within the tolerance. If it passes, the first jump goes to the
+# cheapest combination predicted within the tolerance times the ratio of predicted to
+# measured error there; then the search gallops, then bisects, toward the boundary between
+# combinations that fail and pass. Of those that pass, the fastest as measured is built,
+# unless the function as written is faster.
+function poseidon_solve!(mod, options, profile_file, call)
+    tolerance = options.tolerance
+    dir = mktempdir()
+    try
+        # The solver's frontier of the precision units, with those `split` names split.
+        function solve_frontier(profile_file, split_file, unit_costs=options.unit_costs)
+            solved = copy(mod)
+            try
+                run_pass_pipeline!(
+                    solved,
+                    String(options; profile_file, frontier=dir, split=split_file, unit_costs),
+                    "poseidon_rewrite",
+                )
+            finally
+                MLIR.IR.dispose(solved)
+            end
+            file = joinpath(dir, call.name * ".json")
+            return isfile(file) ? JSON.parsefile(file) : nothing
+        end
+        split_file = ""
+        frontier = solve_frontier(profile_file, split_file)
+        frontier === nothing && return nothing
+        splitting = nothing
+        if options.split_min_ops > 0
+            splitting = poseidon_split(mod, call, options, frontier, dir)
+            if splitting !== nothing
+                split_file = splitting.file
+                profile_file = splitting.profile_file
+                if isempty(options.unit_costs)
+                    frontier = solve_frontier(profile_file, split_file)
+                else
+                    # A unit split gives each part its cost by the table's ratio of the
+                    # parts' costs.
+                    given = JSON.parsefile(options.unit_costs)
+                    kept = Dict(k => v for (k, v) in given if !haskey(splitting.cuts, k))
+                    costs = joinpath(dir, "unit_costs.json")
+                    open(io -> JSON.print(io, kept), costs, "w")
+                    frontier = solve_frontier(profile_file, split_file, costs)
+                    frontier === nothing && return nothing
+                    for (k, v) in given
+                        haskey(splitting.cuts, k) || continue
+                        parts = [k * ".s", k * ".r"]
+                        table = [frontier["units"][p]["cost"] for p in parts if haskey(frontier["units"], p)]
+                        length(table) == 2 || (kept[k] = v; continue)
+                        for (p, t) in zip(parts, table)
+                            kept[p] = v * t / sum(table)
+                        end
+                    end
+                    open(io -> JSON.print(io, kept), costs, "w")
+                    frontier = solve_frontier(profile_file, split_file, costs)
+                end
+                frontier === nothing && return nothing
+            end
+        end
+        points = frontier["frontier"]
+
+        compiles = 0
+        original = copy(mod)
+        program = poseidon_executable(original, call)
+        compiles += 1
+        MLIR.IR.dispose(original)
+        refs = poseidon_results(program, call)
+        _, original_ns = poseidon_time(program, call)
+        tried = Dict{Int,Any}()
+        measure(i) = get!(tried, i) do
+            chosen = Dict(
+                last(split(k, "/")) => v for (k, v) in points[i]["choices"]
+            )
+            isempty(chosen) &&
+                return (;
+                    error=0.0, errors=Float64[], unbounded=[], ns=original_ns, compiled=false
+                )
+            m = copy(mod)
+            try
+                poseidon_build!(m, chosen, call, options; split=split_file)
+                p = poseidon_executable(m, call)
+                compiles += 1
+                outputs = poseidon_results(p, call)
+                errors = poseidon_norm_errors(outputs, refs)
+                floats = [(y, r) for (y, r) in zip(outputs, refs) if eltype(r) <: AbstractFloat]
+                # Of a result whose error is not finite: its position among the floating-point
+                # results, the counts of elements that are not finite in the program as written
+                # and in this one, and the largest difference where both are finite.
+                unbounded = [
+                    (
+                        k,
+                        count(!isfinite, r),
+                        count(!isfinite, y),
+                        maximum(
+                            (abs(Float64(a) - Float64(b)) for
+                             (a, b) in zip(y, r) if isfinite(a) && isfinite(b));
+                            init=0.0,
+                        ),
+                    ) for (k, (y, r)) in enumerate(floats) if !isfinite(errors[k])
+                ]
+                _, ns = poseidon_time(p, call)
+                return (; error=maximum(errors; init=0.0), errors, unbounded, ns, compiled=true)
+            finally
+                MLIR.IR.dispose(m)
+            end
+        end
+        passes(i) = measure(i).error <= tolerance
+        budget() = compiles < options.max_compiles
+
+        # points are by increasing cost, to the most accurate.
+        n = length(points)
+        start = something(findfirst(p -> p["error"] <= tolerance, points), n)
+        if passes(start)
+            good, step = start, 1
+            bad = nothing
+            # The predicted error is an estimate: scaled by how far it was from the measured
+            # one at the start, it gives the first jump toward cheaper combinations.
+            ratio = points[start]["error"] / measure(start).error
+            jump = something(findfirst(p -> p["error"] <= tolerance * ratio, points), start)
+            if jump < start && budget()
+                if passes(jump)
+                    good = jump
+                else
+                    bad = jump
+                end
+            end
+            while bad === nothing && good > 1 && budget()
+                # The last compile the budget allows tries the cheapest combination.
+                j = compiles + 1 == options.max_compiles ? 1 : max(good - step, 1)
+                if passes(j)
+                    good = j
+                    step *= 2
+                else
+                    bad = j
+                    break
+                end
+            end
+        else
+            bad, step = start, 1
+            good = nothing
+            while bad < n && budget()
+                j = min(bad + step, n)
+                if passes(j)
+                    good = j
+                    break
+                end
+                bad = j
+                step *= 2
+            end
+        end
+        while good !== nothing && bad !== nothing && good - bad > 1 && budget()
+            mid = (good + bad) ÷ 2
+            passes(mid) ? (good = mid) : (bad = mid)
+        end
+        # Of the combinations measured within the tolerance, the fastest, unless the function
+        # as written is faster; `good` is the cheapest of them by the cost model.
+        passing = [i for (i, t) in tried if t.error <= tolerance && t.compiled]
+        fastest = isempty(passing) ? nothing : argmin(i -> tried[i].ns, passing)
+        best = fastest !== nothing && tried[fastest].ns < original_ns ? fastest : nothing
+        chosen = Dict{String,Any}(
+            last(split(k, "/")) => v for
+            (k, v) in (best === nothing ? Dict() : points[best]["choices"])
+        )
+        poseidon_solve_log[] = (;
+            frontier,
+            profile=JSON.parsefile(profile_file),
+            splitting=something(splitting, (;)),
+            tolerance,
+            original_ns,
+            compiles,
+            chosen=something(best, 0),
+            cheapest_passing=something(good, 0),
+            tried=sort!([
+                (;
+                    index=i,
+                    units=length(points[i]["choices"]),
+                    predicted_cost=points[i]["cost"],
+                    predicted_error=points[i]["error"],
+                    measured_error=t.error,
+                    measured_errors=t.errors,
+                    unbounded=t.unbounded,
+                    ns=t.ns,
+                ) for (i, t) in tried
+            ]; by=t -> t.index),
+        )
+        if n == 1
+            @info "PoseidonOptions(choice=\"solve\"): no combination of precision units of \
+                   @$(call.name) is cheaper by the cost model; kept as written"
+        elseif isempty(passing)
+            @warn "PoseidonOptions(choice=\"solve\"): no combination of precision units of \
+                   @$(call.name) measured within the tolerance $tolerance; kept as written"
+        elseif best === nothing
+            @info "PoseidonOptions(choice=\"solve\"): no combination of precision units of \
+                   @$(call.name) within the tolerance measured faster; kept as written"
+        else
+            poseidon_build!(mod, chosen, call, options; split=split_file)
+        end
+    finally
+        rm(dir; recursive=true, force=true)
+    end
+    return nothing
+end
+
 # The candidates `choice="measured"` compiles for each core, at most: Herbie's most
 # accurate distinct ones that can be built. A rule unit's are all compiled.
 const POSEIDON_MEASURED_CANDIDATES = 3
 
 # Builds into the function of `call` the candidates `choices` names, by core or unit name
 # without the function's.
-function poseidon_build!(mod, choices, call, options)
+function poseidon_build!(mod, choices, call, options; split="")
     path, io = mktemp()
     try
         JSON.print(io, Dict("$(call.name)/$k" => v for (k, v) in choices))
@@ -1621,7 +1948,9 @@ function poseidon_build!(mod, choices, call, options)
         run_pass_pipeline!(
             mod,
             "func.func(poseidon-rewrite{choice=measured choices=\"$path\" " *
-            "limb-product-max-terms=$(options.limb_product_max_terms)})",
+            "limb-product-max-terms=$(options.limb_product_max_terms)" *
+            (options.precision_units ? " precision-units=true" : "") *
+            (isempty(split) ? "" : " split=\"$split\"") * "})",
             "poseidon_rewrite",
         )
     finally
@@ -1709,7 +2038,8 @@ function poseidon_measure!(mod, options, profile_file, call)
             run_pass_pipeline!(
                 m,
                 "func.func(poseidon-rewrite{choice=measured choices=\"$path\" " *
-                "limb-product-max-terms=$(options.limb_product_max_terms)})",
+                "limb-product-max-terms=$(options.limb_product_max_terms)" *
+                (options.precision_units ? " precision-units=true" : "") * "})",
                 "poseidon_rewrite",
             )
         end

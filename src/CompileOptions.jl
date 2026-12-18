@@ -45,6 +45,35 @@ remarks, and what `"measured"` kept is logged. `limb_product_max_terms` bounds t
 (result elements times the contracted extent) of a contraction offered in limbs. The other
 fields are the pass's options of the same name. The pass runs after full optimization
 (`optimize=:all`) and before any MultiFloat conversion.
+
+`choice="solve"` lowers chains of Float64 operations to Float32 (`precision_units`, implied),
+and with `pairs` also to pairs of Float32 where those can compute a chain: the function is
+profiled for the error each chain makes in each, Poseidon's solver gives
+the cheapest combinations by `cost_model` (else the `POSEIDON_COST_MODEL` environment
+variable) for each predicted error (`precision_error`: `"measured"`, `"projected"` (the
+signed sum of each chain's error times the adjoint of a random projection of the results,
+squared and averaged over `probes` projections), `"bound"` or `"coarse"`;
+`error_sum`: `"rss"`, the chains' errors combined as independent, or `"linear"`, added up;
+`solver`: `"pruned"`, or `"exact"`, whose state can grow beyond memory on a large function),
+and from the cheapest whose predicted error is within
+`tolerance` the combinations are compiled, run on the arguments the function is compiled
+for and compared with the function as written: the error of a floating-point result is the
+2-norm of the difference over the 2-norm of the result as written, both over the elements
+that are finite as written, the others having to be the same; it must match exactly where
+that norm is 0, and a combination passes when the largest error is within `tolerance`. The
+search moves toward cheaper combinations while they pass and toward more accurate ones while
+they fail, compiling at most `max_compiles` of them, the last the cheapest if none has
+failed, and keeps the fastest that passes as
+measured, or the function as written if none does or it is faster. `unit_costs` names a JSON
+file of cost changes of chains in Float32, in the cost table's unit, that replace the
+table's. With `split_min_ops` above 0, the units of at least that many operations that the
+cheapest combination predicted within `tolerance` keeps in Float64 and whose error in Float32
+is predicted above `tolerance / 10` are profiled again op by op, each split into the
+smallest set of its operations whose own rounding holds `split_share` of the unit's
+adjoint-weighted rounding error (`split_statistic`: `"projected"`, each operation's own
+Float32 error projected on its adjoint, or `"bound"`, its result's size times its adjoint), with the operations computed from them, and the rest; the
+function is then profiled and solved again with those units split. `Reactant.Compiler.poseidon_solve_log[]` holds what
+was tried.
 """
 @kwdef struct PoseidonOptions
     herbie_results::String = ""
@@ -63,12 +92,27 @@ fields are the pass's options of the same name. The pass runs after full optimiz
     herbie_cache::String = "./.poseidon"
     seed::Int = 0
     limb_product_max_terms::Int = 16777216
+    precision_units::Bool = choice == "solve"
+    cost_model::String = ""
+    precision_error::String = "projected"
+    solver::String = "pruned"
+    error_sum::String = "rss"
+    probes::Int = 3
+    max_compiles::Int = 8
+    pairs::Bool = false
+    unit_costs::String = ""
+    split_min_ops::Int = 0
+    split_share::Float64 = 0.9
+    split_statistic::String = "projected"
 end
 
 function Base.String(
     options::PoseidonOptions;
     profile_file::String=options.profile_file,
     candidates::String="",
+    frontier::String="",
+    split::String="",
+    unit_costs::String=options.unit_costs,
 )
     return (
         "func.func(poseidon-rewrite{herbie-results=\"$(options.herbie_results)\" " *
@@ -81,7 +125,21 @@ function Base.String(
         "herbie-threads=$(options.herbie_threads) " *
         "herbie-seed=$(options.herbie_seed) herbie-cache=\"$(options.herbie_cache)\" " *
         "seed=$(options.seed) " *
-        "limb-product-max-terms=$(options.limb_product_max_terms)})"
+        "limb-product-max-terms=$(options.limb_product_max_terms)" *
+        (options.precision_units ? " precision-units=true" : "") *
+        (isempty(split) ? "" : " split=\"$(split)\"") *
+        (
+            if options.choice == "solve"
+                " tolerance=$(options.tolerance) cost-model=\"$(options.cost_model)\" " *
+                "precision-error=$(options.precision_error) solver=$(options.solver) " *
+                "error-sum=$(options.error_sum) " *
+                "pairs=$(options.pairs) unit-costs=\"$(unit_costs)\" " *
+                "frontier=\"$(frontier)\""
+            else
+                ""
+            end
+        ) *
+        "})"
     )
 end
 
