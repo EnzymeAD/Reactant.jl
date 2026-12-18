@@ -1024,7 +1024,7 @@ Base.@nospecializeinfer function compile_mlir!(
         profile_file = something(profile, poseidon.profile_file)
         try
             if measured && !isempty(poseidon.choices)
-                poseidon_build!(mod, poseidon.choices, call)
+                poseidon_build!(mod, poseidon.choices, call, poseidon)
             elseif measured
                 poseidon_measure!(mod, poseidon, profile_file, call)
             else
@@ -1613,14 +1613,15 @@ const POSEIDON_MEASURED_CANDIDATES = 3
 
 # Builds into the function of `call` the candidates `choices` names, by core or unit name
 # without the function's.
-function poseidon_build!(mod, choices, call)
+function poseidon_build!(mod, choices, call, options)
     path, io = mktemp()
     try
         JSON.print(io, Dict("$(call.name)/$k" => v for (k, v) in choices))
         close(io)
         run_pass_pipeline!(
             mod,
-            "func.func(poseidon-rewrite{choice=measured choices=\"$path\"})",
+            "func.func(poseidon-rewrite{choice=measured choices=\"$path\" " *
+            "limb-product-max-terms=$(options.limb_product_max_terms)})",
             "poseidon_rewrite",
         )
     finally
@@ -1707,7 +1708,8 @@ function poseidon_measure!(mod, options, profile_file, call)
             open(io -> JSON.print(io, chosen), path, "w")
             run_pass_pipeline!(
                 m,
-                "func.func(poseidon-rewrite{choice=measured choices=\"$path\"})",
+                "func.func(poseidon-rewrite{choice=measured choices=\"$path\" " *
+                "limb-product-max-terms=$(options.limb_product_max_terms)})",
                 "poseidon_rewrite",
             )
         end

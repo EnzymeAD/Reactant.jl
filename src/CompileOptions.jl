@@ -41,9 +41,10 @@ candidates that measure equally, the one listed first, in a lower representation
 name without the function's (`"r0" => "wide-accumulator-2xf32"`), and nothing is measured.
 With
 `remark_fpcore`, each chain output's FPCore expression and sensitivity are reported as MLIR
-remarks, and what `"measured"` kept is logged. The other fields are the pass's options of
-the same name. The pass runs after full optimization (`optimize=:all`) and before any
-MultiFloat conversion.
+remarks, and what `"measured"` kept is logged. `limb_product_max_terms` bounds the terms
+(result elements times the contracted extent) of a contraction offered in limbs. The other
+fields are the pass's options of the same name. The pass runs after full optimization
+(`optimize=:all`) and before any MultiFloat conversion.
 """
 @kwdef struct PoseidonOptions
     herbie_results::String = ""
@@ -61,6 +62,7 @@ MultiFloat conversion.
     herbie_seed::Int = 239778888
     herbie_cache::String = "./.poseidon"
     seed::Int = 0
+    limb_product_max_terms::Int = 16777216
 end
 
 function Base.String(
@@ -78,7 +80,8 @@ function Base.String(
         "herbie-timeout=$(options.herbie_timeout) " *
         "herbie-threads=$(options.herbie_threads) " *
         "herbie-seed=$(options.herbie_seed) herbie-cache=\"$(options.herbie_cache)\" " *
-        "seed=$(options.seed)})"
+        "seed=$(options.seed) " *
+        "limb-product-max-terms=$(options.limb_product_max_terms)})"
     )
 end
 
