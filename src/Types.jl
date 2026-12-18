@@ -409,6 +409,7 @@ function ConcreteIFRTArray(
 
     client = client === nothing ? XLA.default_backend() : client
 
+    sharding = Sharding.replicate_singleton_dims(sharding, array_size)
     (; hlo_sharding) = Sharding.HloSharding(sharding, array_size)
     all_devices = XLA.get_device.((client,), sharding.mesh.device_ids)
     ifrt_sharding = XLA.IFRT.Sharding(all_devices, hlo_sharding)
