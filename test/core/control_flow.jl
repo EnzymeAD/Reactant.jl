@@ -1914,3 +1914,206 @@ end
     @test Array(@jit(count_cond_evals_3617(A, 3, c3))) ≈ fill(4.0, 3, 2)
     @test c3[] == 4
 end
+
+struct ConcreteLookup3981
+    idx::Vector{Int}
+end
+
+function store_3981!(y, x, a)
+    @trace for n in 1:length(x)
+        @allowscalar y[a[n]] = x[n]
+    end
+    return y
+end
+
+function weighted_sum_3981(x, a)
+    s = 0.0
+    @trace for n in 1:length(x)
+        @allowscalar s += x[n] * a[n]
+    end
+    return s
+end
+
+function store_container_3981!(y, x, c)
+    @trace for n in 1:length(x)
+        @allowscalar y[c.idx[n]] = x[n]
+    end
+    return y
+end
+
+function store_dict_3981!(y, x, d)
+    @trace for n in 1:length(x)
+        @allowscalar y[d[:a][n]] = x[n]
+    end
+    return y
+end
+
+function loop_dims_metadata_3981(x, dims)
+    @trace for _ in 1:2
+        x = x .+ sum(x; dims=dims)
+    end
+    return x
+end
+
+function if_captured_vec_3981!(cond, y, x, a)
+    @trace if cond
+        @allowscalar y[a[1]] = x[1]
+    end
+    return y
+end
+
+function if_return_vecs_3981(cond)
+    @trace if cond
+        y = [1, 2, 3]
+    else
+        y = [4, 5, 6]
+    end
+    return y
+end
+
+function if_bare_overwrite_vec_3981(cond)
+    y = [1, 2, 3]
+    @trace if cond
+        y = [4, 5, 6]
+    end
+    return y
+end
+
+function if_mixed_arr_3981(cond, x)
+    @trace if cond
+        y = x
+    else
+        y = [1.0, 2.0, 3.0]
+    end
+    return y
+end
+
+function if_nested_plain_3981(cond)
+    @trace if cond
+        y = (; a=[1, 2], b=[[3, 4], [5, 6]])
+    else
+        y = (; a=[7, 8], b=[[9, 10], [11, 12]])
+    end
+    return y
+end
+
+function if_aliased_plain_3981(cond)
+    a = [1, 2]
+    b = [3, 4]
+    @trace if cond
+        y = (a, b)
+    else
+        y = (a, a)
+    end
+    return y
+end
+
+function case_plain_vec_3981(idx, x, a)
+    return Reactant.Ops.case(
+        idx, [(x, a) -> x .+ a, (x, a) -> [10, 20, 30, 40]], x, a; track_numbers=Number
+    )
+end
+
+function loop_union_eltype_3981(x, u)
+    @trace for _ in 1:length(x)
+        x = x .+ length(u)
+    end
+    return x
+end
+
+@testset "Captured plain arrays in @trace (#3981)" begin
+    a = [2, 4, 1, 3]
+    x_host = Float64[10, 20, 30, 40]
+
+    @testset "while_loop does not carry plain Vector elements" begin
+        y = Reactant.to_rarray(zeros(4))
+        x = Reactant.to_rarray(x_host)
+        ir = string(@code_hlo optimize = false ((y, x) -> store_3981!(y, x, a))(y, x))
+        m = match(r"stablehlo\.while\(([^)]+)\)", ir)
+        @test m !== nothing
+        @test length(split(m.captures[1], ',')) == 6
+        @test occursin("dense<[2, 4, 1, 3]> : tensor<4xi64>", ir)
+        @test !occursin("stablehlo.concatenate", ir)
+        @test Array(@jit ((y, x) -> store_3981!(y, x, a))(y, x)) ≈ [30.0, 10.0, 40.0, 20.0]
+
+        @test @jit(weighted_sum_3981(x, a)) ≈ weighted_sum_3981(x_host, a)
+    end
+
+    @testset "nested containers with plain Vector" begin
+        for c in (ConcreteLookup3981(a), (; idx=a))
+            y = Reactant.to_rarray(zeros(4))
+            x = Reactant.to_rarray(x_host)
+            ir = string(@code_hlo optimize = false store_container_3981!(y, x, c))
+            m = match(r"stablehlo\.while\(([^)]+)\)", ir)
+            @test m !== nothing
+            @test length(split(m.captures[1], ',')) == 6
+            @test Array(@jit store_container_3981!(y, x, c)) ≈ [30.0, 10.0, 40.0, 20.0]
+        end
+
+        d = Dict(:a => a)
+        y = Reactant.to_rarray(zeros(4))
+        x = Reactant.to_rarray(x_host)
+        ir = string(@code_hlo optimize = false store_dict_3981!(y, x, d))
+        m = match(r"stablehlo\.while\(([^)]+)\)", ir)
+        @test m !== nothing
+        @test length(split(m.captures[1], ',')) == 6
+        @test Array(@jit store_dict_3981!(y, x, d)) ≈ [30.0, 10.0, 40.0, 20.0]
+    end
+
+    @testset "compile-time Vector metadata in @trace for" begin
+        dims = [1]
+        m_host = ones(2, 3)
+        m_ra = Reactant.to_rarray(m_host)
+        @test Array(@jit loop_dims_metadata_3981(m_ra, dims)) ≈
+            loop_dims_metadata_3981(m_host, dims)
+    end
+
+    @testset "@trace if with plain arrays" begin
+        for c in (true, false)
+            y = Reactant.to_rarray(zeros(4))
+            x = Reactant.to_rarray(x_host)
+            @test Array(@jit if_captured_vec_3981!(ConcreteRNumber(c), y, x, a)) ≈
+                if_captured_vec_3981!(c, zeros(4), x_host, a)
+        end
+
+        r_t = @jit if_return_vecs_3981(ConcreteRNumber(true))
+        r_f = @jit if_return_vecs_3981(ConcreteRNumber(false))
+        @test r_t isa ConcreteRArray{Int,1}
+        @test Array(r_t) == [1, 2, 3]
+        @test Array(r_f) == [4, 5, 6]
+
+        @test Array(@jit if_bare_overwrite_vec_3981(ConcreteRNumber(true))) == [4, 5, 6]
+        @test Array(@jit if_bare_overwrite_vec_3981(ConcreteRNumber(false))) == [1, 2, 3]
+
+        x_ra = Reactant.to_rarray(Float64[10, 20, 30])
+        @test Array(@jit if_mixed_arr_3981(ConcreteRNumber(true), x_ra)) ==
+            [10.0, 20.0, 30.0]
+        @test Array(@jit if_mixed_arr_3981(ConcreteRNumber(false), x_ra)) == [1.0, 2.0, 3.0]
+
+        nt_t = @jit if_nested_plain_3981(ConcreteRNumber(true))
+        nt_f = @jit if_nested_plain_3981(ConcreteRNumber(false))
+        @test Array(nt_t.a) == [1, 2]
+        @test Array(nt_t.b[1]) == [3, 4] && Array(nt_t.b[2]) == [5, 6]
+        @test Array(nt_f.a) == [7, 8]
+        @test Array(nt_f.b[1]) == [9, 10] && Array(nt_f.b[2]) == [11, 12]
+
+        at = @jit if_aliased_plain_3981(ConcreteRNumber(true))
+        af = @jit if_aliased_plain_3981(ConcreteRNumber(false))
+        @test Array(at[1]) == [1, 2] && Array(at[2]) == [3, 4]
+        @test Array(af[1]) == [1, 2] && Array(af[2]) == [1, 2]
+    end
+
+    @testset "Ops.case with plain Vector" begin
+        x_ra = Reactant.to_rarray([1, 1, 1, 1])
+        @test Array(@jit case_plain_vec_3981(ConcreteRNumber(0), x_ra, a)) == [3, 5, 2, 4]
+        @test Array(@jit case_plain_vec_3981(ConcreteRNumber(1), x_ra, a)) ==
+            [10, 20, 30, 40]
+    end
+
+    @testset "empty and non-concrete eltype arrays in @trace" begin
+        x_ra = Reactant.to_rarray(zeros(3))
+        @test Array(@jit loop_union_eltype_3981(x_ra, Union{}[])) ≈ zeros(3)
+        @test Array(@jit loop_union_eltype_3981(x_ra, Union{Int,Float64}[1, 2.0])) ≈
+            fill(6.0, 3)
+    end
+end

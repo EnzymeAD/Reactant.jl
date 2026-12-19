@@ -642,4 +642,43 @@ index_plain_mat_linear(idx) = @allowscalar reshape(collect(1.0:10.0), 2, 5)[idx]
 
     @test @jit(index_plain_mat_linear(Reactant.to_rarray([2, 4, 7]))) ≈ [2.0, 4.0, 7.0]
     @test @jit(index_plain_mat_linear(ConcreteRNumber(5))) ≈ 5.0
+
+    function index_plain_mat_view(i, j)
+        mat = [1.0 2.0 3.0; 4.0 5.0 6.0; 7.0 8.0 9.0]
+        v = @view mat[2:3, 1:2]
+        return @allowscalar v[i, j]
+    end
+    @test @jit(index_plain_mat_view(ConcreteRNumber(2), ConcreteRNumber(2))) ≈ 8.0
+
+    function index_plain_vec_traced_view(x, idx, k)
+        v = @inbounds @view x[idx]
+        return @allowscalar v[k]
+    end
+    @test @jit(
+        index_plain_vec_traced_view(
+            [10.0, 20.0, 30.0, 40.0], Reactant.to_rarray([4, 2, 1]), ConcreteRNumber(2)
+        )
+    ) ≈ 20.0
+end
+
+@testset "aos_to_soa on Array{TracedRNumber}" begin
+    function aos_1d(x)
+        v = [@allowscalar(x[i]) + 1.0 for i in 1:length(x)]
+        return Reactant.aos_to_soa(v)
+    end
+    x_ra = Reactant.to_rarray(collect(Float64, 1:160))
+    @test Array(@jit(aos_1d(x_ra))) ≈ collect(Float64, 2:161)
+
+    function aos_2d(x)
+        m = [@allowscalar(x[i, j]) + 1.0 for i in 1:2, j in 1:3]
+        return Reactant.aos_to_soa(m)
+    end
+    m_ra = Reactant.to_rarray(Float64[1 2 3; 4 5 6])
+    @test Array(@jit(aos_2d(m_ra))) ≈ Float64[2 3 4; 5 6 7]
+
+    function aos_0d(x)
+        a = fill(@allowscalar(x[1]))
+        return Reactant.aos_to_soa(a)
+    end
+    @test Array(@jit(aos_0d(m_ra))) ≈ fill(1.0)
 end

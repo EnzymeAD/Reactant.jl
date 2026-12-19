@@ -162,12 +162,16 @@ aos_to_soa(x::AnyTracedRArray) = x
 function aos_to_soa(x::Array{TracedRNumber{T}}) where {T}
     isa_traced_soa(ancestor(x)) && return x
     isempty(x) && return similar(TracedRArray{T}, size(x))
-    for i in eachindex(x)
+    inputs = Vector{TracedRArray{T,1}}(undef, length(x))
+    for (idx, i) in enumerate(eachindex(x))
         if !isassigned(x, i)
             x[i] = promote_to(TracedRNumber{T}, 0)
         end
+        @inbounds inputs[idx] = broadcast_to_size(x[i], (1,))
     end
-    return @opcall reshape(vcat(x...), size(x)...)
+    res = @opcall concatenate(inputs, 1)
+    ndims(x) == 1 && return res
+    return @opcall reshape(res, size(x)...)
 end
 
 function aos_to_soa(x::AbstractArray{<:ConcretePJRTNumber{T}}) where {T}
