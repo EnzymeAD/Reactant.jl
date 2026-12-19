@@ -59,8 +59,9 @@ if VERSION ≥ v"1.12-"
     delete!(testsuite, "integration/zygote")
 end
 
-# This is run in a special way
+# These are run in a special way
 delete!(testsuite, "integration/mpi")
+delete!(testsuite, "integration/nccl")
 
 # QA tests only run on CPU
 if !(BACKEND in ("cpu", "auto"))
@@ -254,6 +255,29 @@ end
                     ),
                 )
             end
+        end
+    end
+
+    # NCCL only runs on CUDA GPUs; MPI launches the ranks and bootstraps the communicator
+    if (
+        BACKEND in ("auto", "cuda", "gpu") &&
+        (
+            isempty(parsed_args.positionals) ||
+            "integration" ∈ parsed_args.positionals ||
+            "integration/nccl" ∈ parsed_args.positionals
+        ) &&
+        lowercase(Reactant.XLA.platform_name(Reactant.XLA.default_backend())) == "cuda"
+    )
+        @testset "NCCL" begin
+            using MPI
+            # NCCL pins exactly one GPU per rank, so we can't launch more ranks than there are GPUs on this host
+            ngpus = length(Reactant.XLA.addressable_devices(Reactant.XLA.default_backend()))
+            nranks = min(2, ngpus)
+            if nranks < 2
+                @warn "Only $ngpus GPU(s) available; running the NCCL tests with $nranks rank(s)"
+            end
+            cmd = `$(mpiexec()) -n $nranks $(Base.julia_cmd()) --project=$(Base.active_project()) $(joinpath(@__DIR__, "integration", "nccl.jl"))`
+            run(addenv(cmd, "MPIEXEC_TIMEOUT" => get(ENV, "MPIEXEC_TIMEOUT", "1200")))
         end
     end
 

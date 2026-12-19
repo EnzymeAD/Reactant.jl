@@ -94,6 +94,7 @@ function make_tracer(seen, @nospecialize(prev::Comm), @nospecialize(path), mode;
 end
 
 # `orig` field is forwarded as the same object to keep it alive
+# TODO add arg variable name to `create_result` to avoid hardcoding value and recreate from input
 function Reactant.Compiler.create_result(
     tocopy::Comm,
     @nospecialize(path::Tuple),
