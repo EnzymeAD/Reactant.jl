@@ -201,11 +201,20 @@ end
         x_ra = Reactant.to_rarray(
             x; sharding=Sharding.NamedSharding(mesh, ("data", "model"))
         )
+        @test Array(x_ra) ≈ x
         @test Array(@jit fn_test2(x_ra)) ≈ fn_test2(x)
         @test Reactant.to_number(@jit sum(x_ra)) ≈ sum(x)
 
         @test Array(@jit shardy_passes = :to_mhlo_shardings fn_test3(x_ra)) ≈ fn_test3(x)
         @test Reactant.to_number(@jit shardy_passes = :to_mhlo_shardings sum(x_ra)) ≈ sum(x)
+
+        x_nd = reshape(collect(Float32, 1:20), 4, 5)
+        x_nd_ra = Reactant.to_rarray(
+            x_nd; sharding=Sharding.NamedSharding(mesh, ("data", "model"))
+        )
+        @test Array(x_nd_ra) ≈ x_nd
+        @test Array(@jit shardy_passes = :to_mhlo_shardings x_nd_ra .+ x_nd_ra) ≈
+            x_nd .+ x_nd
     else
         @warn "Not enough addressable devices to run sharding tests"
     end
