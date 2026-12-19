@@ -4852,10 +4852,25 @@ end
     scale::Real=Base.inv(Base.sqrt(Float64(Base.size(query, 1)))),
     is_causal::Bool=false,
     return_lse::Bool=false,
+    precision_config=Reactant.DOT_GENERAL_PRECISION[],
     location=mlir_stacktrace("attention", @__FILE__, @__LINE__),
 ) where {T}
     D_qk, N_q, T_len, B = size(query)
     D_v = size(value, 1)
+
+    if !isnothing(precision_config)
+        if precision_config isa Reactant.PrecisionConfig.T
+            precision_config = (precision_config, precision_config)
+        end
+
+        @assert precision_config isa Union{Tuple,Vector}
+        @assert length(precision_config) == 2
+        @assert all(Base.Fix2(isa, Reactant.PrecisionConfig.T), precision_config)
+
+        precision_config = MLIR.IR.Attribute([
+            MLIR.IR.Attribute(precision_config[1]), MLIR.IR.Attribute(precision_config[2])
+        ])
+    end
 
     q_t = transpose(query, [4, 3, 2, 1]; location)
     k_t = transpose(key, [4, 3, 2, 1]; location)
@@ -4891,6 +4906,7 @@ end
         lse=mlir_type(TracedRArray{LseT,3}, lse_bnt_shape),
         scale=MLIR.IR.Attribute(Float64(scale)),
         is_causal=MLIR.IR.Attribute(is_causal),
+        precision_config=precision_config,
         location,
     )
 
@@ -4917,8 +4933,23 @@ end
     kv_lengths::Union{TracedRArray{<:Integer,1},Nothing}=nothing,
     scale::Real=Base.inv(Base.sqrt(Float64(Base.size(query, 1)))),
     is_causal::Bool=false,
+    precision_config=Reactant.DOT_GENERAL_PRECISION[],
     location=mlir_stacktrace("attention_grad", @__FILE__, @__LINE__),
 ) where {T,LseT}
+    if !isnothing(precision_config)
+        if precision_config isa Reactant.PrecisionConfig.T
+            precision_config = (precision_config, precision_config)
+        end
+
+        @assert precision_config isa Union{Tuple,Vector}
+        @assert length(precision_config) == 2
+        @assert all(Base.Fix2(isa, Reactant.PrecisionConfig.T), precision_config)
+
+        precision_config = MLIR.IR.Attribute([
+            MLIR.IR.Attribute(precision_config[1]), MLIR.IR.Attribute(precision_config[2])
+        ])
+    end
+
     q_t = transpose(query, [4, 3, 2, 1]; location)
     k_t = transpose(key, [4, 3, 2, 1]; location)
     v_t = transpose(value, [4, 3, 2, 1]; location)
@@ -4953,6 +4984,7 @@ end
         d_bias=bias_t === nothing ? nothing : mlir_type(bias_t),
         scale=MLIR.IR.Attribute(Float64(scale)),
         is_causal=MLIR.IR.Attribute(is_causal),
+        precision_config=precision_config,
         location,
     )
 
