@@ -634,6 +634,43 @@ wrapped_add_one(w) = ShardedResultWrapper3844(w.x .+ 1)
     end
 end
 
+@testset "Sharded Base.Pairs results (#3151)" begin
+    if length(addressable_devices) ≥ 2
+        mesh = Sharding.Mesh(Reactant.devices()[1:2], (:x,))
+        sharding = Sharding.DimsSharding(mesh, (1,), (:x,))
+        data = Float32[1, 2, 3, 4]
+        xs = Reactant.to_rarray(data; sharding)
+
+        res_homog = @jit((a -> pairs((; a=a .+ 1)))(xs))
+        @test res_homog isa Base.Pairs{Symbol}
+        @test typeof(res_homog[:a]) == typeof(xs)
+        @test valtype(res_homog) == typeof(xs)
+        @test Array(res_homog[:a]) ≈ data .+ 1
+
+        res_heterog = @jit((a -> pairs((; a=a .+ 1, b=3)))(xs))
+        @test res_heterog isa Base.Pairs{Symbol,Any}
+        @test typeof(res_heterog[:a]) == typeof(xs)
+        @test Array(res_heterog[:a]) ≈ data .+ 1
+        @test res_heterog[:b] == 3
+
+        res_arr = @jit((a -> pairs(a .+ 1))(xs))
+        @test res_arr isa Base.Pairs{Int,Float32}
+        @test typeof(values(res_arr)) == typeof(xs)
+        @test Array(values(res_arr)) ≈ data .+ 1
+
+        res_wide = @jit((a -> Base.Pairs{Symbol,Any}((; a=a .+ 1), (:a,)))(xs))
+        @test res_wide isa Base.Pairs{Symbol,Any}
+        @test typeof(res_wide[:a]) == typeof(xs)
+        @test Array(res_wide[:a]) ≈ data .+ 1
+
+        xsm = Reactant.to_rarray(copy(data); sharding)
+        @jit((p -> (p[:a] .+= 1; nothing))(pairs((; a=xsm))))
+        @test Array(xsm) ≈ data .+ 1
+    else
+        @warn "Not enough addressable devices to run sharding tests"
+    end
+end
+
 @testset "Bad Codegen for Resharded Inputs: #1027" begin
     if length(addressable_devices) ≥ 12 && Reactant.XLA.runtime() isa Val{:IFRT}
         x_ra = Reactant.to_rarray(

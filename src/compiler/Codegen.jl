@@ -653,6 +653,53 @@ function create_result(
     return :(NamedTuple{$K}(($(elems...),)))
 end
 
+Base.@nospecializeinfer function create_result(
+    @nospecialize(tocopy::Base.Pairs),
+    @nospecialize(path::Tuple),
+    result_stores,
+    path_to_shard_info,
+    to_unreshard_results,
+    unresharded_code::Vector{Expr},
+    unresharded_arrays_cache,
+    used_shardinfo,
+    result_cache,
+    var_idx,
+    resultgen_code,
+)
+    args = (
+        result_stores,
+        path_to_shard_info,
+        to_unreshard_results,
+        unresharded_code,
+        unresharded_arrays_cache,
+        used_shardinfo,
+        result_cache,
+        var_idx,
+        resultgen_code,
+    )
+
+    if !haskey(result_cache, tocopy)
+        sym = Symbol("result", var_idx[])
+        var_idx[] += 1
+
+        T = Core.Typeof(tocopy)
+        K, V, _, A = T.parameters
+        data_expr = create_result(getfield(tocopy, 1), append_path(path, 1), args...)
+        itr_expr = create_result(getfield(tocopy, 2), append_path(path, 2), args...)
+        ctor = if path_to_shard_info === nothing
+            T
+        elseif V === eltype(A)
+            Base.Pairs{K}
+        else
+            Base.Pairs{K,drop_pjrt_device_count(V)}
+        end
+        push!(resultgen_code, :($sym = $(Expr(:call, ctor, data_expr, itr_expr))))
+        result_cache[tocopy] = sym
+    end
+
+    return result_cache[tocopy]
+end
+
 function create_result(
     tocopy::D,
     @nospecialize(path::Tuple),
