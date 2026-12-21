@@ -388,14 +388,7 @@ Base.@nospecializeinfer function compile_mlir!(
         # `deduplicate-gpu-modules` merges structurally identical kernels before they are compiled to
         # binaries; the host wrappers that launch them then differ only in name, so
         # `remove-duplicate-func-def` merges those before `lower-jit` compiles each one.
-        # Kernels raised by the `:kernelad` pipeline load their operands in the entry block and
-        # then branch on the domain bounds. LLVM's InstCombine sinks the arithmetic that uses
-        # those loads past the branches, into the block that stores the result, so every loaded
-        # value stays live across the branches. ptxas does not move loads across branches, and
-        # with `.maxntid 256` it caps the kernel at 80 registers, which then spills. Turning
-        # sinking off keeps the arithmetic next to its loads (a WENO9 tendency kernel goes from
-        # 80 registers and 64 bytes of spills to 47 registers and none). Kernels compiled without
-        # `:kernelad` get the same PTX either way.
+        # InstCombine sinking extends load lifetimes in kernelad kernels, causing spills
         llvm_opts = is_kernelad ? " llvm-opts=-instcombine-code-sinking=false" : ""
         jit = "strip-gpu-info,deduplicate-gpu-modules,convert-polygeist-to-llvm{backend=cuda preserve-xla-funcs=true cuda-get-kernel=$(cuda_get_kernel)},nvvm-attach-target{chip=$(cubinChip) features=$(cubinFeatures()) O=$(cuOptLevel[])},enzymexla-gpu-module-to-binary{format=$(cubinFormat[]) toolkit=$toolkit parallel=true$(llvm_opts)},remove-duplicate-func-def,lower-jit,symbol-dce"
     end
