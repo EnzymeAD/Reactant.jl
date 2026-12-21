@@ -916,3 +916,24 @@ function Base.:-(
 end
 
 end
+
+function LinearAlgebra.pinv(
+    A::AnyTracedRMatrix;
+    atol::Real=0.0,
+    rtol::Real=(
+        eps(real(float(Reactant.unwrapped_eltype(A)))) * min(size(A)...)
+    ) * iszero(atol),
+)
+    m, n = size(A)
+    T = float(Reactant.unwrapped_eltype(A))
+    isempty(A) && return fill!(similar(A, T, n, m), zero(T))
+    return Reactant.with_config(; dot_general_precision=Reactant.PrecisionConfig.HIGHEST) do
+        F = LinearAlgebra.svd(A; full=false)
+        maxabsS = maximum(F.S)
+        tol = max(rtol * maxabsS, oftype(maxabsS, atol))
+        mask = F.S .> tol
+        S_safe = ifelse.(mask, F.S, one.(F.S))
+        Sinv = ifelse.(mask, inv.(S_safe), zero.(F.S))
+        return F.Vt' * (Sinv .* F.U')
+    end
+end
