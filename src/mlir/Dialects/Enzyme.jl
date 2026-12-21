@@ -725,6 +725,32 @@ function store(
     )
 end
 
+"""
+`transpose`
+
+Permutes the dimensions of a ranked tensor `input` according to
+`permutation`, where output dimension `i` corresponds to input dimension
+`permutation[i]`.
+"""
+function transpose(input::Value; output::IR.Type, permutation, location=Location())
+    op_ty_results = IR.Type[output,]
+    operands = Value[input,]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[NamedAttribute("permutation", permutation),]
+
+    return create_operation(
+        "enzyme.transpose",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=op_ty_results,
+        result_inference=false,
+    )
+end
+
 function yield(operands::Vector{Value}; location=Location())
     op_ty_results = IR.Type[]
     operands = Value[operands...,]

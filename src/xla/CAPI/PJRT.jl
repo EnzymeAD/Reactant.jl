@@ -12374,8 +12374,15 @@ struct PJRT_TpuTopology_GetDefaultPlatformConfig_Args
     platform_type_name_len::Csize_t
     num_chips_per_tray::Int64
     num_trays::Int64
+    num_compute_nodes::Int64
+    host_dimensions::NTuple{3,Int32}
     function PJRT_TpuTopology_GetDefaultPlatformConfig_Args(
-        platform_type_name, platform_type_name_len, num_chips_per_tray, num_trays
+        platform_type_name,
+        platform_type_name_len,
+        num_chips_per_tray,
+        num_trays,
+        num_compute_nodes,
+        host_dimensions,
     )
         return new(
             csizeof(PJRT_TpuTopology_GetDefaultPlatformConfig_Args),
@@ -12383,6 +12390,8 @@ struct PJRT_TpuTopology_GetDefaultPlatformConfig_Args
             platform_type_name_len,
             num_chips_per_tray,
             num_trays,
+            num_compute_nodes,
+            host_dimensions,
         )
     end
 end
@@ -12392,6 +12401,8 @@ function Base.getproperty(x::Ptr{PJRT_TpuTopology_GetDefaultPlatformConfig_Args}
     f === :platform_type_name_len && return Ptr{Csize_t}(x + 16)
     f === :num_chips_per_tray && return Ptr{Int64}(x + 24)
     f === :num_trays && return Ptr{Int64}(x + 32)
+    f === :num_compute_nodes && return Ptr{Int64}(x + 40)
+    f === :host_dimensions && return Ptr{NTuple{3,Int32}}(x + 48)
     return getfield(x, f)
 end
 
@@ -12401,7 +12412,7 @@ function Base.setproperty!(
     return unsafe_store!(getproperty(x, f), v)
 end
 
-csizeof(::Type{PJRT_TpuTopology_GetDefaultPlatformConfig_Args}) = Csize_t(40)
+csizeof(::Type{PJRT_TpuTopology_GetDefaultPlatformConfig_Args}) = Csize_t(60)
 
 # typedef PJRT_Error * PJRT_TpuTopology_GetDefaultPlatformConfig ( PJRT_TpuTopology_GetDefaultPlatformConfig_Args * args )
 const PJRT_TpuTopology_GetDefaultPlatformConfig = Cvoid

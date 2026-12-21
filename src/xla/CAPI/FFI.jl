@@ -83,6 +83,9 @@ const XLA_FFI_InvokeContext_FindExtension = Cvoid
 # typedef XLA_FFI_Error * XLA_FFI_CustomOptions_Get ( XLA_FFI_CustomOptions_Get_Args * args )
 const XLA_FFI_CustomOptions_Get = Cvoid
 
+# typedef XLA_FFI_Error * XLA_FFI_LogicalDeviceInfo_Get ( XLA_FFI_LogicalDeviceInfo_Get_Args * args )
+const XLA_FFI_LogicalDeviceInfo_Get = Cvoid
+
 struct XLA_FFI_Api
     struct_size::Csize_t
     extension_start::Ptr{XLA_FFI_InternalExtension}
@@ -108,6 +111,7 @@ struct XLA_FFI_Api
     XLA_FFI_DeviceOrdinal_Get::Ptr{XLA_FFI_DeviceOrdinal_Get}
     XLA_FFI_InvokeContext_FindExtension::Ptr{XLA_FFI_InvokeContext_FindExtension}
     XLA_FFI_CustomOptions_Get::Ptr{XLA_FFI_CustomOptions_Get}
+    XLA_FFI_LogicalDeviceInfo_Get::Ptr{XLA_FFI_LogicalDeviceInfo_Get}
 end
 
 csizeof(::Type{XLA_FFI_InternalExtension}) = Csize_t(24)
@@ -854,6 +858,45 @@ end
 
 csizeof(::Type{XLA_FFI_DeviceOrdinal_Get_Args}) = Csize_t(28)
 
+struct XLA_FFI_LogicalDeviceInfo_Get_Args
+    struct_size::Csize_t
+    extension_start::Ptr{XLA_FFI_InternalExtension}
+    ctx::Ptr{XLA_FFI_InvokeContext}
+    replica_id::Int32
+    partition_id::Int32
+    replica_count::Int32
+    partition_count::Int32
+    function XLA_FFI_LogicalDeviceInfo_Get_Args(
+        extension_start, ctx, replica_id, partition_id, replica_count, partition_count
+    )
+        return new(
+            csizeof(XLA_FFI_LogicalDeviceInfo_Get_Args),
+            extension_start,
+            ctx,
+            replica_id,
+            partition_id,
+            replica_count,
+            partition_count,
+        )
+    end
+end
+function Base.getproperty(x::Ptr{XLA_FFI_LogicalDeviceInfo_Get_Args}, f::Symbol)
+    f === :struct_size && return Ptr{Csize_t}(x + 0)
+    f === :extension_start && return Ptr{Ptr{XLA_FFI_InternalExtension}}(x + 8)
+    f === :ctx && return Ptr{Ptr{XLA_FFI_InvokeContext}}(x + 16)
+    f === :replica_id && return Ptr{Int32}(x + 24)
+    f === :partition_id && return Ptr{Int32}(x + 28)
+    f === :replica_count && return Ptr{Int32}(x + 32)
+    f === :partition_count && return Ptr{Int32}(x + 36)
+    return getfield(x, f)
+end
+
+function Base.setproperty!(x::Ptr{XLA_FFI_LogicalDeviceInfo_Get_Args}, f::Symbol, v)
+    return unsafe_store!(getproperty(x, f), v)
+end
+
+csizeof(::Type{XLA_FFI_LogicalDeviceInfo_Get_Args}) = Csize_t(40)
+
 struct XLA_FFI_Metadata
     struct_size::Csize_t
     api_version::XLA_FFI_Api_Version
@@ -870,9 +913,9 @@ end
 
 csizeof(::Type{XLA_FFI_Metadata_Extension}) = Csize_t(32)
 
-csizeof(::Type{XLA_FFI_Api}) = Csize_t(208)
+csizeof(::Type{XLA_FFI_Api}) = Csize_t(216)
 
-# no prototype is found for this function at c_api.h:875:20, please use with caution
+# no prototype is found for this function at c_api.h:902:20, please use with caution
 function XLA_FFI_GetApi()
     @ccall libxla.XLA_FFI_GetApi()::Ptr{XLA_FFI_Api}
 end
@@ -1214,7 +1257,7 @@ csizeof(::Type{XLA_FFI_Record_Extension}) = Csize_t(40)
 
 const XLA_FFI_API_MAJOR = 0
 
-const XLA_FFI_API_MINOR = 5
+const XLA_FFI_API_MINOR = 6
 
 const XLA_FFI_Extension_Collectives = 129
 
