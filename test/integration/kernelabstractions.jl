@@ -1,5 +1,5 @@
 using CUDA, KernelAbstractions, Reactant, Test, FileCheck
-import LinearAlgebra
+using LinearAlgebra: LinearAlgebra
 
 # Simple kernel for matrix multiplication
 @kernel function matmul_kernel!(output, a)
@@ -392,7 +392,7 @@ end
 @testset "RaiseOptions" begin
     @test Reactant.raise_affine_to_stablehlo_options(RaiseOptions()) ==
         "prefer_while_raising=false unroll_budget=65536 enable_lockstep_for=true " *
-        "raise_tridiagonal_solve=true"
+          "raise_tridiagonal_solve=true"
 
     c_init = ones(Float32, 3, 2, 16)
     a = Float32(0.5) .+ Float32(0.4) .* rand(Float32, 3, 2, 16)
@@ -421,7 +421,7 @@ end
 end
 
 # A Thomas sweep per column along the last dimension, as Oceananigans writes it.
-@kernel function thomas_kernel!(ϕ, t, @Const(a), @Const(b), @Const(c), @Const(f))
+@kernel function thomas_kernel!(ϕ, t, a, b, c, f)
     i, j = @index(Global, NTuple)
     N = size(ϕ, 3)
     @inbounds begin
@@ -467,9 +467,8 @@ end
         t = Reactant.to_rarray(zeros(Float32, Nx, Ny, Nz))
         coefficients = Reactant.to_rarray.((a, b, c, f))
         ir = repr(
-            @code_hlo optimize = :before_jit raise = true raise_first = true raise_options = raise_options thomas!(
-                ϕ, t, coefficients...
-            )
+            @code_hlo optimize = :before_jit raise = true raise_first = true raise_options =
+                raise_options thomas!(ϕ, t, coefficients...)
         )
         # With `--check-bounds=yes` (as in CI) the bounds checks stay in the sweep.
         @test occursin("enzymexla.linalg.tridiagonal_solve", ir) == has_solve skip = (
