@@ -25,12 +25,21 @@ function Base.parse(
     return Operation(mark_alloc(ref))
 end
 
-function Serialization.serialize(s::Serialization.AbstractSerializer, op::Operation)
+"""
+    bytecode(op)
+
+Returns the operation encoded in MLIR bytecode format.
+"""
+function bytecode(op::Operation)
     c_print_callback = @cfunction(print_callback, Cvoid, (API.MlirStringRef, Any))
     io = IOBuffer()
     API.mlirOperationWriteBytecode(op, c_print_callback, Ref(io))
+    return take!(io)
+end
+
+function Serialization.serialize(s::Serialization.AbstractSerializer, op::Operation)
     Serialization.serialize_type(s, Operation)
-    Serialization.serialize(s, take!(io))
+    Serialization.serialize(s, bytecode(op))
     return nothing
 end
 

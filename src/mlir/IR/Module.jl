@@ -35,12 +35,11 @@ function Base.parse(::Core.Type{Module}, module_; context::Context=current_conte
     return Module(ref)
 end
 
+bytecode(mod::Module) = bytecode(Operation(mod))
+
 function Serialization.serialize(s::Serialization.AbstractSerializer, mod::Module)
-    c_print_callback = @cfunction(print_callback, Cvoid, (API.MlirStringRef, Any))
-    io = IOBuffer()
-    API.mlirOperationWriteBytecode(Operation(mod), c_print_callback, Ref(io))
     Serialization.serialize_type(s, Module)
-    Serialization.serialize(s, take!(io))
+    Serialization.serialize(s, bytecode(mod))
     return nothing
 end
 
