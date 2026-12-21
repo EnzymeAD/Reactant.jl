@@ -444,6 +444,24 @@ function get_optimize_comms_passes(options::OptimizeCommunicationOptions)
     return res
 end
 
+const SDY_COLLECTIVE_OPS = (
+    "sdy.all_gather",
+    "sdy.all_reduce",
+    "sdy.all_slice",
+    "sdy.all_to_all",
+    "sdy.collective_permute",
+    "sdy.reduce_scatter",
+)
+
+# Whether `op`, or an operation nested in it, is a Shardy collective.
+function has_sdy_collectives(op::MLIR.IR.Operation)
+    MLIR.IR.name(op) in SDY_COLLECTIVE_OPS && return true
+    for region in op, block in region, nested in block
+        has_sdy_collectives(nested) && return true
+    end
+    return false
+end
+
 function get_stablehlo_to_hlo_passes(; stablehlo_to_mhlo::Bool=true)
     passes = (
         "func.func(stablehlo-ext-chlo-recompose-ops)",

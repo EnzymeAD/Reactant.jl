@@ -313,6 +313,28 @@ fn_sum_two(x, y) = sum(x) + sum(y)
     end
 end
 
+@testset "Reshards Left by Propagation" begin
+    if length(addressable_devices) ≥ 4
+        mesh = Sharding.Mesh(reshape(collect(Int64, 0:3), 2, 2), ("x", "y"))
+        x = reshape(collect(Float32, 1:64), 8, 8)
+
+        # A concatenation takes the sharding of one operand, and propagation reshards
+        # the other one to it
+        @testset "$sharding1 and $sharding2" for (sharding1, sharding2) in (
+            (("x", "y"), ("y", "x")), (("x", nothing), (nothing, "y"))
+        )
+            x_ra1 = Reactant.to_rarray(x; sharding=Sharding.NamedSharding(mesh, sharding1))
+            x_ra2 = Reactant.to_rarray(x; sharding=Sharding.NamedSharding(mesh, sharding2))
+
+            @test Array(@jit vcat(x_ra1, x_ra2)) ≈ vcat(x, x)
+            @test Array(@jit shardy_passes = :to_mhlo_shardings vcat(x_ra1, x_ra2)) ≈
+                vcat(x, x)
+        end
+    else
+        @warn "Not enough addressable devices to run sharding tests"
+    end
+end
+
 @testset "Sharding Constraint" begin
     if length(addressable_devices) ≥ 8
         mesh = Sharding.Mesh(reshape(collect(Int64, 0:7), 2, 4), ("data", "model"))

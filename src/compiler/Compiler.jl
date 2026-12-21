@@ -1047,7 +1047,6 @@ Base.@nospecializeinfer function compile_mlir!(
         if compile_options.shardy_passes === :none
             use_shardy_partitioner = true
         elseif compile_options.shardy_passes === :post_sdy_propagation
-            use_shardy_partitioner = true
             run_pass_pipeline!(
                 mod,
                 join(
@@ -1063,6 +1062,15 @@ Base.@nospecializeinfer function compile_mlir!(
                 ),
                 "post_sdy_propagation",
             )
+            # XLA's Shardy round trip carries shardings but not collectives, so a module
+            # whose reshards were lowered to collectives is exported to MHLO shardings.
+            if has_sdy_collectives(MLIR.IR.Operation(mod))
+                run_pass_pipeline!(
+                    mod, "xla-sdy-stablehlo-export-pipeline", "post_sdy_propagation_export"
+                )
+            else
+                use_shardy_partitioner = true
+            end
         elseif compile_options.shardy_passes isa ShardyPropagationOptions
             run_pass_pipeline!(mod, compile_options.shardy_passes)
             # sdy passes are run deep inside the XLA compiler. So the only way to respect
