@@ -4,7 +4,9 @@ NSYNC_COMMIT = "82b118aa7ace3132e517e2c467f8732978cf4023"
 
 NSYNC_SHA256 = ""
 
-ENZYMEXLA_COMMIT = "7cf977aed8d19e04f622c6ab659798fd3597b31e"
+# TODO: temporarily EnzymeAD/Enzyme-JAX#4282 (raise Thomas sweeps to tridiagonal_solve) from
+# its fork; point back at EnzymeAD/Enzyme-JAX once it is merged.
+ENZYMEXLA_COMMIT = "272efc85f96bca2944e338e79529b84674cb7691"
 
 ENZYMEXLA_SHA256 = ""
 
@@ -48,7 +50,7 @@ sed -i.bak0 "s,//:patches,@enzyme_ad//:patches,g" third_party/*/workspace.bzl
     ],
     sha256 = ENZYMEXLA_SHA256,
     strip_prefix = "Enzyme-JAX-" + ENZYMEXLA_COMMIT,
-    urls = ["https://github.com/EnzymeAD/Enzyme-JAX/archive/{commit}.tar.gz".format(commit = ENZYMEXLA_COMMIT)],
+    urls = ["https://github.com/dkytezab/Enzyme-JAX/archive/{commit}.tar.gz".format(commit = ENZYMEXLA_COMMIT)],
 )
 
 # rules_ml_toolchain's legacy nvcc wrapper strips -std=c++20 and hardcodes

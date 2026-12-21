@@ -1,4 +1,5 @@
 using CUDA, KernelAbstractions, Reactant, Test, FileCheck
+import LinearAlgebra
 
 # Simple kernel for matrix multiplication
 @kernel function matmul_kernel!(output, a)
@@ -390,7 +391,8 @@ end
 
 @testset "RaiseOptions" begin
     @test Reactant.raise_affine_to_stablehlo_options(RaiseOptions()) ==
-        "prefer_while_raising=false unroll_budget=65536 enable_lockstep_for=true"
+        "prefer_while_raising=false unroll_budget=65536 enable_lockstep_for=true " *
+        "raise_tridiagonal_solve=true"
 
     c_init = ones(Float32, 3, 2, 16)
     a = Float32(0.5) .+ Float32(0.4) .* rand(Float32, 3, 2, 16)
@@ -415,5 +417,68 @@ end
 
         @jit raise = true raise_options = raise_options sweep!(c, a_ra)
         @test Array(c) ≈ expected
+    end
+end
+
+# A Thomas sweep per column along the last dimension, as Oceananigans writes it.
+@kernel function thomas_kernel!(ϕ, t, @Const(a), @Const(b), @Const(c), @Const(f))
+    i, j = @index(Global, NTuple)
+    N = size(ϕ, 3)
+    @inbounds begin
+        β = b[i, j, 1]
+        ϕ⁻ = f[i, j, 1] / β
+        ϕ[i, j, 1] = ϕ⁻
+        for k in 2:N
+            tᵏ = c[i, j, k - 1] / β
+            t[i, j, k] = tᵏ
+            β = b[i, j, k] - a[i, j, k - 1] * tᵏ
+            ϕ⁻ = (f[i, j, k] - a[i, j, k - 1] * ϕ⁻) / β
+            ϕ[i, j, k] = ϕ⁻
+        end
+        ϕ⁺ = ϕ⁻
+        for k in (N - 1):-1:1
+            ϕ⁺ = ϕ[i, j, k] - t[i, j, k + 1] * ϕ⁺
+            ϕ[i, j, k] = ϕ⁺
+        end
+    end
+end
+
+function thomas!(ϕ, t, a, b, c, f)
+    backend = KernelAbstractions.get_backend(ϕ)
+    thomas_kernel!(backend)(ϕ, t, a, b, c, f; ndrange=(size(ϕ, 1), size(ϕ, 2)))
+    return nothing
+end
+
+@testset "Thomas sweep raises to a tridiagonal solve" begin
+    Nx, Ny, Nz = 3, 2, 8
+    a, c, f = (rand(Float32, Nx, Ny, Nz) for _ in 1:3)
+    b = 3 .+ rand(Float32, Nx, Ny, Nz)
+    expected = similar(f)
+    for j in 1:Ny, i in 1:Nx
+        A = LinearAlgebra.Tridiagonal(a[i, j, 1:(Nz - 1)], b[i, j, :], c[i, j, 1:(Nz - 1)])
+        expected[i, j, :] = A \ f[i, j, :]
+    end
+
+    @testset "$name" for (name, raise_options, has_solve) in (
+        ("default", RaiseOptions(), true),
+        ("disabled", RaiseOptions(; raise_tridiagonal_solve=false), false),
+    )
+        ϕ = Reactant.to_rarray(zeros(Float32, Nx, Ny, Nz))
+        t = Reactant.to_rarray(zeros(Float32, Nx, Ny, Nz))
+        coefficients = Reactant.to_rarray.((a, b, c, f))
+        ir = repr(
+            @code_hlo optimize = :before_jit raise = true raise_first = true raise_options = raise_options thomas!(
+                ϕ, t, coefficients...
+            )
+        )
+        # With `--check-bounds=yes` (as in CI) the bounds checks stay in the sweep.
+        @test occursin("enzymexla.linalg.tridiagonal_solve", ir) == has_solve skip = (
+            has_solve && Base.JLOptions().check_bounds == 1
+        )
+
+        @jit raise = true raise_first = true raise_options = raise_options thomas!(
+            ϕ, t, coefficients...
+        )
+        @test Array(ϕ) ≈ expected
     end
 end

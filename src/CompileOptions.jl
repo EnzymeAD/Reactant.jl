@@ -125,11 +125,18 @@ to `raise` ignores them).
     op count would exceed this budget. `-1` disables the budget. (Default: `65536`).
   - `enable_lockstep_for::Bool`: whether to enable lockstep raising of `for` loops.
     (Default: `true`).
+  - `raise_tridiagonal_solve::Bool`: raise a kernel's Thomas sweep (a forward elimination
+    loop followed by a back substitution loop, per column) to one batched
+    `enzymexla.linalg.tridiagonal_solve`, which lowers to LAPACK or cuSPARSE and
+    differentiates as one transposed solve. The solve pivots and does not keep a sweep's
+    guard against nearly zero pivots, so results can differ from the sweep's by rounding.
+    (Default: `true`).
 """
 @kwdef struct RaiseOptions
     prefer_while_raising::Bool = false
     unroll_budget::Int = 65536
     enable_lockstep_for::Bool = true
+    raise_tridiagonal_solve::Bool = true
 end
 
 function raise_affine_to_stablehlo_options(options::RaiseOptions)
