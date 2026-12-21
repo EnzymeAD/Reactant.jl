@@ -200,7 +200,8 @@ Fine-grained control over the compilation options for the Reactant compiler.
   - `shardy_passes`: Defaults to `:post_sdy_propagation`. Other options are:
     - `:none`: No sharding passes will be run. Shardy + MHLO shardings are handled by XLA.
     - `:post_sdy_propagation`: Runs the Shardy propagation passes. MHLO shardings are
-      handled by XLA.
+      handled by XLA, unless propagation leaves a reshard in the module; the shardings
+      are then exported to MHLO as with `:to_mhlo_shardings`.
     - [`ShardyPropagationOptions`](@ref): Custom sharding propagation options.
       MHLO shardings are handled by XLA.
     - `:to_mhlo_shardings`: Runs the Shardy propagation passes and then exports the
