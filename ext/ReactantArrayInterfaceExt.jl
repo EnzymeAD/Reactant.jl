@@ -3,7 +3,7 @@ module ReactantArrayInterfaceExt
 using ArrayInterface: ArrayInterface
 using Reactant: Reactant, RArray, AbstractConcreteNumber, AnyTracedRArray
 
-ArrayInterface.can_setindex(::Type{<:RArray}) = false
+ArrayInterface.can_setindex(::Type{<:RArray}) = true
 ArrayInterface.fast_scalar_indexing(::Type{<:RArray}) = false
 
 for aType in (AbstractArray{<:AbstractConcreteNumber}, AnyTracedRArray)
