@@ -89,6 +89,22 @@ solve_with_lu_batched(A, b) = solve_with_fact_batched(lu, A, b)
         @test @jit(solve_with_lu(A_ra, B_ra)) ≈ solve_with_lu_batched(A, B) atol = 1e-4 rtol =
             1e-2
     end
+
+    @testset "issuccess" begin
+        for T in (Float32, Float64)
+            T == Float64 && RunningOnTPU && continue
+            A_ok = T[2 1; 1 3]
+            A_sing = T[1 2; 2 4]
+            fn = A -> issuccess(lu(A; check=false))
+            @test Bool(@jit(fn(Reactant.to_rarray(A_ok))))
+            @test !Bool(@jit(fn(Reactant.to_rarray(A_sing))))
+
+            A_batch_ok = cat(A_ok, A_ok; dims=3)
+            A_batch_mix = cat(A_ok, A_sing; dims=3)
+            @test Bool(@jit(fn(Reactant.to_rarray(A_batch_ok))))
+            @test !Bool(@jit(fn(Reactant.to_rarray(A_batch_mix))))
+        end
+    end
 end
 
 solve_with_cholesky(A, b) = solve_with_fact(cholesky, A, b)
