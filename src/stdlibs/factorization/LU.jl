@@ -91,6 +91,10 @@ function LinearAlgebra.det(lu::BatchedLU{T,<:AbstractMatrix}) where {T}
     return ifelse(isodd(sum(lu.ipiv[1:n] .!= (1:n))), -one(T), one(T)) * P
 end
 
+function LinearAlgebra.issuccess(lu::BatchedLU)
+    return lu.info isa Number ? iszero(lu.info) : all(iszero, lu.info)
+end
+
 function LinearAlgebra.logabsdet(lu::BatchedLU{T,<:AbstractMatrix}) where {T}
     n = LinearAlgebra.checksquare(lu)
     Treal = real(T)
