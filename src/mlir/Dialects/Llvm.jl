@@ -1959,6 +1959,10 @@ function invoke(
     res_attrs=nothing,
     branch_weights=nothing,
     CConv=nothing,
+    memory_effects=nothing,
+    no_unwind=nothing,
+    will_return=nothing,
+    noreturn=nothing,
     default_func_attrs=nothing,
     uniform_work_group_size=nothing,
     strictfp=nothing,
@@ -1996,6 +2000,11 @@ function invoke(
     !isnothing(branch_weights) &&
         push!(attributes, NamedAttribute("branch_weights", branch_weights))
     !isnothing(CConv) && push!(attributes, NamedAttribute("CConv", CConv))
+    !isnothing(memory_effects) &&
+        push!(attributes, NamedAttribute("memory_effects", memory_effects))
+    !isnothing(no_unwind) && push!(attributes, NamedAttribute("no_unwind", no_unwind))
+    !isnothing(will_return) && push!(attributes, NamedAttribute("will_return", will_return))
+    !isnothing(noreturn) && push!(attributes, NamedAttribute("noreturn", noreturn))
     !isnothing(default_func_attrs) &&
         push!(attributes, NamedAttribute("default_func_attrs", default_func_attrs))
     !isnothing(uniform_work_group_size) && push!(
