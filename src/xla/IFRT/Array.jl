@@ -93,27 +93,28 @@ function Array(
     @assert !isempty(all_addressable_devices) "`IFRT.Array` requires atleast one \
                                                addressable device per process."
 
-    single_device_arrays = Vector{Ptr{Nothing}}(
-        undef, sum(length, addressable_shard_indices)
-    )
+    # The single-shard arrays have to stay reachable until they are assembled: each
+    # one frees its buffer when it is collected.
+    single_device_arrays = Vector{Array}(undef, sum(length, addressable_shard_indices))
     for (i, addr_shard_idxs) in enumerate(addressable_shard_indices)
         for addr_shard_idx in addr_shard_idxs
             idx = addr_shard_idx + 1
             device = all_addressable_devices[idx]
-            single_device_arrays[idx] = Array(client, host_buffers[i], device).buffer
+            single_device_arrays[idx] = Array(client, host_buffers[i], device)
         end
     end
+    single_device_buffers = Ptr{Cvoid}[array.buffer for array in single_device_arrays]
 
     array_shape = collect(Int64, reverse(array_shape))
 
-    GC.@preserve client sharding begin
+    GC.@preserve client sharding single_device_arrays begin
         buffer = MLIR.API.ifrt_client_assemble_array_from_single_shards(
             client.client,
             length(array_shape),
             array_shape,
             sharding.ptr,
-            length(single_device_arrays),
-            single_device_arrays,
+            length(single_device_buffers),
+            single_device_buffers,
             2, # kDonateInput
         )
     end
