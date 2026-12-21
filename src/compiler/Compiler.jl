@@ -348,6 +348,7 @@ Base.@nospecializeinfer function compile_mlir!(
     toolkit = XLA.CUDA_DATA_DIR[]
     cuda_sm_major = 0
     cuda_sm_minor = 0
+    llvm_opts = is_kernelad ? " llvm-opts=-instcombine-code-sinking=false" : ""
 
     if backend == "cpu" ||
         backend == "tpu" ||
@@ -371,7 +372,7 @@ Base.@nospecializeinfer function compile_mlir!(
         isempty(arch) && error("Could not determine the gfx target of the ROCm device")
         toolkit_option = isempty(XLA.ROCM_PATH[]) ? "" : " toolkit=$(XLA.ROCM_PATH[])"
 
-        jit = "convert-polygeist-to-llvm{backend=rocm preserve-xla-funcs=true},strip-gpu-info,rocdl-attach-target{arch=$(arch) O=$(cuOptLevel[])},enzymexla-gpu-module-to-binary{format=fatbin$(toolkit_option) parallel=true},lower-jit,symbol-dce"
+        jit = "convert-polygeist-to-llvm{backend=rocm preserve-xla-funcs=true},strip-gpu-info,rocdl-attach-target{arch=$(arch) O=$(cuOptLevel[])},enzymexla-gpu-module-to-binary{format=fatbin$(toolkit_option) parallel=true$(llvm_opts)},lower-jit,symbol-dce"
     else
         kern = if is_raising
             "lower-kernel{backend=cpu},symbol-dce,canonicalize"
@@ -388,7 +389,6 @@ Base.@nospecializeinfer function compile_mlir!(
         # `deduplicate-gpu-modules` merges structurally identical kernels before they are compiled to
         # binaries; the host wrappers that launch them then differ only in name, so
         # `remove-duplicate-func-def` merges those before `lower-jit` compiles each one.
-        llvm_opts = is_kernelad ? " llvm-opts=-instcombine-code-sinking=false" : ""
         jit = "strip-gpu-info,deduplicate-gpu-modules,convert-polygeist-to-llvm{backend=cuda preserve-xla-funcs=true cuda-get-kernel=$(cuda_get_kernel)},nvvm-attach-target{chip=$(cubinChip) features=$(cubinFeatures()) O=$(cuOptLevel[])},enzymexla-gpu-module-to-binary{format=$(cubinFormat[]) toolkit=$toolkit parallel=true$(llvm_opts)},remove-duplicate-func-def,lower-jit,symbol-dce"
     end
 
