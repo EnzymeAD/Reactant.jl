@@ -1,3 +1,5 @@
+using Serialization: Serialization
+
 @checked struct Operation
     ref::API.MlirOperation
 end
@@ -10,21 +12,32 @@ Base.unsafe_convert(::Core.Type{API.MlirOperation}, op::Operation) = mark_use(op
 Base.:(==)(op::Operation, other::Operation) = API.mlirOperationEqual(op, other)
 
 """
-    parse(::Type{Operation}, code; context=current_context())
+    parse(::Type{Operation}, code; context=current_context(), source="")
 
-Parses an operation from the string and transfers ownership to the caller.
+Parses a single top-level operation from the string or bytecode and transfers ownership to the caller.
+`source` is used as the file name of the parsed code.
 """
 function Base.parse(
-    ::Core.Type{Operation},
-    code;
-    verify::Bool=false,
-    context::Context=current_context(),
-    block=Block(),
-    location::Location=Location(),
+    ::Core.Type{Operation}, code; context::Context=current_context(), source::String=""
 )
-    return Operation(
-        mark_alloc(API.mlirOperationParse(context, block, code, location, verify))
-    )
+    ref = API.mlirOperationCreateParse(context, code, source)
+    mlirIsNull(ref) && error("Failed to parse MLIR operation")
+    return Operation(mark_alloc(ref))
+end
+
+function Serialization.serialize(s::Serialization.AbstractSerializer, op::Operation)
+    c_print_callback = @cfunction(print_callback, Cvoid, (API.MlirStringRef, Any))
+    io = IOBuffer()
+    API.mlirOperationWriteBytecode(op, c_print_callback, Ref(io))
+    Serialization.serialize_type(s, Operation)
+    Serialization.serialize(s, take!(io))
+    return nothing
+end
+
+function Serialization.deserialize(
+    s::Serialization.AbstractSerializer, ::Core.Type{Operation}
+)
+    return parse(Operation, Serialization.deserialize(s)::Vector{UInt8})
 end
 
 function Base.show(io::IO, operation::Operation)

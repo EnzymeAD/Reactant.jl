@@ -1,3 +1,5 @@
+using Serialization: Serialization
+
 @checked struct Module
     ref::API.MlirModule
 end
@@ -25,10 +27,25 @@ Base.unsafe_convert(::Core.Type{API.MlirModule}, module_::Module) = mark_use(mod
 """
     parse(::Type{Module}, module; context=current_context())
 
-Parses a module from the string and transfers ownership to the caller.
+Parses a module from the string or bytecode and transfers ownershipto the caller.
 """
 function Base.parse(::Core.Type{Module}, module_; context::Context=current_context())
-    return Module(API.mlirModuleCreateParse(context, module_))
+    ref = API.mlirModuleCreateParse(context, module_)
+    mlirIsNull(ref) && error("Failed to parse MLIR module")
+    return Module(ref)
+end
+
+function Serialization.serialize(s::Serialization.AbstractSerializer, mod::Module)
+    c_print_callback = @cfunction(print_callback, Cvoid, (API.MlirStringRef, Any))
+    io = IOBuffer()
+    API.mlirOperationWriteBytecode(Operation(mod), c_print_callback, Ref(io))
+    Serialization.serialize_type(s, Module)
+    Serialization.serialize(s, take!(io))
+    return nothing
+end
+
+function Serialization.deserialize(s::Serialization.AbstractSerializer, ::Core.Type{Module})
+    return parse(Module, Serialization.deserialize(s)::Vector{UInt8})
 end
 
 macro mlir_str(code)
