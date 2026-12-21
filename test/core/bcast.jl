@@ -346,3 +346,15 @@ end
     @jit setindex_const_complex!(d2)
     @test Array(d2) == ComplexF32[0 im; 1im 0]
 end
+
+@testset "ifelse broadcast with plain Bool mask (issue #3851)" begin
+    x = Reactant.to_rarray([1.0, 2.0, 3.0])
+
+    mask1 = [true, false, true]
+    @test Array(@jit(ifelse.(mask1, x, 0.0))) == ifelse.(mask1, [1.0, 2.0, 3.0], 0.0)
+    @test Array(@jit(ifelse.(mask1, x, [0.0, 0.0, 0.0]))) == ifelse.(mask1, [1.0, 2.0, 3.0], [0.0, 0.0, 0.0])
+
+    mask2 = [false, true, false]
+    @test Array(@jit(ifelse.(mask2, x, 0.0))) == ifelse.(mask2, [1.0, 2.0, 3.0], 0.0)
+    @test Array(@jit(ifelse.(mask2, x, [0.0, 0.0, 0.0]))) == ifelse.(mask2, [1.0, 2.0, 3.0], [0.0, 0.0, 0.0])
+end
