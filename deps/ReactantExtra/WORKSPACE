@@ -6,7 +6,7 @@ NSYNC_SHA256 = ""
 
 # TODO: temporarily EnzymeAD/Enzyme-JAX#4282 (raise Thomas sweeps to tridiagonal_solve) from
 # its fork; point back at EnzymeAD/Enzyme-JAX once it is merged.
-ENZYMEXLA_COMMIT = "26bdc9bec2503535fe13ef8e25e08cabfc74977a"
+ENZYMEXLA_COMMIT = "751381fa44fdb05ea1909371092ade9074d1d448"
 
 ENZYMEXLA_SHA256 = ""
 
