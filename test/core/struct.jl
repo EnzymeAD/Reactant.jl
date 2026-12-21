@@ -142,4 +142,107 @@ end
         result = @jit f_container(cr)
         @test @allowscalar(result) ≈ sum(z) + 1.0f0
     end
+
+    @testset "Base.Pairs (#3151)" begin
+        struct Carrier3151{K,X}
+            kwargs::K
+            x::X
+        end
+        carrier_empty_pairs(x) = Carrier3151(pairs(NamedTuple()), x .* 2)
+        carrier_nonempty_pairs(x) = Carrier3151(pairs((; a=x .+ 1, b=3)), x .* 2)
+        carrier_homog_pairs(x) = Carrier3151(pairs((; a=x .+ 1, b=x .* 3)), x)
+        inner_kwargs(x; kwargs...) = (x .* 2, kwargs)
+        outer_kwargs(x, y) = inner_kwargs(x; k1=x .+ 1, k2=y .+ 1)
+
+        x = Float32[1, 2, 3, 4]
+        y = Float32[1 2; 3 4]
+        z = Float64[1, 2, 3, 4]
+        xr = Reactant.to_rarray(x)
+        yr = Reactant.to_rarray(y)
+        zr = Reactant.to_rarray(z)
+
+        res1 = @jit carrier_empty_pairs(xr)
+        @test isempty(res1.kwargs)
+        @test res1.kwargs isa Base.Pairs{Symbol,Union{}}
+        @test Array(res1.x) ≈ x .* 2
+
+        res2 = @jit carrier_nonempty_pairs(xr)
+        @test res2.kwargs isa Base.Pairs{Symbol,Any}
+        @test Array(res2.kwargs[:a]) ≈ x .+ 1
+        @test res2.kwargs[:b] == 3
+        @test Array(res2.x) ≈ x .* 2
+
+        res3 = @jit carrier_homog_pairs(xr)
+        @test valtype(res3.kwargs) <: ConcreteRArray{Float32,1}
+        @test Array(res3.kwargs[:a]) ≈ x .+ 1
+        @test Array(res3.kwargs[:b]) ≈ x .* 3
+
+        # Heterogeneous-rank, heterogeneous-eltype, and traced + Vector pairs
+        res_rank = @jit(((a, b) -> pairs((; a=a .+ 1, b=b .+ 1)))(xr, yr))
+        @test valtype(res_rank) == typejoin(typeof(xr), typeof(yr))
+        @test Array(res_rank[:a]) ≈ x .+ 1
+        @test Array(res_rank[:b]) ≈ y .+ 1
+
+        res_eltype = @jit(((a, b) -> pairs((; a=a .+ 1, b=b .+ 1)))(xr, zr))
+        @test valtype(res_eltype) == typejoin(typeof(xr), typeof(zr))
+        @test Array(res_eltype[:a]) ≈ x .+ 1
+        @test Array(res_eltype[:b]) ≈ z .+ 1
+
+        plain = Float32[5, 6]
+        res_mixed = @jit((a -> pairs((; a=a .+ 1, b=plain)))(xr))
+        @test valtype(res_mixed) == DenseVector{Float32}
+        @test Array(res_mixed[:a]) ≈ x .+ 1
+        @test res_mixed[:b] == plain
+
+        # Splatted kwargs, array-backed, and tuple-backed pairs
+        kw_x, kw_p = @jit outer_kwargs(xr, yr)
+        @test Array(kw_x) ≈ x .* 2
+        @test Array(kw_p[:k1]) ≈ x .+ 1
+        @test Array(kw_p[:k2]) ≈ y .+ 1
+
+        res_arr = @jit((a -> pairs(a .+ 1))(xr))
+        @test res_arr isa Base.Pairs{Int,Float32}
+        @test Array(values(res_arr)) ≈ x .+ 1
+
+        res_tup = @jit(((a, b) -> pairs((a .+ 1, b .+ 1)))(xr, yr))
+        @test res_tup isa Base.Pairs{Int}
+        @test Array(res_tup[1]) ≈ x .+ 1
+        @test Array(res_tup[2]) ≈ y .+ 1
+
+        # Explicit wide V and abstract A field type
+        res_wide = @jit((a -> Base.Pairs{Symbol,Any}((; a=a .+ 1), (:a,)))(xr))
+        @test res_wide isa Base.Pairs{Symbol,Any}
+        @test Array(res_wide[:a]) ≈ x .+ 1
+
+        res_abs = @jit(
+            (
+                a -> Base.Pairs{Symbol,Any,Tuple{Symbol},NamedTuple{(:a,),Tuple{Any}}}(
+                    NamedTuple{(:a,),Tuple{Any}}((a .+ 1,)), (:a,)
+                )
+            )(
+                xr
+            )
+        )
+        @test res_abs isa Base.Pairs{Symbol,Any,Tuple{Symbol},NamedTuple{(:a,),Tuple{Any}}}
+        @test Array(res_abs[:a]) ≈ x .+ 1
+
+        # Input, round-trip, in-place mutation, and to_rarray with track_numbers
+        pin = pairs((; a=xr, b=3))
+        pout = @jit identity(pin)
+        @test Array(pout[:a]) ≈ x
+        @test pout[:b] == 3
+        @test Array(@jit((p -> p[:a] .+ p[:b])(pin))) ≈ x .+ 3
+
+        xm = Reactant.to_rarray(copy(x))
+        @jit((p -> (p[:a] .+= 1; nothing))(pairs((; a=xm))))
+        @test Array(xm) ≈ x .+ 1
+
+        p_idx = Reactant.to_rarray(Base.Pairs(Float32[1, 2], [1, 2]); track_numbers=true)
+        @test keytype(p_idx) === Int
+        @test valtype(p_idx) === Float32
+        p_tn = Reactant.to_rarray(pairs((; a=1.0f0, b=2)); track_numbers=Float32)
+        @test p_tn isa Base.Pairs{Symbol,Number}
+        @test p_tn[:a] isa Reactant.AbstractConcreteNumber{Float32}
+        @test p_tn[:b] === 2
+    end
 end

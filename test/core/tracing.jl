@@ -258,6 +258,56 @@ end
             Base.Pairs{Symbol,Union{}},
         ),
         (
+            Base.Pairs{Symbol,ConcreteRArray{Float64,1}},
+            Base.Pairs{Symbol,TracedRArray{Float64,1}},
+            Base.Pairs{Symbol,TracedRArray{Float64,1}},
+        ),
+        (
+            Base.Pairs{Symbol,ConcreteRArray{Float64,1},Nothing},
+            Base.Pairs{Symbol,TracedRArray{Float64,1},Nothing},
+            Base.Pairs{Symbol,TracedRArray{Float64,1},Nothing},
+        ),
+        (
+            (
+                Base.Pairs{
+                    Symbol,
+                    ConcreteRArray{Float64,1},
+                    I,
+                    @NamedTuple{a::ConcreteRArray{Float64,1}}
+                } where {I}
+            ),
+            (
+                Base.Pairs{
+                    Symbol,TracedRArray{Float64,1},I,@NamedTuple{a::TracedRArray{Float64,1}}
+                } where {I}
+            ),
+            (
+                Base.Pairs{
+                    Symbol,TracedRArray{Float64,1},I,@NamedTuple{a::TracedRArray{Float64,1}}
+                } where {I}
+            ),
+        ),
+        (
+            Base.Pairs{
+                Symbol,
+                DenseVector{Float64},
+                Nothing,
+                @NamedTuple{a::ConcreteRArray{Float64,1}, b::Vector{Float64}}
+            },
+            Base.Pairs{
+                Symbol,
+                DenseVector,
+                Nothing,
+                @NamedTuple{a::TracedRArray{Float64,1}, b::Vector{Float64}}
+            },
+            Base.Pairs{
+                Symbol,
+                DenseVector,
+                Nothing,
+                @NamedTuple{a::TracedRArray{Float64,1}, b::Vector{Float64}}
+            },
+        ),
+        (
             NTuple{nsteps,SpectralVariable3D} where {nsteps,SpectralVariable3D},
             NTuple{nsteps,SpectralVariable3D} where {nsteps,SpectralVariable3D},
             NTuple{nsteps,SpectralVariable3D} where {nsteps,SpectralVariable3D},
@@ -559,4 +609,77 @@ reflect_hasfield(x) = x .+ hasfield(KindOptions, :a)
     @test @jit(reflect_nameof(x)) ≈ [1.0 + length("KindOptions")]
     @test @jit(reflect_parentmodule(x)) ≈ [1.0 + length(string(@__MODULE__))]
     @test @jit(reflect_hasfield(x)) ≈ [2.0]
+end
+
+@testset "Base.Pairs traced_type (#3151)" begin
+    nos = Sharding.NoSharding()
+    rt = Reactant.XLA.runtime()
+    C1 = traced_type(
+        TracedRArray{Float32,1}, Val(Reactant.TracedToConcrete), Union{}, nos, rt
+    )
+    C2 = traced_type(
+        TracedRArray{Float32,2}, Val(Reactant.TracedToConcrete), Union{}, nos, rt
+    )
+
+    T_free = Base.Pairs{Symbol,V,Nothing,@NamedTuple{a::V}} where {V}
+    @test traced_type(T_free, Val(ConcreteToTraced), Union{}, nos, rt) == T_free
+
+    T_free_mixed = Base.Pairs{
+        Symbol,V,Nothing,@NamedTuple{a::V, b::ConcreteRArray{Float32,1}}
+    } where {V}
+    T_free_mixed_traced =
+        Base.Pairs{Symbol,V,Nothing,@NamedTuple{a::V, b::TracedRArray{Float32,1}}} where {V}
+    @test traced_type(T_free_mixed, Val(ConcreteToTraced), Union{}, nos, rt) ==
+        T_free_mixed_traced
+
+    T_bounded = Base.Pairs{Symbol,V,Nothing,NT} where {V,NT<:NamedTuple}
+    @test traced_type(T_bounded, Val(ConcreteToTraced), Union{}, nos, rt) == T_bounded
+
+    @test traced_type(
+        Base.Pairs{Symbol,TracedRArray{Float32,1},Nothing},
+        Val(Reactant.TracedToConcrete),
+        Union{},
+        nos,
+        rt,
+    ) == Base.Pairs{Symbol,C1,Nothing}
+
+    NT_rank = NamedTuple{(:a, :b),Tuple{C1,C2}}
+    @test traced_type(
+        Base.Pairs{
+            Symbol,
+            TracedRArray{Float32},
+            Nothing,
+            @NamedTuple{a::TracedRArray{Float32,1}, b::TracedRArray{Float32,2}}
+        },
+        Val(Reactant.TracedToConcrete),
+        Union{},
+        nos,
+        rt,
+    ) == Base.Pairs{Symbol,eltype(NT_rank),Nothing,NT_rank}
+
+    @test traced_type(
+        Base.Pairs{Int,Float32,Vector{Int},Vector{Float32}},
+        Val(ArrayToConcrete),
+        Number,
+        nos,
+        rt,
+    ) == Base.Pairs{
+        Int,
+        Float32,
+        traced_type(Vector{Int}, Val(ArrayToConcrete), Number, nos, rt),
+        traced_type(Vector{Float32}, Val(ArrayToConcrete), Number, nos, rt),
+    }
+
+    @test traced_type(
+        Base.Pairs{Int,Float32,Nothing,Vector{Float32}},
+        Val(ArrayToConcrete),
+        Number,
+        nos,
+        rt,
+    ) == Base.Pairs{
+        Int,
+        Float32,
+        Nothing,
+        traced_type(Vector{Float32}, Val(ArrayToConcrete), Number, nos, rt),
+    }
 end
