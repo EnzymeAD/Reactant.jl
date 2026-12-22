@@ -27,7 +27,8 @@ VLBISkyModels = "d6343c73-7174-4e0f-bb64-562643efbeca"
 Reactant = {path = "../.."}
 
 [compat]
-Comrade = "0.11.28"
+Comrade = "0.11.36"
+VLBIFiles = "0.5"
 VLBIImagePriors = "0.10.13"
 VLBISkyModels = "0.6.27"
 julia = "1.11"
