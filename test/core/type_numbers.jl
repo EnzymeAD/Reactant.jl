@@ -313,3 +313,143 @@ end
     @test res isa Reactant.AbstractConcreteArray{ComplexF32,1}
     @test Array(res) == ifelse.(cond, vals, Ref(im))
 end
+
+@testset "fill! on Array{TracedRNumber} and wrappers" begin
+    # Same-eltype TracedRNumber (issue #3963)
+    function fill_same(t)
+        v = Vector{typeof(t)}(undef, 3)
+        fill!(v, zero(t))
+        return v[1]
+    end
+    @test @jit(fill_same(ConcreteRNumber(1.0))) == ConcreteRNumber(0.0)
+
+    # Cross-eltype TracedRNumber promotion
+    function fill_diff(t)
+        v = Vector{Reactant.TracedRNumber{Float64}}(undef, 3)
+        fill!(v, t)
+        return (v[1], v[2], v[3])
+    end
+    @test @jit(fill_diff(ConcreteRNumber(2))) ==
+        (ConcreteRNumber(2.0), ConcreteRNumber(2.0), ConcreteRNumber(2.0))
+    @test @jit(fill_diff(ConcreteRNumber(2.5f0))) ==
+        (ConcreteRNumber(2.5), ConcreteRNumber(2.5), ConcreteRNumber(2.5))
+
+    # Untraced values, 0-D, 2-D, and empty Array{TracedRNumber}
+    function fill_untraced(t)
+        v1 = Vector{typeof(t)}(undef, 3)
+        fill!(v1, 4.0)
+        v2 = Array{typeof(t),0}(undef)
+        fill!(v2, t + 1.0)
+        v3 = Matrix{typeof(t)}(undef, 2, 2)
+        fill!(v3, t * 2.0)
+        v4 = Vector{typeof(t)}(undef, 0)
+        fill!(v4, t)
+        return (v1[1], v2[], v3[2, 2], length(v4))
+    end
+    @test @jit(fill_untraced(ConcreteRNumber(3.0))) ==
+        (ConcreteRNumber(4.0), ConcreteRNumber(4.0), ConcreteRNumber(6.0), 0)
+
+    # Abstract-eltype host Arrays accept TracedRNumber
+    for ET in (
+        Any, Number, Reactant.TracedRNumber, Union{Nothing,Reactant.TracedRNumber{Float64}}
+    )
+        function fill_abs(t)
+            v = Vector{ET}(undef, 3)
+            fill!(v, t + 1.0)
+            return (v[1], v[3])
+        end
+        @test @jit(fill_abs(ConcreteRNumber(2.0))) ==
+            (ConcreteRNumber(3.0), ConcreteRNumber(3.0))
+    end
+
+    # Concrete host Array{Float64} intentionally throws MethodError(fill!, ...)
+    function fill_concrete_fail(t)
+        v = Vector{Float64}(undef, 3)
+        fill!(v, t)
+        return v[1]
+    end
+    err = try
+        @jit fill_concrete_fail(ConcreteRNumber(1.0))
+        nothing
+    catch e
+        e
+    end
+    @test err isa MethodError && err.f === fill!
+
+    # Wrappers (view, PermutedDimsArray) over Array{TracedRNumber}
+    function fill_view_vec(t)
+        v = Vector{typeof(t)}(undef, 3)
+        fill!(v, t)
+        fill!(view(v, 1:2), zero(t))
+        return (v[1], v[2], v[3])
+    end
+    @test @jit(fill_view_vec(ConcreteRNumber(5.0))) ==
+        (ConcreteRNumber(0.0), ConcreteRNumber(0.0), ConcreteRNumber(5.0))
+
+    function fill_view_vec_untraced(t)
+        v = Vector{typeof(t)}(undef, 3)
+        fill!(v, t)
+        fill!(view(v, 1:2), 7.0)
+        return (v[1], v[2], v[3])
+    end
+    @test @jit(fill_view_vec_untraced(ConcreteRNumber(5.0))) ==
+        (ConcreteRNumber(7.0), ConcreteRNumber(7.0), ConcreteRNumber(5.0))
+
+    function fill_perm_mat(t)
+        m = Matrix{typeof(t)}(undef, 2, 2)
+        p = PermutedDimsArray(m, (2, 1))
+        fill!(p, t + 1.0)
+        return (m[1, 2], m[2, 1])
+    end
+    @test @jit(fill_perm_mat(ConcreteRNumber(3.0))) ==
+        (ConcreteRNumber(4.0), ConcreteRNumber(4.0))
+
+    # No element aliasing across @trace while loops
+    function fill_while_zero(t)
+        v = Vector{typeof(t)}(undef, 3)
+        fill!(v, zero(t))
+        i = Reactant.promote_to(Reactant.TracedRNumber{Int}, 1)
+        @trace while i <= 3
+            v[1] = v[1] + t
+            i = i + 1
+        end
+        return (v[1], v[2], v[3])
+    end
+    @test @jit(fill_while_zero(ConcreteRNumber(2.0))) ==
+        (ConcreteRNumber(6.0), ConcreteRNumber(0.0), ConcreteRNumber(0.0))
+
+    function fill_while_t(t)
+        v = Vector{typeof(t)}(undef, 3)
+        fill!(v, t)
+        i = Reactant.promote_to(Reactant.TracedRNumber{Int}, 1)
+        @trace while i <= 3
+            v[1] = v[1] + t
+            i = i + 1
+        end
+        return (v[1], v[2], v[3])
+    end
+    @test @jit(fill_while_t(ConcreteRNumber(2.0))) ==
+        (ConcreteRNumber(8.0), ConcreteRNumber(2.0), ConcreteRNumber(2.0))
+
+    function fill_while_untraced(t)
+        v = Vector{typeof(t)}(undef, 3)
+        fill!(v, 0.0)
+        i = Reactant.promote_to(Reactant.TracedRNumber{Int}, 1)
+        @trace while i <= 3
+            v[1] = v[1] + t
+            i = i + 1
+        end
+        return (v[1], v[2], v[3])
+    end
+    @test @jit(fill_while_untraced(ConcreteRNumber(2.0))) ==
+        (ConcreteRNumber(6.0), ConcreteRNumber(0.0), ConcreteRNumber(0.0))
+
+    # Reverse-mode AD through fill!(Vector{TracedRNumber}, ...)
+    function fill_sum(t)
+        v = Vector{typeof(t)}(undef, 3)
+        fill!(v, t * t)
+        return v[1] + v[2] + v[3]
+    end
+    grad = @jit Enzyme.gradient(Reverse, fill_sum, ConcreteRNumber(3.0))
+    @test only(grad) == ConcreteRNumber(18.0)
+end

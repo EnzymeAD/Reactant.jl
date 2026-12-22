@@ -314,7 +314,8 @@ end
                 collect(eachmatch(r"%collective-permute(-start)?[\.0-9]* =", hlo))
             )
 
-            expected_allgathers = size2 == sz ? 0 : length(y)
+            is_ifrt = Reactant.XLA.runtime() isa Val{:IFRT}
+            expected_allgathers = (size2 == sz || is_ifrt) ? 0 : length(y)
             expected_collectives = mr == multirotate_both ? 2 : 1
 
             # GPU will fuse together into a single async collective
@@ -336,8 +337,27 @@ end
             @test @filecheck begin
                 @check_not "all-to-all"
                 @check_not "all-reduce"
-                @check_not "copy"
                 hlo
+            end
+
+            if is_ifrt && mr == multirotate_right && size2 != sz
+                # On IFRT, output 0 (`x[1:sz]`) stays sharded with per-shard shape matching
+                # `%param`, so after SPMD it is a direct passthrough of `%param`; because
+                # the global input (`size2`) and output (`sz`) shapes differ, Reactant
+                # cannot set `tf.aliasing_output`, so XLA inserts a single `copy(%param)`.
+                @test @filecheck begin
+                    @check_not "copy("
+                    @check_not "copy-"
+                    @check "%copy{{[.0-9]*}} = {{.*}} copy(%param)"
+                    @check_not "copy("
+                    @check_not "copy-"
+                    hlo
+                end
+            else
+                @test @filecheck begin
+                    @check_not "copy"
+                    hlo
+                end
             end
 
             ry = @jit shardy_passes = :to_mhlo_shardings mr(rx, sz)

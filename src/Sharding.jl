@@ -452,6 +452,64 @@ function (sharding::NamedSharding)(client::XLA.PJRT.Client, _, S::Type, dims::Di
     return data, ShardInfo(sharding, device_to_array_slices)
 end
 
+@inline function _is_sharded_singleton_dim(pspec, dim::Integer)
+    return dim == 1 && !(length(pspec) == 1 && pspec[1] === nothing)
+end
+
+"""
+    replicate_singleton_dims(sharding, dims)
+
+Return a sharding equivalent to `sharding` with any size-1 dimensions in `dims` marked as
+replicated. Sharding a size-1 dimension across multiple devices forces zero-padding and
+empty shards on all but one rank, which introduces spurious cross-device reductions when
+the tensor is reshaped or broadcast.
+"""
+replicate_singleton_dims(sharding::AbstractSharding, _) = sharding
+function replicate_singleton_dims(sharding::NamedSharding{D}, dims) where {D}
+    dims === nothing && return sharding
+    @assert length(dims) == D
+    needs_update = any(
+        i -> _is_sharded_singleton_dim(sharding.partition_spec[i], dims[i]), 1:D
+    )
+    !needs_update && return sharding
+    new_partition_spec = [
+        if _is_sharded_singleton_dim(sharding.partition_spec[i], dims[i])
+            Union{Nothing,Symbol}[nothing]
+        else
+            copy(sharding.partition_spec[i])
+        end for i in 1:D
+    ]
+    new_subaxes = [
+        if _is_sharded_singleton_dim(sharding.partition_spec[i], dims[i])
+            Union{Nothing,Dims{2}}[nothing]
+        else
+            copy(sharding.subaxes[i])
+        end for i in 1:D
+    ]
+    new_is_closed = ntuple(Val(D)) do i
+        return if _is_sharded_singleton_dim(sharding.partition_spec[i], dims[i])
+            true
+        else
+            sharding.is_closed[i]
+        end
+    end
+    # Shardy forbids a non-negative priority on a closed empty dimension sharding.
+    new_priority = ntuple(Val(D)) do i
+        return if _is_sharded_singleton_dim(sharding.partition_spec[i], dims[i])
+            -1
+        else
+            sharding.priority[i]
+        end
+    end
+    return NamedSharding(
+        sharding.mesh,
+        new_partition_spec;
+        subaxes=new_subaxes,
+        is_closed=new_is_closed,
+        priority=new_priority,
+    )
+end
+
 function (sharding::NamedSharding)(
     client::XLA.IFRT.Client, _, x::Union{AbstractArray,Number}
 )
@@ -467,6 +525,8 @@ function (sharding::NamedSharding)(
         data = XLA.IFRT.AsyncArray(client, x, ifrt_sharding)
         return data, ShardInfo(sharding, device_to_array_slices), nothing
     end
+
+    sharding = replicate_singleton_dims(sharding, size(x))
 
     partition_sizes = ones(Int64, length(sharding.partition_spec))
     for (i, pspec) in enumerate(sharding.partition_spec)
@@ -518,6 +578,7 @@ function get_tensor_sharding_attribute(
     dialect=:auto,
     do_transpose=true,
 )
+    sharding = replicate_singleton_dims(sharding, size_arr)
     dialect == :auto && (dialect = :sdy)
     @assert dialect ∈ (:sdy, :mhlo)
 
@@ -577,6 +638,7 @@ end
 function sharding_to_array_slices(
     sharding::NamedSharding, size_x; return_updated_sharding=Val(false), client=nothing
 )
+    sharding = replicate_singleton_dims(sharding, size_x)
     hlo_sharding = convert(HloSharding, sharding)
 
     # Check if the input needs to be padded. If so this sharding is not valid and we
@@ -729,6 +791,13 @@ function NamedSharding(sharding::DimsSharding, N)
     return NamedSharding(sharding.mesh, partition_spec; is_closed, priority)
 end
 
+function replicate_singleton_dims(sharding::DimsSharding, dims)
+    dims === nothing && return sharding
+    named = NamedSharding(sharding, length(dims))
+    updated = replicate_singleton_dims(named, dims)
+    return updated === named ? sharding : updated
+end
+
 function (sharding::DimsSharding)(
     client::XLA.AbstractClient, device, x::Union{AbstractArray,Number}
 )
@@ -833,14 +902,16 @@ end
 
 HloSharding(sharding::HloSharding, size_x) = sharding
 
-HloSharding(sharding::NamedSharding, size_x) = convert(HloSharding, sharding)
+function HloSharding(sharding::NamedSharding, size_x)
+    return convert(HloSharding, replicate_singleton_dims(sharding, size_x))
+end
 
 function HloSharding(sharding::Replicated, size_x)
     return convert(HloSharding, NamedSharding(sharding, length(size_x)))
 end
 
 function HloSharding(sharding::DimsSharding, size_x)
-    return convert(HloSharding, NamedSharding(sharding, length(size_x)))
+    return HloSharding(NamedSharding(sharding, length(size_x)), size_x)
 end
 
 function Base.convert(::Type{HloSharding}, sharding::NamedSharding)
@@ -911,6 +982,7 @@ function sharding_to_array_slices(
             (tmp,);
             input_shardings=IdDict(tmp => sharding),
             return_hlo_modules=false,
+            update_non_divisible_input_output_shardings=true,
         )
 
         xla_hlo_sharding = convert(
@@ -938,7 +1010,7 @@ function HloSharding(sharding::NamedSharding, client::XLA.PJRT.Client, _, x)
     end
 
     device_to_array_slices, hlo_sharding = sharding_to_array_slices(
-        convert(HloSharding, sharding), size(x); client, return_updated_sharding=Val(true)
+        HloSharding(sharding, size(x)), size(x); client, return_updated_sharding=Val(true)
     )
 
     data = ntuple(length(hlo_sharding.mesh)) do i
@@ -954,7 +1026,7 @@ end
 
 function HloSharding(sharding::NamedSharding, client::XLA.IFRT.Client, _, x)
     device_to_array_slices, hlo_sharding = sharding_to_array_slices(
-        convert(HloSharding, sharding), size(x); client, return_updated_sharding=Val(true)
+        HloSharding(sharding, size(x)), size(x); client, return_updated_sharding=Val(true)
     )
 
     ifrt_sharding = XLA.IFRT.Sharding(
@@ -971,7 +1043,9 @@ end
 function (sharding::HloSharding)(
     client::XLA.PJRT.Client, ::Nothing, x::Union{AbstractArray,Number}
 )
-    device_to_array_slices = sharding_to_array_slices(sharding, size(x); client)
+    device_to_array_slices, sharding = sharding_to_array_slices(
+        sharding, size(x); client, return_updated_sharding=Val(true)
+    )
 
     data = ntuple(length(sharding.mesh)) do i
         XLA.PJRT.AsyncBuffer(
@@ -985,7 +1059,9 @@ function (sharding::HloSharding)(
 end
 
 function (sharding::HloSharding)(client::XLA.PJRT.Client, ::Nothing, S::Type, dims::Dims)
-    device_to_array_slices = sharding_to_array_slices(sharding, dims; client)
+    device_to_array_slices, sharding = sharding_to_array_slices(
+        sharding, dims; client, return_updated_sharding=Val(true)
+    )
 
     data = ntuple(length(sharding.mesh)) do i
         Base.similar(
@@ -1003,7 +1079,9 @@ end
 function (sharding::HloSharding)(
     client::XLA.IFRT.Client, ::Nothing, x::Union{AbstractArray,Number}
 )
-    device_to_array_slices = sharding_to_array_slices(sharding, size(x); client)
+    device_to_array_slices, sharding = sharding_to_array_slices(
+        sharding, size(x); client, return_updated_sharding=Val(true)
+    )
 
     ifrt_sharding = XLA.IFRT.Sharding(
         vec(Reactant.XLA.get_device.((client,), sharding.mesh.device_ids)),
@@ -1103,6 +1181,10 @@ end
 
 function sharding_to_array_slices(sharding::ShardInfo, size_x; kwargs...)
     return sharding_to_array_slices(sharding.sharding, size_x; kwargs...)
+end
+
+function replicate_singleton_dims(sharding::ShardInfo, dims)
+    return replicate_singleton_dims(unwrap_shardinfo(sharding), dims)
 end
 
 const NoShardInfo = ShardInfo{NoSharding,Nothing}

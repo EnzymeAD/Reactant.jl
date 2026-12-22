@@ -201,11 +201,20 @@ end
         x_ra = Reactant.to_rarray(
             x; sharding=Sharding.NamedSharding(mesh, ("data", "model"))
         )
+        @test Array(x_ra) ≈ x
         @test Array(@jit fn_test2(x_ra)) ≈ fn_test2(x)
         @test Reactant.to_number(@jit sum(x_ra)) ≈ sum(x)
 
         @test Array(@jit shardy_passes = :to_mhlo_shardings fn_test3(x_ra)) ≈ fn_test3(x)
         @test Reactant.to_number(@jit shardy_passes = :to_mhlo_shardings sum(x_ra)) ≈ sum(x)
+
+        x_nd = reshape(collect(Float32, 1:20), 4, 5)
+        x_nd_ra = Reactant.to_rarray(
+            x_nd; sharding=Sharding.NamedSharding(mesh, ("data", "model"))
+        )
+        @test Array(x_nd_ra) ≈ x_nd
+        @test Array(@jit shardy_passes = :to_mhlo_shardings x_nd_ra .+ x_nd_ra) ≈
+            x_nd .+ x_nd
     else
         @warn "Not enough addressable devices to run sharding tests"
     end
@@ -299,6 +308,28 @@ fn_sum_two(x, y) = sum(x) + sum(y)
             x; sharding=Sharding.DimsSharding(mesh12_2, (2,), (:d,))
         )
         @test @jit(fn_sum_two(x_ra12, y_ra12)) ≈ 2 * sum(x)
+    else
+        @warn "Not enough addressable devices to run sharding tests"
+    end
+end
+
+@testset "Reshards Left by Propagation" begin
+    if length(addressable_devices) ≥ 4
+        mesh = Sharding.Mesh(reshape(collect(Int64, 0:3), 2, 2), ("x", "y"))
+        x = reshape(collect(Float32, 1:64), 8, 8)
+
+        # A concatenation takes the sharding of one operand, and propagation reshards
+        # the other one to it
+        @testset "$sharding1 and $sharding2" for (sharding1, sharding2) in (
+            (("x", "y"), ("y", "x")), (("x", nothing), (nothing, "y"))
+        )
+            x_ra1 = Reactant.to_rarray(x; sharding=Sharding.NamedSharding(mesh, sharding1))
+            x_ra2 = Reactant.to_rarray(x; sharding=Sharding.NamedSharding(mesh, sharding2))
+
+            @test Array(@jit vcat(x_ra1, x_ra2)) ≈ vcat(x, x)
+            @test Array(@jit shardy_passes = :to_mhlo_shardings vcat(x_ra1, x_ra2)) ≈
+                vcat(x, x)
+        end
     else
         @warn "Not enough addressable devices to run sharding tests"
     end
@@ -401,6 +432,40 @@ end
         @test Array(@jit shardy_passes = :to_mhlo_shardings fn_test2(x_ra)) ≈ fn_test2(x)
         @test Array(@jit optimize_then_pad = false fn_test2(x_ra)) ≈ fn_test2(x)
 
+        if Reactant.XLA.runtime() isa Val{:IFRT}
+            x_nd = reshape(collect(Float32, 1:14), 2, 7)
+            x_nd_ra = Reactant.to_rarray(
+                x_nd; sharding=Sharding.NamedSharding(mesh, ("data", "model"))
+            )
+            add_self(a) = a .+ a
+
+            hlo_keep = repr(
+                @code_hlo shardy_passes = :post_sdy_propagation add_self(x_nd_ra)
+            )
+            @test @filecheck begin
+                @check_label "@main"
+                @check_same "-> (tensor<7x2xf32>"
+                @check_same "sdy.sharding = #sdy.sharding<@"
+                @check_same "[{\"model\"}, {\"data\"}]"
+                hlo_keep
+            end
+
+            hlo_trunc = repr(
+                @code_hlo shardy_passes = :post_sdy_propagation update_non_divisible_input_output_shardings =
+                    true add_self(x_nd_ra)
+            )
+            @test @filecheck begin
+                @check_label "@main"
+                @check_same "-> (tensor<7x2xf32>"
+                @check_same "sdy.sharding = #sdy.sharding<@"
+                @check_same "[{}, {\"data\"}]"
+                hlo_trunc
+            end
+
+            @test Array(@jit shardy_passes = :to_mhlo_shardings add_self(x_nd_ra)) ≈
+                add_self(x_nd)
+        end
+
         if length(Reactant.addressable_devices()) ≥ 12
             @testset "Handle Sub-Axis Info" begin
                 @test Reactant.to_rarray(
@@ -414,6 +479,80 @@ end
     else
         @warn "Not enough addressable devices to run sharding tests"
     end
+end
+
+@testset "update_non_divisible_input_output_shardings" begin
+    @test Reactant.CompileOptions().update_non_divisible_input_output_shardings === nothing
+    @test Reactant.CompileOptions(;
+        update_non_divisible_input_output_shardings=false
+    ).update_non_divisible_input_output_shardings === false
+    @test Reactant.CompileOptions(;
+        update_non_divisible_input_output_shardings=true
+    ).update_non_divisible_input_output_shardings === true
+    @test Reactant.CompileOptions(;
+        shardy_passes=Reactant.ShardyPropagationOptions()
+    ).update_non_divisible_input_output_shardings === nothing
+    @test Reactant.CompileOptions(;
+        shardy_passes=Reactant.ShardyPropagationOptions(),
+        update_non_divisible_input_output_shardings=true,
+    ).update_non_divisible_input_output_shardings === true
+    @test_throws ArgumentError Reactant.CompileOptions(;
+        shardy_passes=Reactant.ShardyPropagationOptions(),
+        update_non_divisible_input_output_shardings=false,
+    )
+
+    mlir_src = """
+    module {
+      sdy.mesh @mesh = <["x"=16, "y"=8]>
+      func.func @main(
+          %arg0: tensor<64x1928x3848xf32> {sdy.sharding = #sdy.sharding<@mesh, [{}, {"x"}, {"y"}]>})
+          -> (tensor<64x1928x3848xf32> {sdy.sharding = #sdy.sharding<@mesh, [{}, {"x"}, {"y"}]>}) {
+        %0 = stablehlo.add %arg0, %arg0 : tensor<64x1928x3848xf32>
+        return %0 : tensor<64x1928x3848xf32>
+      }
+    }
+    """
+
+    keep_ir = repr(
+        Reactant.Compiler.run_pass_pipeline_on_source(
+            mlir_src,
+            "sdy-propagation-pipeline{update-non-divisible-input-output-shardings=false}",
+        ),
+    )
+    @test @filecheck begin
+        @check_label "@main"
+        @check_same "[{}, {\"x\"}, {\"y\"}]"
+        @check_same "-> (tensor<64x1928x3848xf32> {sdy.sharding = #sdy.sharding<@mesh, [{}, {\"x\"}, {\"y\"}]>})"
+        keep_ir
+    end
+
+    default_ir = repr(
+        Reactant.Compiler.run_pass_pipeline_on_source(mlir_src, "sdy-propagation-pipeline")
+    )
+    @test @filecheck begin
+        @check_label "@main"
+        @check_same "[{}, {\"x\":(1)8}, {\"y\"}]"
+        @check_same "-> (tensor<64x1928x3848xf32> {sdy.sharding = #sdy.sharding<@mesh, [{}, {\"x\":(1)8}, {\"y\"}]>})"
+        default_ir
+    end
+
+    # Verify non-divisible slice calculation matches XLA's ceil TileShape (e.g. 5 / 4 -> 2)
+    mesh = Sharding.Mesh(reshape(collect(Int64, 0:7), 2, 4), ("data", "model"))
+    hlo_sharding =
+        convert(
+            Sharding.HloSharding, Sharding.NamedSharding(mesh, ("data", "model"))
+        ).hlo_sharding
+    slices, needs_padding = Reactant.XLA.sharding_to_concrete_array_indices(
+        hlo_sharding, (5, 5), mesh.logical_device_ids
+    )
+    @test needs_padding
+    covered = falses(5, 5)
+    for s in slices
+        @test length(s[1]) ≤ 3 && length(s[2]) ≤ 2
+        any(isempty, s) && continue
+        covered[s...] .= true
+    end
+    @test all(covered)
 end
 
 # Tests from the examples in
@@ -512,6 +651,43 @@ wrapped_add_one(w) = ShardedResultWrapper3844(w.x .+ 1)
             @test Array(b) == data
             @test typeof(a) == typeof(b)
         end
+    else
+        @warn "Not enough addressable devices to run sharding tests"
+    end
+end
+
+@testset "Sharded Base.Pairs results (#3151)" begin
+    if length(addressable_devices) ≥ 2
+        mesh = Sharding.Mesh(Reactant.devices()[1:2], (:x,))
+        sharding = Sharding.DimsSharding(mesh, (1,), (:x,))
+        data = Float32[1, 2, 3, 4]
+        xs = Reactant.to_rarray(data; sharding)
+
+        res_homog = @jit((a -> pairs((; a=a .+ 1)))(xs))
+        @test res_homog isa Base.Pairs{Symbol}
+        @test typeof(res_homog[:a]) == typeof(xs)
+        @test valtype(res_homog) == typeof(xs)
+        @test Array(res_homog[:a]) ≈ data .+ 1
+
+        res_heterog = @jit((a -> pairs((; a=a .+ 1, b=3)))(xs))
+        @test res_heterog isa Base.Pairs{Symbol,Any}
+        @test typeof(res_heterog[:a]) == typeof(xs)
+        @test Array(res_heterog[:a]) ≈ data .+ 1
+        @test res_heterog[:b] == 3
+
+        res_arr = @jit((a -> pairs(a .+ 1))(xs))
+        @test res_arr isa Base.Pairs{Int,Float32}
+        @test typeof(values(res_arr)) == typeof(xs)
+        @test Array(values(res_arr)) ≈ data .+ 1
+
+        res_wide = @jit((a -> Base.Pairs{Symbol,Any}((; a=a .+ 1), (:a,)))(xs))
+        @test res_wide isa Base.Pairs{Symbol,Any}
+        @test typeof(res_wide[:a]) == typeof(xs)
+        @test Array(res_wide[:a]) ≈ data .+ 1
+
+        xsm = Reactant.to_rarray(copy(data); sharding)
+        @jit((p -> (p[:a] .+= 1; nothing))(pairs((; a=xsm))))
+        @test Array(xsm) ≈ data .+ 1
     else
         @warn "Not enough addressable devices to run sharding tests"
     end

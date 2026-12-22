@@ -93,27 +93,28 @@ function Array(
     @assert !isempty(all_addressable_devices) "`IFRT.Array` requires atleast one \
                                                addressable device per process."
 
-    single_device_arrays = Vector{Ptr{Nothing}}(
-        undef, sum(length, addressable_shard_indices)
-    )
+    # The single-shard arrays have to stay reachable until they are assembled: each
+    # one frees its buffer when it is collected.
+    single_device_arrays = Vector{Array}(undef, sum(length, addressable_shard_indices))
     for (i, addr_shard_idxs) in enumerate(addressable_shard_indices)
         for addr_shard_idx in addr_shard_idxs
             idx = addr_shard_idx + 1
             device = all_addressable_devices[idx]
-            single_device_arrays[idx] = Array(client, host_buffers[i], device).buffer
+            single_device_arrays[idx] = Array(client, host_buffers[i], device)
         end
     end
+    single_device_buffers = Ptr{Cvoid}[array.buffer for array in single_device_arrays]
 
     array_shape = collect(Int64, reverse(array_shape))
 
-    GC.@preserve client sharding begin
+    GC.@preserve client sharding single_device_arrays begin
         buffer = MLIR.API.ifrt_client_assemble_array_from_single_shards(
             client.client,
             length(array_shape),
             array_shape,
             sharding.ptr,
-            length(single_device_arrays),
-            single_device_arrays,
+            length(single_device_buffers),
+            single_device_buffers,
             2, # kDonateInput
         )
     end
@@ -185,11 +186,10 @@ end
 function XLA.to_host(buffer::Array, data, reactant_sharding)
     reactant_sharding = Reactant.Sharding.unwrap_shardinfo(reactant_sharding)
 
-    # While some client implementations might support directly copying to host, but we
-    # avoid the complexity of supporting that for now.
-    single_device_arrays = disassemble_into_single_device_arrays(buffer, true)
-
     if reactant_sharding isa Reactant.Sharding.NoSharding
+        # While some client implementations might support directly copying to host, we
+        # avoid the complexity of supporting that for now.
+        single_device_arrays = disassemble_into_single_device_arrays(buffer, true)
         data_buffer = first(single_device_arrays)
         data_buffer_shape = reverse(size(data_buffer))
         @assert size(data) == data_buffer_shape "Expected data to be of size \
@@ -209,28 +209,47 @@ function XLA.to_host(buffer::Array, data, reactant_sharding)
     client = XLA.client(buffer)
     all_devices = XLA.get_device.((client,), reactant_sharding.mesh.device_ids)
 
-    if any(XLA.is_addressable, all_devices)
+    if all(XLA.is_addressable, all_devices)
         # Take a fast path if all devices are addressable
-        array_slices, _ = XLA.sharding_to_concrete_array_indices(
+        if data isa Base.RefValue || ndims(data) == 0
+            single_device_arrays = disassemble_into_single_device_arrays(buffer, true)
+            XLA.to_host(first(single_device_arrays), data, Reactant.Sharding.NoSharding())
+            return nothing
+        end
+
+        array_slices, needs_padding = XLA.sharding_to_concrete_array_indices(
             convert(XLA.CondensedOpSharding, hlo_sharding),
             size(data),
-            reactant_sharding.mesh.logical_device_ids,
+            0:(length(all_devices) - 1),
         )
-        array_slices = [
-            slice for
-            (device, slice) in zip(all_devices, array_slices) if XLA.is_addressable(device)
-        ]
 
-        @assert length(array_slices) == length(single_device_arrays)
+        # For non-divisible shardings (`needs_padding`), XLA SPMD produces uniformly padded
+        # `TileShape` buffers on device while IFRT's `HloSharding::Disassemble` attaches
+        # unpadded per-shard shapes, causing `PjRtBuffer::ToLiteral` to reject the shape
+        # mismatch. Fall through to `replicate_array_to_all_devices` so XLA unpads and
+        # replicates the array before copying to host.
+        if !needs_padding
+            single_device_arrays = disassemble_into_single_device_arrays(buffer, true)
+            @assert length(array_slices) == length(single_device_arrays)
 
-        for (slice, arr) in zip(array_slices, single_device_arrays)
-            data_slice = data isa Base.RefValue ? data : data[slice...]
-            XLA.to_host(arr, data_slice, Reactant.Sharding.NoSharding())
-            data isa Base.RefValue || (data[slice...] .= data_slice)
+            completed = Set{eltype(array_slices)}()
+            shard_buf = nothing
+            for (slice, arr) in zip(array_slices, single_device_arrays)
+                slice ∈ completed && continue
+                push!(completed, slice)
+                buf_shape = reverse(size(arr))
+                if shard_buf === nothing || size(shard_buf) != buf_shape
+                    shard_buf = Base.Array{eltype(data)}(undef, buf_shape...)
+                end
+                XLA.to_host(arr, shard_buf, Reactant.Sharding.NoSharding())
+                data[slice...] .= shard_buf
+            end
+            return nothing
         end
     end
 
-    # Here we need to copy data from all the processes to the host
+    # Here we need to copy data from all the processes to the host (or unpad a
+    # non-divisibly sharded array whose device shards have padded TileShape)
     arr = replicate_array_to_all_devices(
         buffer, reactant_sharding, reactant_sharding.mesh, size(data)
     )
@@ -254,7 +273,7 @@ function replicate_array_to_all_devices(array::Array, sharding, mesh, size_arr)
     is_fully_replicated(XLA.sharding(array)) && return array
 
     if sharding isa Reactant.Sharding.AbstractSharding
-        (; hlo_sharding) = Reactant.Sharding.HloSharding(sharding, size(array))
+        (; hlo_sharding) = Reactant.Sharding.HloSharding(sharding, size_arr)
         reactant_sharding = sharding
     else
         hlo_sharding = convert(XLA.HloSharding, sharding)
@@ -320,7 +339,13 @@ function replicate_array_to_all_devices(array::Array, sharding, mesh, size_arr)
         Reactant.Compiler.run_pass_pipeline!(
             mod,
             join(
-                ["sdy-propagation-pipeline", "sdy-close-shardings", "canonicalize", "cse"],
+                [
+                    "sdy-propagation-pipeline{update-non-divisible-input-output-shardings=false}",
+                    "sdy-close-shardings",
+                    "canonicalize",
+                    "cse",
+                    "xla-sdy-stablehlo-export-pipeline",
+                ],
                 ",",
             ),
         )
@@ -330,7 +355,7 @@ function replicate_array_to_all_devices(array::Array, sharding, mesh, size_arr)
             num_partitions=length(mesh.device_ids),
             mesh_ids=vec(mesh.device_ids),
             xla_executable_build_options=(;
-                use_shardy_partitioner=true, use_spmd_partitioning=true
+                use_shardy_partitioner=false, use_spmd_partitioning=true
             ),
         )
 

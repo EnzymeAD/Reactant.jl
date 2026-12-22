@@ -2207,6 +2207,17 @@ function mlirRegionEqual(region, other)
 end
 
 """
+    mlirRegionGetParentOperation(region)
+
+Returns the operation that contains this region, or a null operation if the region is detached.
+"""
+function mlirRegionGetParentOperation(region)
+    @ccall Reactant_jll.libReactantExtra.mlirRegionGetParentOperation(
+        region::MlirRegion
+    )::MlirOperation
+end
+
+"""
     mlirRegionGetFirstBlock(region)
 
 Gets the first block in the region.
@@ -13443,7 +13454,11 @@ end
 """
     mlirDynamicOpTraitAttach(dynamicOpTrait, opName, context)
 
-Attach a dynamic op trait to the given operation name. Note that the operation name must be modeled by dynamic dialect and must be registered. The ownership of the trait will be transferred to the operation name after this call.
+Attach a trait to the operation with the given fully qualified name. The operation must be registered and dynamically defined.
+
+Returns true if the trait was attached and false if a trait with the same TypeID was already attached.
+
+Takes ownership of the trait regardless of the return value.
 """
 function mlirDynamicOpTraitAttach(dynamicOpTrait, opName, context)
     @ccall Reactant_jll.libReactantExtra.mlirDynamicOpTraitAttach(
@@ -26577,6 +26592,10 @@ function ReactantRocmDeviceGetGcnArchName(buffer, size, device_id)
     @ccall Reactant_jll.libReactantExtra.ReactantRocmDeviceGetGcnArchName(
         buffer::Cstring, size::Int32, device_id::Int32
     )::Cvoid
+end
+
+function ReactantHipSetDevice(device_id)
+    @ccall Reactant_jll.libReactantExtra.ReactantHipSetDevice(device_id::Int32)::Int32
 end
 
 function deviceDescriptionToString(device)

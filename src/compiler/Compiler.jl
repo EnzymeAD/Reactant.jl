@@ -348,6 +348,7 @@ Base.@nospecializeinfer function compile_mlir!(
     toolkit = XLA.CUDA_DATA_DIR[]
     cuda_sm_major = 0
     cuda_sm_minor = 0
+    llvm_opts = is_kernelad ? " llvm-opts=-instcombine-code-sinking=false" : ""
 
     if backend == "cpu" ||
         backend == "tpu" ||
@@ -371,7 +372,7 @@ Base.@nospecializeinfer function compile_mlir!(
         isempty(arch) && error("Could not determine the gfx target of the ROCm device")
         toolkit_option = isempty(XLA.ROCM_PATH[]) ? "" : " toolkit=$(XLA.ROCM_PATH[])"
 
-        jit = "convert-polygeist-to-llvm{backend=rocm preserve-xla-funcs=true},strip-gpu-info,rocdl-attach-target{arch=$(arch) O=$(cuOptLevel[])},enzymexla-gpu-module-to-binary{format=fatbin$(toolkit_option) parallel=true},lower-jit,symbol-dce"
+        jit = "convert-polygeist-to-llvm{backend=rocm preserve-xla-funcs=true},strip-gpu-info,rocdl-attach-target{arch=$(arch) O=$(cuOptLevel[])},enzymexla-gpu-module-to-binary{format=fatbin$(toolkit_option) parallel=true$(llvm_opts)},lower-jit,symbol-dce"
     else
         kern = if is_raising
             "lower-kernel{backend=cpu},symbol-dce,canonicalize"
@@ -388,7 +389,7 @@ Base.@nospecializeinfer function compile_mlir!(
         # `deduplicate-gpu-modules` merges structurally identical kernels before they are compiled to
         # binaries; the host wrappers that launch them then differ only in name, so
         # `remove-duplicate-func-def` merges those before `lower-jit` compiles each one.
-        jit = "strip-gpu-info,deduplicate-gpu-modules,convert-polygeist-to-llvm{backend=cuda preserve-xla-funcs=true cuda-get-kernel=$(cuda_get_kernel)},nvvm-attach-target{chip=$(cubinChip) features=$(cubinFeatures()) O=$(cuOptLevel[])},enzymexla-gpu-module-to-binary{format=$(cubinFormat[]) toolkit=$toolkit parallel=true},remove-duplicate-func-def,lower-jit,symbol-dce"
+        jit = "strip-gpu-info,deduplicate-gpu-modules,convert-polygeist-to-llvm{backend=cuda preserve-xla-funcs=true cuda-get-kernel=$(cuda_get_kernel)},nvvm-attach-target{chip=$(cubinChip) features=$(cubinFeatures()) O=$(cuOptLevel[])},enzymexla-gpu-module-to-binary{format=$(cubinFormat[]) toolkit=$toolkit parallel=true$(llvm_opts)},remove-duplicate-func-def,lower-jit,symbol-dce"
     end
 
     recognize_comms = true
@@ -482,9 +483,9 @@ Base.@nospecializeinfer function compile_mlir!(
     )
 
     kernelad_gpu = backend == "cuda" || backend == "rocm"
-    kernelad_pre_enzyme_passes = "mark-func-memory-effects,canonicalize,lower-kernel-to-polygeist{gpu-wrapper=$(kernelad_gpu)},fuse-jit,symbol-dce,jit-call-to-jit-region,llvm-to-memref-access,canonicalize,convert-llvm-to-cf,canonicalize,enzyme-lift-cf-to-scf,canonicalize,func.func(canonicalize-loops{speculate_partial_if=$(compile_options.speculate_partial_ifs)}),canonicalize-scf-for,canonicalize,libdevice-funcs-raise{remove_freeze=true},canonicalize,affine-cfg,canonicalize,func.func(canonicalize-loops{speculate_partial_if=$(compile_options.speculate_partial_ifs)}),canonicalize,llvm-to-affine-access,canonicalize,delinearize-indexing,canonicalize,simplify-affine-exprs,affine-cfg,canonicalize,func.func(affine-loop-invariant-code-motion),canonicalize,sort-memory,func.func(kernelcast),canonicalize,inline{default-pipeline=canonicalize inlining-threshold=4294967295 max-iterations=4},canonicalize,cse"
+    kernelad_pre_enzyme_passes = "mark-func-memory-effects,canonicalize,lower-kernel-to-polygeist{gpu-wrapper=$(kernelad_gpu)},fuse-jit,symbol-dce,jit-call-to-jit-region,llvm-to-memref-access,canonicalize,convert-llvm-to-cf,canonicalize,enzyme-lift-cf-to-scf,canonicalize,func.func(canonicalize-loops{speculate_partial_if=$(compile_options.speculate_partial_ifs)}),canonicalize-scf-for,canonicalize,libdevice-funcs-raise{remove_freeze=true},canonicalize,affine-cfg,canonicalize,func.func(canonicalize-loops{speculate_partial_if=$(compile_options.speculate_partial_ifs)}),canonicalize,llvm-to-affine-access,canonicalize,delinearize-indexing,canonicalize,simplify-affine-exprs,affine-cfg,canonicalize,func.func(affine-loop-invariant-code-motion),canonicalize,func.func(kernelcast),canonicalize,inline{default-pipeline=canonicalize inlining-threshold=4294967295 max-iterations=4},canonicalize,cse"
     kernelad_post_enzyme_passes = if kernelad_gpu
-        "lower-affine-atomic-rmw,canonicalize,jit-region-to-jit-call,lower-affine,convert-parallel-to-gpu1{block-size=256},symbol-dce,gpu-kernel-outlining,canonicalize,symbol-dce,convert-parallel-to-gpu2,lower-aligned-affine-accesses,lower-affine,parallel-serialization,symbol-dce,canonicalize,symbol-dce,arith-raise,gpu.module(demote-gpu-index-bitwidth)"
+        "lower-affine-atomic-rmw,canonicalize,jit-region-to-jit-call,affine-parallel-reductions,lower-affine,convert-parallel-to-gpu1{block-size=256},symbol-dce,gpu-kernel-outlining,canonicalize,symbol-dce,convert-parallel-to-gpu2,lower-aligned-affine-accesses,lower-affine,parallel-serialization,symbol-dce,canonicalize,symbol-dce,arith-raise,gpu.module(demote-gpu-index-bitwidth)"
     else
         "lower-affine-atomic-rmw,canonicalize,jit-region-to-jit-call,symbol-dce,canonicalize,arith-raise"
     end
@@ -1001,6 +1002,17 @@ Base.@nospecializeinfer function compile_mlir!(
     use_shardy_partitioner = false
     result_shardings = missing
     if is_sharded && legal_to_run_shardy_passes
+        update_non_divisible =
+            compile_options.shardy_passes === :none || @something(
+                compile_options.update_non_divisible_input_output_shardings,
+                !(runtime isa Val{:IFRT}),
+            )
+        sdy_propagation_pipeline = if update_non_divisible
+            "sdy-propagation-pipeline"
+        else
+            "sdy-propagation-pipeline{update-non-divisible-input-output-shardings=false}"
+        end
+
         mod_copied = copy(mod)
 
         if compile_options.shardy_passes isa ShardyPropagationOptions
@@ -1009,7 +1021,7 @@ Base.@nospecializeinfer function compile_mlir!(
         else
             run_pass_pipeline!(
                 mod_copied,
-                join(["sdy-propagation-pipeline", "sdy-close-shardings"], ","),
+                join([sdy_propagation_pipeline, "sdy-close-shardings"], ","),
                 "sdy_prop_capture_res_shardings",
             )
         end
@@ -1035,12 +1047,11 @@ Base.@nospecializeinfer function compile_mlir!(
         if compile_options.shardy_passes === :none
             use_shardy_partitioner = true
         elseif compile_options.shardy_passes === :post_sdy_propagation
-            use_shardy_partitioner = true
             run_pass_pipeline!(
                 mod,
                 join(
                     [
-                        "sdy-propagation-pipeline",
+                        sdy_propagation_pipeline,
                         "sdy-close-shardings",
                         get_optimize_comms_passes(
                             compile_options.optimize_communications
@@ -1051,6 +1062,15 @@ Base.@nospecializeinfer function compile_mlir!(
                 ),
                 "post_sdy_propagation",
             )
+            # XLA's Shardy round trip carries shardings but not collectives, so a module
+            # whose reshards were lowered to collectives is exported to MHLO shardings.
+            if has_sdy_collectives(MLIR.IR.Operation(mod))
+                run_pass_pipeline!(
+                    mod, "xla-sdy-stablehlo-export-pipeline", "post_sdy_propagation_export"
+                )
+            else
+                use_shardy_partitioner = true
+            end
         elseif compile_options.shardy_passes isa ShardyPropagationOptions
             run_pass_pipeline!(mod, compile_options.shardy_passes)
             # sdy passes are run deep inside the XLA compiler. So the only way to respect
@@ -1074,7 +1094,7 @@ Base.@nospecializeinfer function compile_mlir!(
                 mod,
                 join(
                     [
-                        "sdy-propagation-pipeline",
+                        sdy_propagation_pipeline,
                         "sdy-close-shardings",
                         get_optimize_comms_passes(
                             compile_options.optimize_communications
@@ -1263,7 +1283,7 @@ end
 
 function __add_mhlo_attributes_and_name!(mod::MLIR.IR.Module, f; kwargs...)
     fname = string(f)
-    length(fname) > 10 && (fname = fname[1:7] * "...")
+    length(fname) > 10 && (fname = first(fname, 7) * "...")
     __add_mhlo_attributes_and_name!(mod, fname; kwargs...)
     return nothing
 end

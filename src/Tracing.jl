@@ -112,7 +112,7 @@ Base.@nospecializeinfer function traced_tuple_type_inner(
         end
         throw(AssertionError("Type $T is not concrete type or concrete tuple"))
     end
-    TT = Union{Type,Core.TypeofVararg}[]
+    TT = Union{Type,Core.TypeofVararg,TypeVar}[]
     for i in 1:length(T.parameters)
         st = traced_type_inner(
             T.parameters[i], seen, mode, track_numbers, ndevices, runtime
@@ -221,6 +221,57 @@ Base.@nospecializeinfer function traced_type_inner(
             return (dictty{KT,V2} where {KT})
         end
     end
+end
+
+Base.@nospecializeinfer function traced_type_inner(
+    @nospecialize(PT::Type{<:Base.Pairs}),
+    seen,
+    @nospecialize(mode::TraceMode),
+    @nospecialize(track_numbers::Type),
+    @nospecialize(ndevices),
+    @nospecialize(runtime),
+)
+    if PT isa UnionAll
+        if PT.var.lb === Union{} && PT.var.ub === Any
+            body = traced_type_inner(PT.body, seen, mode, track_numbers, ndevices, runtime)
+            return body === PT.body ? PT : UnionAll(PT.var, body)
+        end
+        return PT
+    end
+    K, V, I, A = PT.parameters
+    I2 = traced_type_inner(I, seen, mode, track_numbers, ndevices, runtime)
+    A2 = traced_type_inner(A, seen, mode, track_numbers, ndevices, runtime)
+    A_closed =
+        A isa Type &&
+        !Base.has_free_typevars(A) &&
+        A2 isa Type &&
+        !Base.has_free_typevars(A2)
+    I_closed =
+        I isa Type &&
+        !Base.has_free_typevars(I) &&
+        I2 isa Type &&
+        !Base.has_free_typevars(I2)
+    V2 = if A_closed && V === eltype(A)
+        eltype(A2)
+    else
+        traced_type_inner(V, seen, mode, track_numbers, ndevices, runtime)
+    end
+    K2 = if I_closed && I !== Nothing && K === eltype(I)
+        eltype(I2)
+    elseif I === Nothing &&
+        I2 === Nothing &&
+        A_closed &&
+        A !== Union{} &&
+        A2 !== Union{} &&
+        K === keytype(A)
+        keytype(A2)
+    else
+        traced_type_inner(K, seen, mode, track_numbers, ndevices, runtime)
+    end
+    if K2 === K && V2 === V && I2 === I && A2 === A
+        return PT
+    end
+    return Base.Pairs{K2,V2,I2,A2}
 end
 
 Base.@nospecializeinfer function traced_type_inner(

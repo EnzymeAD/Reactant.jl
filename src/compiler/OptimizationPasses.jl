@@ -336,6 +336,7 @@ function __get_compile_options_and_kwargs(;
     shardy_passes::Union{Symbol,ShardyPropagationOptions}=:post_sdy_propagation,
     optimize_then_pad::Bool=true,
     optimize_communications::Union{Bool,OptimizeCommunicationOptions}=true,
+    update_non_divisible_input_output_shardings::Union{Nothing,Bool}=nothing,
     assert_nonallocating::Bool=false,
     donated_args::Symbol=:auto,
     sync::Bool=false,
@@ -365,6 +366,7 @@ function __get_compile_options_and_kwargs(;
             shardy_passes,
             optimize_then_pad,
             optimize_communications,
+            update_non_divisible_input_output_shardings,
             assert_nonallocating,
             donated_args,
             sync,
@@ -440,6 +442,24 @@ function get_optimize_comms_passes(options::OptimizeCommunicationOptions)
         ],
     )
     return res
+end
+
+const SDY_COLLECTIVE_OPS = (
+    "sdy.all_gather",
+    "sdy.all_reduce",
+    "sdy.all_slice",
+    "sdy.all_to_all",
+    "sdy.collective_permute",
+    "sdy.reduce_scatter",
+)
+
+# Whether `op`, or an operation nested in it, is a Shardy collective.
+function has_sdy_collectives(op::MLIR.IR.Operation)
+    MLIR.IR.name(op) in SDY_COLLECTIVE_OPS && return true
+    for region in op, block in region, nested in block
+        has_sdy_collectives(nested) && return true
+    end
+    return false
 end
 
 function get_stablehlo_to_hlo_passes(; stablehlo_to_mhlo::Bool=true)

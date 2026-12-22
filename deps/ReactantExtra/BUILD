@@ -50,7 +50,7 @@ genrule(
         "@xla//xla/stream_executor/cuda:cuda_compute_capability.proto",
         "@xla//xla/stream_executor/gpu:blas_lt_matmul_algorithm.proto",
         "@xla//xla/stream_executor/sycl:oneapi_compute_capability.proto",
-        "@xla//xla/backends/core/autotuner:backends.proto",
+        "@xla//xla/core/autotuner:backends.proto",
         "@xla//xla/tsl/protobuf:dnn.proto",
         # Xprof protos - main files
         "@org_xprof//plugin/xprof/protobuf:op_metrics.proto",
@@ -99,7 +99,7 @@ genrule(
         mkdir -p $$STAGING/xla/stream_executor/cuda
         mkdir -p $$STAGING/xla/stream_executor/gpu
         mkdir -p $$STAGING/xla/stream_executor/sycl
-        mkdir -p $$STAGING/xla/backends/core/autotuner
+        mkdir -p $$STAGING/xla/core/autotuner
         mkdir -p $$STAGING/xla/tsl/protobuf
         mkdir -p $$STAGING/tsl/profiler/protobuf
         mkdir -p $$STAGING/google/protobuf
@@ -128,8 +128,8 @@ genrule(
                 cp $$src $$STAGING/xla/stream_executor/gpu/
             elif echo "$$src" | grep -q "xla/stream_executor/sycl/"; then
                 cp $$src $$STAGING/xla/stream_executor/sycl/
-            elif echo "$$src" | grep -q "xla/backends/core/autotuner/"; then
-                cp $$src $$STAGING/xla/backends/core/autotuner/
+            elif echo "$$src" | grep -q "xla/core/autotuner/"; then
+                cp $$src $$STAGING/xla/core/autotuner/
             elif echo "$$src" | grep -q "xla/stream_executor/"; then
                 cp $$src $$STAGING/xla/stream_executor/
             elif echo "$$src" | grep -q "xla/tsl/protobuf/"; then
@@ -261,15 +261,34 @@ cc_toolchain(
     toolchain_identifier = "ygg_host_toolchain",
 )
 
+# Distinguish the BinaryBuilder musl host/exec platform from the cross-compiled
+# target platform during Bazel 8 platform-based C++ toolchain resolution.
+constraint_setting(
+    name = "bb_role",
+    default_constraint_value = ":bb_target",
+)
+
+constraint_value(
+    name = "bb_host",
+    constraint_setting = ":bb_role",
+)
+
+constraint_value(
+    name = "bb_target",
+    constraint_setting = ":bb_role",
+)
+
 toolchain(
     name = "cc_toolchain_for_ygg_host",
     exec_compatible_with = [
         "@platforms//cpu:x86_64",
         "@platforms//os:linux",
+        ":bb_host",
     ],
     target_compatible_with = [
         "@platforms//cpu:x86_64",
         "@platforms//os:linux",
+        ":bb_host",
     ],
     toolchain = ":ygg_host_toolchain",
     toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
@@ -376,10 +395,12 @@ toolchain(
     exec_compatible_with = [
         "@platforms//cpu:x86_64",
         "@platforms//os:linux",
+        ":bb_host",
     ],
     target_compatible_with = [
         "@platforms//cpu:x86_64",
         "@platforms//os:linux",
+        ":bb_target",
     ],
     toolchain = ":ygg_x86_toolchain",
     toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
@@ -506,10 +527,12 @@ toolchain(
     exec_compatible_with = [
         "@platforms//cpu:x86_64",
         "@platforms//os:linux",
+        ":bb_host",
     ],
     target_compatible_with = [
         "@platforms//cpu:aarch64",
         "@platforms//os:linux",
+        ":bb_target",
     ],
     toolchain = ":ygg_aarch64_toolchain",
     toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
@@ -636,10 +659,12 @@ toolchain(
     exec_compatible_with = [
         "@platforms//cpu:x86_64",
         "@platforms//os:linux",
+        ":bb_host",
     ],
     target_compatible_with = [
         "@platforms//cpu:x86_64",
         "@platforms//os:macos",
+        ":bb_target",
     ],
     toolchain = ":ygg_darwin_x86_toolchain",
     toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
@@ -757,10 +782,12 @@ toolchain(
     exec_compatible_with = [
         "@platforms//cpu:x86_64",
         "@platforms//os:linux",
+        ":bb_host",
     ],
     target_compatible_with = [
         "@platforms//cpu:arm64",
         "@platforms//os:macos",
+        ":bb_target",
     ],
     toolchain = ":ygg_darwin_arm64_toolchain",
     toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
@@ -879,12 +906,65 @@ toolchain(
     exec_compatible_with = [
         "@platforms//cpu:x86_64",
         "@platforms//os:linux",
+        ":bb_host",
     ],
     target_compatible_with = [
         "@platforms//cpu:x86_64",
         "@platforms//os:windows",
+        ":bb_target",
     ],
     toolchain = ":ygg_win_x86_toolchain",
+    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+)
+
+toolchain(
+    name = "cc_toolchain_for_ygg_cuda_x86",
+    exec_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+        ":bb_host",
+    ],
+    tags = ["manual"],
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+        ":bb_target",
+    ],
+    toolchain = "@local_config_cuda//crosstool:cc-compiler-local",
+    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+)
+
+toolchain(
+    name = "cc_toolchain_for_ygg_cuda_aarch64",
+    exec_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+        ":bb_host",
+    ],
+    tags = ["manual"],
+    target_compatible_with = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:linux",
+        ":bb_target",
+    ],
+    toolchain = "@local_config_cuda//crosstool:cc-compiler-local",
+    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
+)
+
+toolchain(
+    name = "cc_toolchain_for_ygg_rocm_x86",
+    exec_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+        ":bb_host",
+    ],
+    tags = ["manual"],
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+        ":bb_target",
+    ],
+    toolchain = "@local_config_rocm//crosstool:cc-compiler-local",
     toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
 )
 
@@ -1083,10 +1163,20 @@ platform(
 )
 
 platform(
+    name = "ygg_host_linux_x86_64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+        ":bb_host",
+    ],
+)
+
+platform(
     name = "linux_x86_64",
     constraint_values = [
         "@platforms//os:linux",
         "@platforms//cpu:x86_64",
+        ":bb_target",
     ],
 )
 

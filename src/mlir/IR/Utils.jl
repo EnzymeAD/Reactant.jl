@@ -14,6 +14,7 @@ end
 # for foreign-calls. The returned value of the cconvert is rooted across
 # foreign-call.
 Base.cconvert(::Core.Type{API.MlirStringRef}, s::Union{Symbol,String}) = s
+Base.cconvert(::Core.Type{API.MlirStringRef}, s::AbstractVector{UInt8}) = s
 function Base.cconvert(::Core.Type{API.MlirStringRef}, s::AbstractString)
     return Base.cconvert(API.MlirStringRef, String(s)::String)
 end
@@ -42,33 +43,6 @@ function visit(f, op)
         end
     end
     return all_ok
-end
-
-# TODO try to fuse it with Ops.hlo_call?
-function tryinject!(sym_name, code; verify=false, mod=current_module(), location=Location())
-    fn = lookup(SymbolTable(Operation(mod)), sym_name)
-
-    if fn === nothing
-        return API.mlirOperationInject(current_context(), body(mod), code, location, verify)
-    else
-        return false
-    end
-end
-
-function inject!(sym_name, code; kwargs...)
-    success = tryinject!(sym_name, code; kwargs...)
-    @assert success "Failed injecting MLIR to top-level block"
-end
-
-function tryinjectop!(sym_name, code; mod=current_module(), location=Location())
-    fn = lookup(SymbolTable(Operation(mod)), sym_name)
-
-    if isnothing(fn)
-        top_level_block = body(mod)
-        return parse(Operation, code; block=top_level_block, location)
-    else
-        return nothing
-    end
 end
 
 # TODO potentially move to `ScopedValues.@with` if we move from task-local storage to ScopedValues
