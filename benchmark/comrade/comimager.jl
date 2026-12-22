@@ -54,7 +54,7 @@ end
 
 function build_post(::Type{T}, fov, npix, dataf) where {T}
     uvd = VLBIFiles.load(VLBIFiles.UVData, dataf)
-    dvis0 = extract_table(uvd, Visibilities(; time_average=VLBI.GapBasedScans()))
+    dvis0 = extract_table(uvd, Visibilities(; time_average=VLBIData.GapBasedScans()))
     add_fractional_noise!(dvis0, T(0.01))
 
     dvis = convert_table(T, dvis0)
