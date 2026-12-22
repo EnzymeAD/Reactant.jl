@@ -444,55 +444,7 @@ function get_optimize_comms_passes(options::OptimizeCommunicationOptions)
     return res
 end
 
-# Export Shardy shardings to StableHLO, keeping sharding constraints as
-# `stablehlo.custom_call @Sharding` rather than `mhlo.copy` (which fails
-# `HloLegalizeToStablehloPass` when PJRT C API plugins such as TPU serialize StableHLO).
-# XLA's `CollectivePattern` in `stablehlo_round_trip/export_ops.cc` still hardcodes
-# `keepHloShardingConstraints = false` for lowered Shardy collectives, so rewrite any
-# sharding-only `mhlo.copy` it emits into `@Sharding` afterward.
-const SDY_STABLEHLO_EXPORT_PIPELINE = "xla-sdy-stablehlo-export-pipeline{keep-hlo-sharding-constraints=true}"
-
-function replace_sharding_mhlo_copies!(op::MLIR.IR.Operation)
-    for region in op, block in region
-        for nested in collect(block)
-            if MLIR.IR.name(nested) == "mhlo.copy" &&
-                MLIR.IR.noperands(nested) == 1 &&
-                MLIR.IR.nresults(nested) == 1 &&
-                MLIR.IR.getattr(nested, "mhlo.sharding") !== nothing &&
-                MLIR.IR.getattr(nested, "is_cross_program_prefetch") === nothing &&
-                MLIR.IR.getattr(nested, "cross_program_prefetch_index") === nothing
-                res = MLIR.IR.result(nested, 1)
-                attrs = MLIR.IR.NamedAttribute[
-                    MLIR.IR.NamedAttribute("call_target_name", "Sharding"),
-                    (MLIR.IR.getattr(nested, i) for i in 1:MLIR.IR.nattrs(nested))...,
-                ]
-                cc = MLIR.IR.create_operation_common(
-                    "stablehlo.custom_call",
-                    MLIR.IR.location(nested);
-                    operands=[MLIR.IR.operand(nested, 1)],
-                    results=[MLIR.IR.type(res)],
-                    attributes=attrs,
-                )
-                cc_res = MLIR.IR.result(cc, 1)
-                MLIR.IR.insert_before!(block, nested, cc)
-                MLIR.API.mlirValueReplaceAllUsesOfWith(res, cc_res)
-                MLIR.API.mlirOperationDestroy(MLIR.IR.rmfromparent!(nested).ref)
-            else
-                replace_sharding_mhlo_copies!(nested)
-            end
-        end
-    end
-    return nothing
-end
-
-function export_sdy_to_stablehlo!(mod::MLIR.IR.Module, name::AbstractString)
-    run_pass_pipeline!(mod, SDY_STABLEHLO_EXPORT_PIPELINE, name)
-    replace_sharding_mhlo_copies!(MLIR.IR.Operation(mod))
-    return nothing
-end
-
-const SDY_NON_ROUNDTRIP_OPS = (
-    "sdy.reshard",
+const SDY_COLLECTIVE_OPS = (
     "sdy.all_gather",
     "sdy.all_reduce",
     "sdy.all_slice",
@@ -501,14 +453,50 @@ const SDY_NON_ROUNDTRIP_OPS = (
     "sdy.reduce_scatter",
 )
 
-# Whether `op`, or an operation nested in it, is a Shardy op that XLA's round-trip export
-# pipeline does not handle.
-function has_sdy_non_roundtrip_ops(op::MLIR.IR.Operation)
-    MLIR.IR.name(op) in SDY_NON_ROUNDTRIP_OPS && return true
+# Whether `op`, or an operation nested in it, is a Shardy collective.
+function has_sdy_collectives(op::MLIR.IR.Operation)
+    MLIR.IR.name(op) in SDY_COLLECTIVE_OPS && return true
     for region in op, block in region, nested in block
-        has_sdy_non_roundtrip_ops(nested) && return true
+        has_sdy_collectives(nested) && return true
     end
     return false
+end
+
+# Rewrites each `mhlo.copy` in `op` into the `stablehlo.custom_call @Sharding` that carries
+# its sharding in StableHLO.
+function replace_sharding_mhlo_copies!(op::MLIR.IR.Operation)
+    for region in op, block in region, nested in collect(block)
+        if MLIR.IR.name(nested) != "mhlo.copy"
+            replace_sharding_mhlo_copies!(nested)
+            continue
+        end
+        result = MLIR.IR.result(nested)
+        custom_call = MLIR.IR.create_operation_common(
+            "stablehlo.custom_call",
+            MLIR.IR.location(nested);
+            operands=[MLIR.IR.operand(nested)],
+            results=[MLIR.IR.type(result)],
+            attributes=[
+                MLIR.IR.NamedAttribute("call_target_name", "Sharding")
+                [MLIR.IR.getattr(nested, i) for i in 1:MLIR.IR.nattrs(nested)]
+            ],
+        )
+        MLIR.IR.insert_before!(block, nested, custom_call)
+        MLIR.API.mlirValueReplaceAllUsesOfWith(result, MLIR.IR.result(custom_call))
+        MLIR.IR.dispose(nested)
+    end
+    return nothing
+end
+
+# Exports the Shardy shardings of `mod` to MHLO shardings. The export pipeline carries a
+# sharding constraint, a reshard or a collective as an `mhlo.copy`, which a PJRT plugin
+# that serializes the module to StableHLO (such as TPU) fails to legalize. Its
+# `keep-hlo-sharding-constraints` option emits `@Sharding` custom calls instead, but not
+# for collectives, so every copy is rewritten here.
+function export_sdy_to_stablehlo!(mod::MLIR.IR.Module, name::AbstractString)
+    run_pass_pipeline!(mod, "xla-sdy-stablehlo-export-pipeline", name)
+    replace_sharding_mhlo_copies!(MLIR.IR.Operation(mod))
+    return nothing
 end
 
 function get_stablehlo_to_hlo_passes(; stablehlo_to_mhlo::Bool=true)

@@ -1062,9 +1062,9 @@ Base.@nospecializeinfer function compile_mlir!(
                 ),
                 "post_sdy_propagation",
             )
-            # XLA's Shardy round trip carries shardings but not reshards or collectives, so
-            # export modules that retain any to MHLO shardings as pure StableHLO.
-            if has_sdy_non_roundtrip_ops(MLIR.IR.Operation(mod))
+            # XLA's Shardy round trip carries shardings but not collectives, so a module
+            # whose reshards were lowered to collectives is exported to MHLO shardings.
+            if has_sdy_collectives(MLIR.IR.Operation(mod))
                 export_sdy_to_stablehlo!(mod, "post_sdy_propagation_export")
             else
                 use_shardy_partitioner = true
