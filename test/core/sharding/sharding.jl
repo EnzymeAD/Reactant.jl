@@ -326,6 +326,17 @@ end
             x_ra1 = Reactant.to_rarray(x; sharding=Sharding.NamedSharding(mesh, sharding1))
             x_ra2 = Reactant.to_rarray(x; sharding=Sharding.NamedSharding(mesh, sharding2))
 
+            # Exported modules must stay pure StableHLO (no `mhlo.copy`) for PJRT plugins
+            # such as TPU that serialize via `HloLegalizeToStablehloPass`.
+            hlo_default = repr(
+                @code_hlo shardy_passes = :post_sdy_propagation vcat(x_ra1, x_ra2)
+            )
+            hlo_mhlo = repr(@code_hlo shardy_passes = :to_mhlo_shardings vcat(x_ra1, x_ra2))
+            @test !occursin("mhlo.copy", hlo_default)
+            @test !occursin("mhlo.copy", hlo_mhlo)
+            @test occursin("custom_call @Sharding", hlo_default)
+            @test occursin("custom_call @Sharding", hlo_mhlo)
+
             @test Array(@jit vcat(x_ra1, x_ra2)) ≈ vcat(x, x)
             @test Array(@jit shardy_passes = :to_mhlo_shardings vcat(x_ra1, x_ra2)) ≈
                 vcat(x, x)

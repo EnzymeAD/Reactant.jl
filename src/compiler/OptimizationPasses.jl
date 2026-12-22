@@ -462,6 +462,43 @@ function has_sdy_collectives(op::MLIR.IR.Operation)
     return false
 end
 
+# Rewrites each `mhlo.copy` in `op` into the `stablehlo.custom_call @Sharding` that carries
+# its sharding in StableHLO.
+function replace_sharding_mhlo_copies!(op::MLIR.IR.Operation)
+    for region in op, block in region, nested in collect(block)
+        if MLIR.IR.name(nested) != "mhlo.copy"
+            replace_sharding_mhlo_copies!(nested)
+            continue
+        end
+        result = MLIR.IR.result(nested)
+        custom_call = MLIR.IR.create_operation_common(
+            "stablehlo.custom_call",
+            MLIR.IR.location(nested);
+            operands=[MLIR.IR.operand(nested)],
+            results=[MLIR.IR.type(result)],
+            attributes=[
+                MLIR.IR.NamedAttribute("call_target_name", "Sharding")
+                [MLIR.IR.getattr(nested, i) for i in 1:MLIR.IR.nattrs(nested)]
+            ],
+        )
+        MLIR.IR.insert_before!(block, nested, custom_call)
+        MLIR.API.mlirValueReplaceAllUsesOfWith(result, MLIR.IR.result(custom_call))
+        MLIR.IR.dispose(nested)
+    end
+    return nothing
+end
+
+# Exports the Shardy shardings of `mod` to MHLO shardings. The export pipeline carries a
+# sharding constraint, a reshard or a collective as an `mhlo.copy`, which a PJRT plugin
+# that serializes the module to StableHLO (such as TPU) fails to legalize. Its
+# `keep-hlo-sharding-constraints` option emits `@Sharding` custom calls instead, but not
+# for collectives, so every copy is rewritten here.
+function export_sdy_to_stablehlo!(mod::MLIR.IR.Module, name::AbstractString)
+    run_pass_pipeline!(mod, "xla-sdy-stablehlo-export-pipeline", name)
+    replace_sharding_mhlo_copies!(MLIR.IR.Operation(mod))
+    return nothing
+end
+
 function get_stablehlo_to_hlo_passes(; stablehlo_to_mhlo::Bool=true)
     passes = (
         "func.func(stablehlo-ext-chlo-recompose-ops)",

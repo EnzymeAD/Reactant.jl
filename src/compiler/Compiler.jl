@@ -1065,9 +1065,7 @@ Base.@nospecializeinfer function compile_mlir!(
             # XLA's Shardy round trip carries shardings but not collectives, so a module
             # whose reshards were lowered to collectives is exported to MHLO shardings.
             if has_sdy_collectives(MLIR.IR.Operation(mod))
-                run_pass_pipeline!(
-                    mod, "xla-sdy-stablehlo-export-pipeline", "post_sdy_propagation_export"
-                )
+                export_sdy_to_stablehlo!(mod, "post_sdy_propagation_export")
             else
                 use_shardy_partitioner = true
             end
@@ -1083,12 +1081,12 @@ Base.@nospecializeinfer function compile_mlir!(
                         get_optimize_comms_passes(
                             compile_options.optimize_communications
                         )...,
-                        "xla-sdy-stablehlo-export-pipeline",
                     ],
                     ",",
                 ),
                 "sdy_export",
             )
+            export_sdy_to_stablehlo!(mod, "sdy_export_stablehlo")
         elseif compile_options.shardy_passes === :to_mhlo_shardings
             run_pass_pipeline!(
                 mod,
@@ -1100,12 +1098,12 @@ Base.@nospecializeinfer function compile_mlir!(
                             compile_options.optimize_communications
                         )...,
                         "func.func(sdy-reshard-to-collectives)",
-                        "xla-sdy-stablehlo-export-pipeline",
                     ],
                     ",",
                 ),
                 "to_mhlo_shardings",
             )
+            export_sdy_to_stablehlo!(mod, "to_mhlo_shardings_export")
         end
     end
 
