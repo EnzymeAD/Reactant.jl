@@ -43,6 +43,12 @@ testsuite = find_tests(@__DIR__)
 filter_tests!(testsuite, parsed_args)
 
 delete!(testsuite, "test_helpers")
+delete!(testsuite, "autocf/programs") # programs shared by other autocf tests
+
+# Reactant.AutoCF is only available on Julia 1.11
+if !(v"1.11-" <= VERSION < v"1.12-")
+    filter!(((k, _),) -> !startswith(k, "autocf"), testsuite)
+end
 
 delete!(testsuite, "plugins/metal") # Currently completely non functional
 

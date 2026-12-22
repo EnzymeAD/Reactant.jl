@@ -438,6 +438,15 @@ end
 # Not part of the public API. Exclusively for testing purposes.
 include("TestUtils.jl")
 
+# Automatic control flow by interpreting lowered code (`AutoCF.autocf`). Experimental; it reads
+# Julia's lowered code and memory layouts, so it is only available on the Julia versions it was
+# written for.
+@static if v"1.11-" <= VERSION < v"1.12-"
+    include("autocf/AutoCF.jl")
+else
+    include("autocf/Unavailable.jl")
+end
+
 include("Precompile.jl")
 
 end # module

@@ -90,6 +90,10 @@ export default defineConfig({
           },
           { text: "Control Flow", link: "/tutorials/control-flow" },
           {
+            text: "Automatic Control Flow",
+            link: "/tutorials/automatic-control-flow",
+          },
+          {
             text: "Automatic Differentiation",
             link: "/tutorials/automatic-differentiation",
           },
@@ -185,6 +189,10 @@ export default defineConfig({
             link: "/tutorials/partial-evaluation",
           },
           { text: "Control Flow", link: "/tutorials/control-flow" },
+          {
+            text: "Automatic Control Flow",
+            link: "/tutorials/automatic-control-flow",
+          },
           {
             text: "Automatic Differentiation",
             link: "/tutorials/automatic-differentiation",
