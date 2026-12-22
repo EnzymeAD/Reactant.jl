@@ -39,7 +39,7 @@ genrule(
         "@xla//xla/service:metrics.proto",
         "@xla//xla/service:shaped_slice.proto",
         "@xla//xla/service/cpu:executable.proto",
-        "@xla//xla/service/cpu:onednn_config.proto",
+        "@xla//xla/backends/cpu/libraries/onednn:onednn_config.proto",
         "@xla//xla/backends/cpu:xnn_fusion_options.proto",
         "@xla//xla/backends/cpu:ynn_fusion_options.proto",
         "@xla//xla/backends/cpu/runtime:thunk.proto",
@@ -49,6 +49,7 @@ genrule(
         "@xla//xla/stream_executor/cuda:cublas_lt_matmul_algorithm.proto",
         "@xla//xla/stream_executor/cuda:cuda_compute_capability.proto",
         "@xla//xla/stream_executor/gpu:blas_lt_matmul_algorithm.proto",
+        "@xla//xla/stream_executor/rocm:rocm_compute_capability.proto",
         "@xla//xla/stream_executor/sycl:oneapi_compute_capability.proto",
         "@xla//xla/core/autotuner:backends.proto",
         "@xla//xla/tsl/protobuf:dnn.proto",
@@ -95,9 +96,11 @@ genrule(
         mkdir -p $$STAGING/xla/pjrt/proto
         mkdir -p $$STAGING/xla/service
         mkdir -p $$STAGING/xla/service/cpu
+        mkdir -p $$STAGING/xla/backends/cpu/libraries/onednn
         mkdir -p $$STAGING/xla/backends/cpu/runtime
         mkdir -p $$STAGING/xla/stream_executor/cuda
         mkdir -p $$STAGING/xla/stream_executor/gpu
+        mkdir -p $$STAGING/xla/stream_executor/rocm
         mkdir -p $$STAGING/xla/stream_executor/sycl
         mkdir -p $$STAGING/xla/core/autotuner
         mkdir -p $$STAGING/xla/tsl/protobuf
@@ -116,6 +119,8 @@ genrule(
                 cp $$src $$STAGING/xla/service/cpu/
             elif echo "$$src" | grep -q "xla/service/"; then
                 cp $$src $$STAGING/xla/service/
+            elif echo "$$src" | grep -q "xla/backends/cpu/libraries/onednn/"; then
+                cp $$src $$STAGING/xla/backends/cpu/libraries/onednn/
             elif echo "$$src" | grep -q "xla/backends/cpu/runtime/"; then
                 cp $$src $$STAGING/xla/backends/cpu/runtime/
             elif echo "$$src" | grep -q "xla/backends/cpu/"; then
@@ -126,6 +131,8 @@ genrule(
                 cp $$src $$STAGING/xla/stream_executor/cuda/
             elif echo "$$src" | grep -q "xla/stream_executor/gpu/"; then
                 cp $$src $$STAGING/xla/stream_executor/gpu/
+            elif echo "$$src" | grep -q "xla/stream_executor/rocm/"; then
+                cp $$src $$STAGING/xla/stream_executor/rocm/
             elif echo "$$src" | grep -q "xla/stream_executor/sycl/"; then
                 cp $$src $$STAGING/xla/stream_executor/sycl/
             elif echo "$$src" | grep -q "xla/core/autotuner/"; then
