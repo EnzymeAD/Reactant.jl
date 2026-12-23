@@ -22,6 +22,27 @@ function GPUCompiler.method_table(@nospecialize(job::NativeCompilerJob))
     return Core.Compiler.method_table(GPUCompiler.get_interpreter(job))
 end
 
+@static if isdefined(GPUCompiler, :FrozenWorld)
+    const initialization_world = GPUCompiler.FrozenWorld()
+    freeze_compiler!() = (GPUCompiler.freeze!(initialization_world); nothing)
+    function _compiler_world(fallback::UInt)
+        w = @atomic :acquire initialization_world.world
+        return (w == 0 || !GPUCompiler.compiler_frozen[]) ? fallback : w
+    end
+
+    GPUCompiler.compiler_world(@nospecialize(job::NativeCompilerJob)) = initialization_world
+else
+    const initialization_world = Threads.Atomic{UInt}(0)
+    function freeze_compiler!()
+        initialization_world[] = Base.get_world_counter()
+        return nothing
+    end
+    function _compiler_world(fallback::UInt)
+        w = initialization_world[]
+        return w == 0 ? fallback : w
+    end
+end
+
 const DEBUG_INTERP = Ref(false)
 
 const ReactantInterp = Enzyme.Compiler.Interpreter.EnzymeInterpreter{
@@ -1051,10 +1072,17 @@ function call_llvm_generator(
             LLVM.activate(ctx)
             llvm_module = nothing
             obj = try
-                # Run in the caller's world: code generation may format values of type
-                # parameters (e.g. GPUCompiler 2 mangles the signature to name relocations),
-                # whose `show` methods can come from packages loaded after Reactant.
-                llvm_module, p, gmap = Core._call_in_world_total(world, emit_native_llvm, job)
+                # Run `emit_native_llvm` in Reactant's frozen initialization world (falling
+                # back to `world` during precompilation or after `unfreeze_compiler!()`).
+                # This reuses code precompiled into Reactant's pkgimage while isolating
+                # GPUCompiler and Core.Compiler from methods added after Reactant loads.
+                # User method lookup and overlays still target `job.world == world`,
+                # `should_rewrite_call`/`should_rewrite_invoke` dispatch in `interp.world`,
+                # and `entry_name` is set explicitly above so GPUCompiler does not mangle
+                # user type parameters.
+                llvm_module, p, gmap = Core._call_in_world_total(
+                    _compiler_world(world), emit_native_llvm, job
+                )
                 for g in LLVM.globals(llvm_module)
                     haskey(LLVM.metadata(g), "julia.constgv") || continue
                     init = LLVM.initializer(g)
