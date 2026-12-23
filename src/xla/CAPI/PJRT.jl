@@ -585,7 +585,22 @@ mutable struct PJRT_DeviceDescription end
 
 mutable struct PJRT_TopologyDescription end
 
-mutable struct PJRT_Executable end
+struct PJRT_Executable_FunctionTable
+    struct_size::Csize_t
+    extension_start::Ptr{PJRT_Extension_Base}
+    instance_struct_size::Csize_t
+    inc_ref::Ptr{Cvoid}
+    dec_ref::Ptr{Cvoid}
+    get_or_create_user_data::Ptr{Cvoid}
+end
+
+struct PJRT_Executable
+    vtable::Ptr{PJRT_Executable_FunctionTable}
+end
+
+csizeof(::Type{PJRT_Executable_FunctionTable}) = Csize_t(48)
+
+csizeof(::Type{PJRT_Executable}) = Csize_t(8)
 
 mutable struct PJRT_LoadedExecutable end
 
@@ -3730,7 +3745,21 @@ end
 
 csizeof(::Type{PJRT_HloOutputCallbackInfo}) = Csize_t(32)
 
-mutable struct PJRT_MultiSlice_Config end
+struct PJRT_MultiSlice_Config_FunctionTable
+    struct_size::Csize_t
+    extension_start::Ptr{PJRT_Extension_Base}
+    instance_struct_size::Csize_t
+    inc_ref::Ptr{Cvoid}
+    dec_ref::Ptr{Cvoid}
+end
+
+struct PJRT_MultiSlice_Config
+    vtable::Ptr{PJRT_MultiSlice_Config_FunctionTable}
+end
+
+csizeof(::Type{PJRT_MultiSlice_Config_FunctionTable}) = Csize_t(40)
+
+csizeof(::Type{PJRT_MultiSlice_Config}) = Csize_t(8)
 
 struct PJRT_ExecuteOptions
     struct_size::Csize_t
@@ -12721,7 +12750,7 @@ csizeof(::Type{PJRT_Xla_Transform_Extension}) = Csize_t(56)
 
 const PJRT_API_MAJOR = 0
 
-const PJRT_API_MINOR = 120
+const PJRT_API_MINOR = 122
 
 const PJRT_API_ABI_VERSION_EXTENSION_VERSION = 1
 

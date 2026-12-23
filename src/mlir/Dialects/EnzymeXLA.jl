@@ -2206,6 +2206,34 @@ function linalg_qr(input::Value; Q::IR.Type, R::IR.Type, info::IR.Type, location
     )
 end
 
+"""
+`math_rcp_approx_ftz`
+
+Carries the semantics of `llvm.nvvm.rcp.approx.ftz.f` and
+`llvm.nvvm.rcp.approx.ftz.d`.
+"""
+function math_rcp_approx_ftz(
+    input::Value; result=nothing::Union{Nothing,IR.Type}, location=Location()
+)
+    op_ty_results = IR.Type[]
+    operands = Value[input,]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[]
+    !isnothing(result) && push!(op_ty_results, result)
+
+    return create_operation(
+        "enzymexla.math.rcp_approx_ftz",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
+        result_inference=(length(op_ty_results) == 0 ? true : false),
+    )
+end
+
 function math_relu(
     input::Value; result=nothing::Union{Nothing,IR.Type}, location=Location()
 )

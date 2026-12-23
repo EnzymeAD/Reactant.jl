@@ -23,14 +23,15 @@ export var"PrecisionConfig.Precision", ExecutionProfile, var"AxisRefProto.SubAxi
 export var"SparsityConfig.TensorSparsityConfig", ProfileGenerationStrategy, PaddingType
 export var"MeshProto.MeshAxis", var"OpSharding.ShardGroupType", CholeskyOptions
 export StatisticsViz, TriangularSolveOptions, ShuffleMode, DeviceAssignmentProto
-export ChannelHandle, CollectiveDeviceListProto, ResultAccuracy, RaggedDotDimensionNumbers
-export CubScanOptions, Window, OriginalValueElementProto, WhileLoopBackendConfig
-export var"BlockScalingConfig.TensorBlockScalingConfig", PaddingConfig
+export var"BlockScalingConfig.BlockQuantizationConfig", ChannelHandle
+export CollectiveDeviceListProto, ResultAccuracy, RaggedDotDimensionNumbers, CubScanOptions
+export Window, OriginalValueElementProto, WhileLoopBackendConfig, PaddingConfig
 export GemmPerfTableEntryValues, PrecisionConfig, AxisRefProto, SparsityConfig
-export var"OpMetadata.ProfileInfo", MeshProto, OriginalValueProto, BlockScalingConfig
-export GemmPerfTable, var"NamedShardingProto.DimensionSharding", OpMetadata
-export MeshAxesReplicaGroupListProto, NamedShardingProto, LayoutProto, LiteralProto
-export OpSharding, ProgramShapeProto, ShapeProto
+export var"OpMetadata.ProfileInfo", MeshProto
+export var"BlockScalingConfig.TensorBlockScalingConfig", OriginalValueProto, GemmPerfTable
+export var"NamedShardingProto.DimensionSharding", OpMetadata, MeshAxesReplicaGroupListProto
+export BlockScalingConfig, NamedShardingProto, LayoutProto, LiteralProto, OpSharding
+export ProgramShapeProto, ShapeProto
 abstract type var"##Abstract#LiteralProto" end
 abstract type var"##Abstract#ShapeProto" end
 abstract type var"##Abstract#OpSharding" end
@@ -1746,6 +1747,48 @@ function PB._encoded_size(x::DeviceAssignmentProto)
     return encoded_size
 end
 
+struct var"BlockScalingConfig.BlockQuantizationConfig"
+    scales_type::PrimitiveType.T
+    values_type::PrimitiveType.T
+    computation_idx::Int32
+end
+PB.default_values(::Type{var"BlockScalingConfig.BlockQuantizationConfig"}) = (;scales_type = PrimitiveType.PRIMITIVE_TYPE_INVALID, values_type = PrimitiveType.PRIMITIVE_TYPE_INVALID, computation_idx = zero(Int32))
+PB.field_numbers(::Type{var"BlockScalingConfig.BlockQuantizationConfig"}) = (;scales_type = 1, values_type = 2, computation_idx = 3)
+
+function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:var"BlockScalingConfig.BlockQuantizationConfig"}, _endpos::Int=0, _group::Bool=false)
+    scales_type = PrimitiveType.PRIMITIVE_TYPE_INVALID
+    values_type = PrimitiveType.PRIMITIVE_TYPE_INVALID
+    computation_idx = zero(Int32)
+    while !PB.message_done(d, _endpos, _group)
+        field_number, wire_type = PB.decode_tag(d)
+        if field_number == 1
+            scales_type = PB.decode(d, PrimitiveType.T)
+        elseif field_number == 2
+            values_type = PB.decode(d, PrimitiveType.T)
+        elseif field_number == 3
+            computation_idx = PB.decode(d, Int32)
+        else
+            Base.skip(d, wire_type)
+        end
+    end
+    return var"BlockScalingConfig.BlockQuantizationConfig"(scales_type, values_type, computation_idx)
+end
+
+function PB.encode(e::PB.AbstractProtoEncoder, x::var"BlockScalingConfig.BlockQuantizationConfig")
+    initpos = position(e.io)
+    x.scales_type != PrimitiveType.PRIMITIVE_TYPE_INVALID && PB.encode(e, 1, x.scales_type)
+    x.values_type != PrimitiveType.PRIMITIVE_TYPE_INVALID && PB.encode(e, 2, x.values_type)
+    x.computation_idx != zero(Int32) && PB.encode(e, 3, x.computation_idx)
+    return position(e.io) - initpos
+end
+function PB._encoded_size(x::var"BlockScalingConfig.BlockQuantizationConfig")
+    encoded_size = 0
+    x.scales_type != PrimitiveType.PRIMITIVE_TYPE_INVALID && (encoded_size += PB._encoded_size(x.scales_type, 1))
+    x.values_type != PrimitiveType.PRIMITIVE_TYPE_INVALID && (encoded_size += PB._encoded_size(x.values_type, 2))
+    x.computation_idx != zero(Int32) && (encoded_size += PB._encoded_size(x.computation_idx, 3))
+    return encoded_size
+end
+
 struct ChannelHandle
     handle::Int64
     var"#type"::var"ChannelHandle.ChannelType".T
@@ -2069,66 +2112,6 @@ function PB._encoded_size(x::WhileLoopBackendConfig)
     return encoded_size
 end
 
-struct var"BlockScalingConfig.TensorBlockScalingConfig"
-    scale_idx::Int32
-    zero_idx::Int32
-    strides::Vector{Int64}
-    steps::Vector{Int64}
-    block_sizes::Vector{Int64}
-    scale_subdimensions::Vector{var"BlockScalingConfig.ScaleSubdimensions"}
-end
-PB.default_values(::Type{var"BlockScalingConfig.TensorBlockScalingConfig"}) = (;scale_idx = zero(Int32), zero_idx = zero(Int32), strides = Vector{Int64}(), steps = Vector{Int64}(), block_sizes = Vector{Int64}(), scale_subdimensions = Vector{var"BlockScalingConfig.ScaleSubdimensions"}())
-PB.field_numbers(::Type{var"BlockScalingConfig.TensorBlockScalingConfig"}) = (;scale_idx = 1, zero_idx = 2, strides = 3, steps = 4, block_sizes = 5, scale_subdimensions = 6)
-
-function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:var"BlockScalingConfig.TensorBlockScalingConfig"}, _endpos::Int=0, _group::Bool=false)
-    scale_idx = zero(Int32)
-    zero_idx = zero(Int32)
-    strides = PB.BufferedVector{Int64}()
-    steps = PB.BufferedVector{Int64}()
-    block_sizes = PB.BufferedVector{Int64}()
-    scale_subdimensions = PB.BufferedVector{var"BlockScalingConfig.ScaleSubdimensions"}()
-    while !PB.message_done(d, _endpos, _group)
-        field_number, wire_type = PB.decode_tag(d)
-        if field_number == 1
-            scale_idx = PB.decode(d, Int32)
-        elseif field_number == 2
-            zero_idx = PB.decode(d, Int32)
-        elseif field_number == 3
-            PB.decode!(d, wire_type, strides)
-        elseif field_number == 4
-            PB.decode!(d, wire_type, steps)
-        elseif field_number == 5
-            PB.decode!(d, wire_type, block_sizes)
-        elseif field_number == 6
-            PB.decode!(d, scale_subdimensions)
-        else
-            Base.skip(d, wire_type)
-        end
-    end
-    return var"BlockScalingConfig.TensorBlockScalingConfig"(scale_idx, zero_idx, strides[], steps[], block_sizes[], scale_subdimensions[])
-end
-
-function PB.encode(e::PB.AbstractProtoEncoder, x::var"BlockScalingConfig.TensorBlockScalingConfig")
-    initpos = position(e.io)
-    x.scale_idx != zero(Int32) && PB.encode(e, 1, x.scale_idx)
-    x.zero_idx != zero(Int32) && PB.encode(e, 2, x.zero_idx)
-    !isempty(x.strides) && PB.encode(e, 3, x.strides)
-    !isempty(x.steps) && PB.encode(e, 4, x.steps)
-    !isempty(x.block_sizes) && PB.encode(e, 5, x.block_sizes)
-    !isempty(x.scale_subdimensions) && PB.encode(e, 6, x.scale_subdimensions)
-    return position(e.io) - initpos
-end
-function PB._encoded_size(x::var"BlockScalingConfig.TensorBlockScalingConfig")
-    encoded_size = 0
-    x.scale_idx != zero(Int32) && (encoded_size += PB._encoded_size(x.scale_idx, 1))
-    x.zero_idx != zero(Int32) && (encoded_size += PB._encoded_size(x.zero_idx, 2))
-    !isempty(x.strides) && (encoded_size += PB._encoded_size(x.strides, 3))
-    !isempty(x.steps) && (encoded_size += PB._encoded_size(x.steps, 4))
-    !isempty(x.block_sizes) && (encoded_size += PB._encoded_size(x.block_sizes, 5))
-    !isempty(x.scale_subdimensions) && (encoded_size += PB._encoded_size(x.scale_subdimensions, 6))
-    return encoded_size
-end
-
 struct PaddingConfig
     dimensions::Vector{var"PaddingConfig.PaddingConfigDimension"}
 end
@@ -2393,6 +2376,72 @@ function PB._encoded_size(x::MeshProto)
     return encoded_size
 end
 
+struct var"BlockScalingConfig.TensorBlockScalingConfig"
+    scale_idx::Int32
+    zero_idx::Int32
+    strides::Vector{Int64}
+    steps::Vector{Int64}
+    block_sizes::Vector{Int64}
+    scale_subdimensions::Vector{var"BlockScalingConfig.ScaleSubdimensions"}
+    quantization_config::Union{Nothing,var"BlockScalingConfig.BlockQuantizationConfig"}
+end
+PB.default_values(::Type{var"BlockScalingConfig.TensorBlockScalingConfig"}) = (;scale_idx = zero(Int32), zero_idx = zero(Int32), strides = Vector{Int64}(), steps = Vector{Int64}(), block_sizes = Vector{Int64}(), scale_subdimensions = Vector{var"BlockScalingConfig.ScaleSubdimensions"}(), quantization_config = nothing)
+PB.field_numbers(::Type{var"BlockScalingConfig.TensorBlockScalingConfig"}) = (;scale_idx = 1, zero_idx = 2, strides = 3, steps = 4, block_sizes = 5, scale_subdimensions = 6, quantization_config = 7)
+
+function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:var"BlockScalingConfig.TensorBlockScalingConfig"}, _endpos::Int=0, _group::Bool=false)
+    scale_idx = zero(Int32)
+    zero_idx = zero(Int32)
+    strides = PB.BufferedVector{Int64}()
+    steps = PB.BufferedVector{Int64}()
+    block_sizes = PB.BufferedVector{Int64}()
+    scale_subdimensions = PB.BufferedVector{var"BlockScalingConfig.ScaleSubdimensions"}()
+    quantization_config = Ref{Union{Nothing,var"BlockScalingConfig.BlockQuantizationConfig"}}(nothing)
+    while !PB.message_done(d, _endpos, _group)
+        field_number, wire_type = PB.decode_tag(d)
+        if field_number == 1
+            scale_idx = PB.decode(d, Int32)
+        elseif field_number == 2
+            zero_idx = PB.decode(d, Int32)
+        elseif field_number == 3
+            PB.decode!(d, wire_type, strides)
+        elseif field_number == 4
+            PB.decode!(d, wire_type, steps)
+        elseif field_number == 5
+            PB.decode!(d, wire_type, block_sizes)
+        elseif field_number == 6
+            PB.decode!(d, scale_subdimensions)
+        elseif field_number == 7
+            PB.decode!(d, quantization_config)
+        else
+            Base.skip(d, wire_type)
+        end
+    end
+    return var"BlockScalingConfig.TensorBlockScalingConfig"(scale_idx, zero_idx, strides[], steps[], block_sizes[], scale_subdimensions[], quantization_config[])
+end
+
+function PB.encode(e::PB.AbstractProtoEncoder, x::var"BlockScalingConfig.TensorBlockScalingConfig")
+    initpos = position(e.io)
+    x.scale_idx != zero(Int32) && PB.encode(e, 1, x.scale_idx)
+    x.zero_idx != zero(Int32) && PB.encode(e, 2, x.zero_idx)
+    !isempty(x.strides) && PB.encode(e, 3, x.strides)
+    !isempty(x.steps) && PB.encode(e, 4, x.steps)
+    !isempty(x.block_sizes) && PB.encode(e, 5, x.block_sizes)
+    !isempty(x.scale_subdimensions) && PB.encode(e, 6, x.scale_subdimensions)
+    !isnothing(x.quantization_config) && PB.encode(e, 7, x.quantization_config)
+    return position(e.io) - initpos
+end
+function PB._encoded_size(x::var"BlockScalingConfig.TensorBlockScalingConfig")
+    encoded_size = 0
+    x.scale_idx != zero(Int32) && (encoded_size += PB._encoded_size(x.scale_idx, 1))
+    x.zero_idx != zero(Int32) && (encoded_size += PB._encoded_size(x.zero_idx, 2))
+    !isempty(x.strides) && (encoded_size += PB._encoded_size(x.strides, 3))
+    !isempty(x.steps) && (encoded_size += PB._encoded_size(x.steps, 4))
+    !isempty(x.block_sizes) && (encoded_size += PB._encoded_size(x.block_sizes, 5))
+    !isempty(x.scale_subdimensions) && (encoded_size += PB._encoded_size(x.scale_subdimensions, 6))
+    !isnothing(x.quantization_config) && (encoded_size += PB._encoded_size(x.quantization_config, 7))
+    return encoded_size
+end
+
 struct OriginalValueProto
     elements::Vector{OriginalValueElementProto}
     is_synthetic_call::Bool
@@ -2432,42 +2481,6 @@ function PB._encoded_size(x::OriginalValueProto)
     !isempty(x.elements) && (encoded_size += PB._encoded_size(x.elements, 1))
     x.is_synthetic_call != false && (encoded_size += PB._encoded_size(x.is_synthetic_call, 2))
     !isempty(x.call_hierarchy) && (encoded_size += PB._encoded_size(x.call_hierarchy, 3))
-    return encoded_size
-end
-
-struct BlockScalingConfig
-    lhs::Union{Nothing,var"BlockScalingConfig.TensorBlockScalingConfig"}
-    rhs::Union{Nothing,var"BlockScalingConfig.TensorBlockScalingConfig"}
-end
-PB.default_values(::Type{BlockScalingConfig}) = (;lhs = nothing, rhs = nothing)
-PB.field_numbers(::Type{BlockScalingConfig}) = (;lhs = 1, rhs = 2)
-
-function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:BlockScalingConfig}, _endpos::Int=0, _group::Bool=false)
-    lhs = Ref{Union{Nothing,var"BlockScalingConfig.TensorBlockScalingConfig"}}(nothing)
-    rhs = Ref{Union{Nothing,var"BlockScalingConfig.TensorBlockScalingConfig"}}(nothing)
-    while !PB.message_done(d, _endpos, _group)
-        field_number, wire_type = PB.decode_tag(d)
-        if field_number == 1
-            PB.decode!(d, lhs)
-        elseif field_number == 2
-            PB.decode!(d, rhs)
-        else
-            Base.skip(d, wire_type)
-        end
-    end
-    return BlockScalingConfig(lhs[], rhs[])
-end
-
-function PB.encode(e::PB.AbstractProtoEncoder, x::BlockScalingConfig)
-    initpos = position(e.io)
-    !isnothing(x.lhs) && PB.encode(e, 1, x.lhs)
-    !isnothing(x.rhs) && PB.encode(e, 2, x.rhs)
-    return position(e.io) - initpos
-end
-function PB._encoded_size(x::BlockScalingConfig)
-    encoded_size = 0
-    !isnothing(x.lhs) && (encoded_size += PB._encoded_size(x.lhs, 1))
-    !isnothing(x.rhs) && (encoded_size += PB._encoded_size(x.rhs, 2))
     return encoded_size
 end
 
@@ -2697,6 +2710,42 @@ function PB._encoded_size(x::MeshAxesReplicaGroupListProto)
     encoded_size = 0
     !isnothing(x.mesh) && (encoded_size += PB._encoded_size(x.mesh, 1))
     !isempty(x.axes) && (encoded_size += PB._encoded_size(x.axes, 2))
+    return encoded_size
+end
+
+struct BlockScalingConfig
+    lhs::Union{Nothing,var"BlockScalingConfig.TensorBlockScalingConfig"}
+    rhs::Union{Nothing,var"BlockScalingConfig.TensorBlockScalingConfig"}
+end
+PB.default_values(::Type{BlockScalingConfig}) = (;lhs = nothing, rhs = nothing)
+PB.field_numbers(::Type{BlockScalingConfig}) = (;lhs = 1, rhs = 2)
+
+function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:BlockScalingConfig}, _endpos::Int=0, _group::Bool=false)
+    lhs = Ref{Union{Nothing,var"BlockScalingConfig.TensorBlockScalingConfig"}}(nothing)
+    rhs = Ref{Union{Nothing,var"BlockScalingConfig.TensorBlockScalingConfig"}}(nothing)
+    while !PB.message_done(d, _endpos, _group)
+        field_number, wire_type = PB.decode_tag(d)
+        if field_number == 1
+            PB.decode!(d, lhs)
+        elseif field_number == 2
+            PB.decode!(d, rhs)
+        else
+            Base.skip(d, wire_type)
+        end
+    end
+    return BlockScalingConfig(lhs[], rhs[])
+end
+
+function PB.encode(e::PB.AbstractProtoEncoder, x::BlockScalingConfig)
+    initpos = position(e.io)
+    !isnothing(x.lhs) && PB.encode(e, 1, x.lhs)
+    !isnothing(x.rhs) && PB.encode(e, 2, x.rhs)
+    return position(e.io) - initpos
+end
+function PB._encoded_size(x::BlockScalingConfig)
+    encoded_size = 0
+    !isnothing(x.lhs) && (encoded_size += PB._encoded_size(x.lhs, 1))
+    !isnothing(x.rhs) && (encoded_size += PB._encoded_size(x.rhs, 2))
     return encoded_size
 end
 
