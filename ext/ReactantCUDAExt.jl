@@ -1644,17 +1644,19 @@ Reactant.@reactant_overlay function (func::LLVMFunc{F,tt})(
         )
 
         for p in paths
+            p = p::Tuple
             if p[1] !== kernelargsym
                 continue
             end
             # we need to now compute the offset in bytes of the path
             julia_arg = allargs[p[2]]
-            src_offset = get_field_offset(typeof(julia_arg), p[3:end])
+            ptail = p[3:end]
+            src_offset = get_field_offset(typeof(julia_arg), ptail)
 
             offset = if has_cast_float_type
                 get_field_offset(
                     _bfloat16_to_ft_type(typeof(julia_arg), bfloat16_compile_type),
-                    p[3:end],
+                    ptail,
                 )
             else
                 src_offset

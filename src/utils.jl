@@ -17,7 +17,9 @@ function Base.showerror(io::IO, e::UnboundTypeParamError)
     return Enzyme.Compiler.pretty_print_mi(e.mi, io)
 end
 
-NativeCompilerJob = GPUCompiler.CompilerJob{GPUCompiler.NativeCompilerTarget,CompilerParams}
+const NativeCompilerJob = GPUCompiler.CompilerJob{
+    GPUCompiler.NativeCompilerTarget,CompilerParams
+}
 GPUCompiler.can_throw(@nospecialize(job::NativeCompilerJob)) = true
 function GPUCompiler.method_table(@nospecialize(job::NativeCompilerJob))
     return Core.Compiler.method_table(GPUCompiler.get_interpreter(job))
@@ -25,7 +27,9 @@ end
 
 const DEBUG_INTERP = Ref(false)
 
-ReactantInterp = Enzyme.Compiler.Interpreter.EnzymeInterpreter{typeof(set_reactant_abi)}
+const ReactantInterp = Enzyme.Compiler.Interpreter.EnzymeInterpreter{
+    typeof(set_reactant_abi)
+}
 
 function GPUCompiler.get_interpreter(@nospecialize(job::NativeCompilerJob))
     return if job.config.params.use_native_interp
@@ -441,11 +445,12 @@ struct InvokeSignature{S} end
 ) where {N}
     if iteratefn != typeof(Base.iterate)
         return quote
-            error("Unhandled apply_iterate with iteratefn=$iteratefn")
+            error(lazy"Unhandled apply_iterate with iteratefn=$iteratefn")
         end
     end
-    newargs = Vector{Expr}(undef, N)
-    for i in 1:N
+    n = N::Int
+    newargs = Vector{Expr}(undef, n)
+    for i in 1:n
         @inbounds newargs[i] = :(args[$i]...)
     end
     quote
@@ -486,11 +491,12 @@ function rewrite_inst(inst, ir, interp, RT)
             (inst.args[1]::Core.CodeInstance).def
         end
         sig = omi.specTypes
-        ft = sig.parameters[1]
-        argsig = sig.parameters[2:end]
+        params = (Base.unwrap_unionall(sig)::DataType).parameters::Core.SimpleVector
+        ft = params[1]
+        argsig = params[2:end]
         if ft == typeof(Core.kwcall)
-            ft = sig.parameters[3]
-            argsig = sig.parameters[4:end]
+            ft = params[3]
+            argsig = params[4:end]
         end
         argsig = Core.apply_type(Core.Tuple, argsig...)
         if Core._call_in_world_total(interp.world, should_rewrite_invoke, ft, argsig) &&
@@ -522,29 +528,29 @@ function rewrite_inst(inst, ir, interp, RT)
 
             # RT = Any
 
-            if !method.isva || !Base.isvarargtype(sig.parameters[end])
+            if !method.isva || !Base.isvarargtype(params[end])
                 sig2 = if invoke_marker === nothing
-                    Tuple{typeof(call_with_reactant),EnsureReturnType{RT0},sig.parameters...}
+                    Tuple{typeof(call_with_reactant),EnsureReturnType{RT0},params...}
                 else
                     Tuple{
                         typeof(call_with_reactant),
                         EnsureReturnType{RT0},
                         invoke_marker,
-                        sig.parameters...,
+                        params...,
                     }
                 end
             else
                 vartup = inst.args[end]
                 ns = Type[]
-                eT = sig.parameters[end].T
-                for i in 1:(length(inst.args) - 1 - (length(sig.parameters) - 1))
+                eT = params[end].T
+                for i in 1:(length(inst.args) - 1 - (length(params) - 1))
                     push!(ns, eT)
                 end
                 sig2 = if invoke_marker === nothing
                     Tuple{
                         typeof(call_with_reactant),
                         EnsureReturnType{RT0},
-                        sig.parameters[1:(end - 1)]...,
+                        params[1:(end - 1)]...,
                         ns...,
                     }
                 else
@@ -552,14 +558,14 @@ function rewrite_inst(inst, ir, interp, RT)
                         typeof(call_with_reactant),
                         EnsureReturnType{RT0},
                         invoke_marker,
-                        sig.parameters[1:(end - 1)]...,
+                        params[1:(end - 1)]...,
                         ns...,
                     }
                 end
             end
 
             all_datatype = true
-            for T in sig2.parameters
+            for T in (sig2::DataType).parameters::Core.SimpleVector
                 if !(T <: DataType)
                     all_datatype = false
                     break

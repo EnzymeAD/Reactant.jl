@@ -1128,8 +1128,9 @@ const UNRESOLVED_PATH = gensym(:unresolved_path)
 function resolve_path(concrete_args, path)
     concrete_args === nothing && return UNRESOLVED_PATH
     try
-        obj = concrete_args[path[1]]
-        for p in path[2:end]
+        ptup = path::Tuple
+        obj = concrete_args[ptup[1]]
+        for p in ptup[2:end]
             obj = traced_getfield(obj, p)
         end
         return obj
@@ -1218,6 +1219,7 @@ function codegen_unflatten!(
             )...,
         )
         for path in paths
+            path = path::Tuple
             if path[1] == resprefix
                 unflatcode = :result
                 path = path[2:end]
@@ -1334,8 +1336,10 @@ function codegen_unflatten!(
         paths = ((p for p in get_paths(result) if length(p) > 0 && (p[1] == :result))...,)
 
         for path in paths
+            path = path::Tuple
             arg = linear_args[arg_idx + 1]
-            argpath = only((p for p in get_paths(arg) if length(p) > 0 && p[1] == :args))
+            argpath =
+                only((p for p in get_paths(arg) if length(p) > 0 && p[1] == :args))::Tuple
 
             path = path[2:end]
 
@@ -1467,19 +1471,21 @@ function codegen_unflatten_aliased_args!(
         read_code = aliases_input ? pre_execution_read_code : post_execution_read_code
 
         seen_dsts = Set{Any}()
+        argpath_tail = (argpath::Tuple)[2:end]
         for path in paths
+            path = path::Tuple
             initial_path = path
+            path_tail = path[2:end]
             # We can optimize cases where we set the arg to itself
-            if path[2:end] == argpath[2:end]
+            if path_tail == argpath_tail
                 continue
             end
             # The destination position is independent of the path prefix; an `:args` and a
             # `:resargs` path can resolve to the same argument slot. Write it only once.
-            path[2:end] in seen_dsts && continue
-            push!(seen_dsts, path[2:end])
+            path_tail in seen_dsts && continue
+            push!(seen_dsts, path_tail)
             # Another path to the same object already received this value.
-            is_redundant_write!(written, concrete_args, path[2:end], (:data, pi)) &&
-                continue
+            is_redundant_write!(written, concrete_args, path_tail, (:data, pi)) && continue
 
             res = :(args[$(path[2])])
 
@@ -1488,7 +1494,7 @@ function codegen_unflatten_aliased_args!(
                 res = :(traced_getfield($res, $(Meta.quot(p))))
             end
 
-            need_to_unreshard = get(resharded_inputs, (:args, argpath[2:end]...), nothing)
+            need_to_unreshard = get(resharded_inputs, (:args, argpath_tail...), nothing)
             if need_to_unreshard !== nothing
                 # TODO(@avik-pal): I need an MWE to debug this codepath
                 error("TODO(#2234): Not yet Implemented. Open an issue on Reactant.jl.")

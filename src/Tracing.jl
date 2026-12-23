@@ -113,10 +113,9 @@ Base.@nospecializeinfer function traced_tuple_type_inner(
         throw(AssertionError("Type $T is not concrete type or concrete tuple"))
     end
     TT = Union{Type,Core.TypeofVararg,TypeVar}[]
-    for i in 1:length(T.parameters)
-        st = traced_type_inner(
-            T.parameters[i], seen, mode, track_numbers, ndevices, runtime
-        )
+    params = (T::DataType).parameters::Core.SimpleVector
+    for i in 1:length(params)
+        st = traced_type_inner(params[i], seen, mode, track_numbers, ndevices, runtime)
         push!(TT, st)
     end
     return Tuple{TT...}
@@ -770,7 +769,7 @@ Base.@nospecializeinfer function traced_type_inner(
 
     # if abstract it must be by reference
     if Base.isabstracttype(T)
-        if !(T isa UnionAll) && length(T.parameters) == 0 || T <: Type
+        if T isa DataType && length(T.parameters::Core.SimpleVector) == 0 || T <: Type
             return T
         end
         throw(TracedTypeError("Unhandled abstract type $T"))
@@ -807,8 +806,8 @@ Base.@nospecializeinfer function traced_type_inner(
     wrapped_cifrt_array = T <: AbstractArray && ancestor(T) <: ConcreteIFRTArray
     wrapped_tracedarray = T <: AbstractArray && ancestor(T) <: TracedRArray
 
-    subParms = []
-    for (i, SST) in enumerate(T.parameters)
+    subParms = Any[]
+    for (i, SST) in enumerate((T::DataType).parameters::Core.SimpleVector)
         if wrapped_cpjrt_array && i == 1 && SST isa Type && SST <: ReactantPrimitive
             TrT = traced_type_inner(
                 ConcretePJRTNumber{SST,_unwrap_val(ndevices)},
