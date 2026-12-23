@@ -31,12 +31,12 @@ inferred sharding.
 
 # Example
 ```mlir
-%1 = stablehlo.tanh(%0) {sdy.sharding = #sdy.sharding_per_value<[<@mesh, [{\"a\", \"b\", \"c\"}, {}, {\"d\"}\\]>]>} : tensor<8x8x8xf32>
-%2 = sdy.all_gather [{\"b\", \"c\"}, {}, {\"d\"}\\] %1 out_sharding=<@mesh, [{\"a\"}, {}, {}\\]> : tensor<8x8x8xf32>
+%1 = stablehlo.tanh(%0) {sdy.sharding = #sdy.sharding_per_value<[<@mesh, [{\"a\", \"b\", \"c\"}, {}, {\"d\"}]>]>} : tensor<8x8x8xf32>
+%2 = sdy.all_gather [{\"b\", \"c\"}, {}, {\"d\"}] %1 out_sharding=<@mesh, [{\"a\"}, {}, {}]> : tensor<8x8x8xf32>
 ```
 
 **Constraints:**
-- Must satisfy the constraints listed in `Sdy_CollectiveOpInterface`.
+- Must satisfy the constraints listed in `CollectiveOpInterface`.
 - Elements in `gathering_axes` must satisfy the constraints listed in
   `AxisRefListAttr`.
 - Applying `gathering_axes` to the operand sharding gets `out_sharding`.
@@ -73,12 +73,19 @@ end
 """
 `all_reduce`
 
-Reduces chunks of a tensor along axes specified in `reduction_axes`.
-The order of `reduction_axes` is not important for the result, but can
-affect the order of the corresponding replica groups.
+Reduces chunks of a tensor along axes specified in `reduction_axes` using
+`reduction_op` (`sum` by default, or `max` / `min`). The order of
+`reduction_axes` is not important for the result, but can affect the order
+of the corresponding replica groups.
+
+# Example
+```mlir
+%1 = sdy.all_reduce {\"a\", \"b\"} %0 out_sharding=<@mesh, [{}, {}]> : tensor<8x8xf32>
+%2 = sdy.all_reduce max {\"a\"} %0 out_sharding=<@mesh, [{}, {}]> : tensor<8x8xf32>
+```
 
 **Constraints:**
-- Must satisfy the constraints listed in `Sdy_CollectiveOpInterface`.
+- Must satisfy the constraints listed in `CollectiveOpInterface`.
 - `reduction_axes` must satisfy the constraints listed in `AxisRefListAttr`.
 - `reduction_axes` must be sorted w.r.t. the mesh.
 - The operand sharding and `out_sharding` must have equivalent dimension
@@ -86,8 +93,11 @@ affect the order of the corresponding replica groups.
 - `reduction_axes` must not overlap with the operand dimension sharding and
   replicated axes (it can overlap with unreduced axes).
 - `reduction_axes` must not overlap with the unreduced axes of
-  `out_sharding`. In other words, `out_sharding` must be be replicated along
+  `out_sharding`. In other words, `out_sharding` must be replicated along
   `reduction_axes` (implicitly or explicitly).
+- `out_sharding` cannot introduce new unreduced axes, any unreduced axes
+  removed between the operand and `out_sharding` must match `reduction_op`,
+  and any kept unreduced axes must preserve their reduction op.
 """
 function all_reduce(
     tensor::Value;
@@ -125,7 +135,7 @@ end
 `all_slice`
 
 Slices chunks of a tensor along axes specified in `slicing_axes`. There is
-an algebric duality between `sdy.all_slice` and `sdy.all_gather`.
+an algebraic duality between `sdy.all_slice` and `sdy.all_gather`.
 
 The `slicing_axes` is a list of lists of axes. The outer list is over the
 dimensions of the tensor. Each inner list specifies the axes along which a
@@ -140,12 +150,12 @@ inferred sharding.
 
 # Example
 ```mlir
-%1 = stablehlo.tanh(%0) {sdy.sharding = #sdy.sharding_per_value<[<@mesh, [{\"a\"}, {}, {}\\]>]>} : tensor<8x8x8xf32>
-%2 = sdy.all_slice [{\"b\", \"c\"}, {}, {\"d\"}\\] %1 out_sharding=<@mesh, [{\"a\", \"b\", \"c\"}, {}, {\"d\"}\\]> : tensor<8x8x8xf32>
+%1 = stablehlo.tanh(%0) {sdy.sharding = #sdy.sharding_per_value<[<@mesh, [{\"a\"}, {}, {}]>]>} : tensor<8x8x8xf32>
+%2 = sdy.all_slice [{\"b\", \"c\"}, {}, {\"d\"}] %1 out_sharding=<@mesh, [{\"a\", \"b\", \"c\"}, {}, {\"d\"}]> : tensor<8x8x8xf32>
 ```
 
 **Constraints:**
-- Must satisfy the constraints listed in `Sdy_CollectiveOpInterface`.
+- Must satisfy the constraints listed in `CollectiveOpInterface`.
 - Elements in `slicing_axes` must satisfy the constraints listed in
   `AxisRefListAttr`.
 - Applying `slicing_axes` to the operand sharding gets `out_sharding`.
@@ -184,7 +194,7 @@ end
 
 For each (axes, src_dim, tgt_dim) tuple in the parameter list, this
 operation slices chunks of a tensor along dimension `tgt_dim` and axes
-specified in `axes`, scatteres those chunks along the axes, and concatenates
+specified in `axes`, scatters those chunks along the axes, and concatenates
 them along dimension `src_dim`.
 
 This operation is essentially a combination of an all-gather along `src_dim`
@@ -202,12 +212,12 @@ this inferred sharding.
 
 # Example
 ```mlir
-%1 = stablehlo.tanh(%0) {sdy.sharding = #sdy.sharding_per_value<[<@mesh, [{\"a\", \"b\"}, {\"c\"}, {}, {}\\]>]>} : tensor<8x8x4x4x32>
-%2 = sdy.all_to_all [{\"b\"}: 0->2, {\"c\"}: 1->3] %1 out_sharding=<@mesh, [{\"a\"}, {}, {\"b\"}, {\"c\"}\\]> : tensor<8x8x4x4x32>
+%1 = stablehlo.tanh(%0) {sdy.sharding = #sdy.sharding_per_value<[<@mesh, [{\"a\", \"b\"}, {\"c\"}, {}, {}]>]>} : tensor<8x8x4x4xf32>
+%2 = sdy.all_to_all [{\"b\"}: 0->2, {\"c\"}: 1->3] %1 out_sharding=<@mesh, [{\"a\"}, {}, {\"b\"}, {\"c\"}]> : tensor<8x8x4x4xf32>
 ```
 
 **Constraints:**
-- Must satisfy the constraints listed in `Sdy_CollectiveOpInterface`.
+- Must satisfy the constraints listed in `CollectiveOpInterface`.
 - The parameter list must not be empty.
 - For each parameter in `params`:
   - Elements in `axes` must satisfy the constraints of `AxisRefAttr`.
@@ -266,12 +276,12 @@ that is preserved by the collective permute.
 # Example
 ```mlir
 sdy.mesh @mesh = <[\"a\"=2, \"b\"=2, \"c\"=4, \"d\"=2, \"e\"=2, \"f\"=2]>
-%1 = stablehlo.tanh(%0) {sdy.sharding = #sdy.sharding_per_value<[<@mesh, [{\"a\", \"c\"}, {\"f\"}, {\"d\", \"e\"}\\]>]>} : tensor<8x8x8xf32>
-%2 = sdy.collective_permute %1 out_sharding=<@mesh, [{\"c\":(1)2, \"b\", \"f\"}, {\"a\"}, {\"e\", \"d\"}\\]> : tensor<8x8x8xf32>
+%1 = stablehlo.tanh(%0) {sdy.sharding = #sdy.sharding_per_value<[<@mesh, [{\"a\", \"c\"}, {\"f\"}, {\"d\", \"e\"}]>]>} : tensor<8x8x8xf32>
+%2 = sdy.collective_permute %1 out_sharding=<@mesh, [{\"c\":(1)2, \"b\", \"f\"}, {\"a\"}, {\"e\", \"d\"}]> : tensor<8x8x8xf32>
 ```
 
 **Constraints:**
-- Must satisfy the constraints listed in `Sdy_CollectiveOpInterface`.
+- Must satisfy the constraints listed in `CollectiveOpInterface`.
 - If input and output sharding have different meshes, then those meshes must
   have exactly the same axes and different order of device ids.
 - For each dimension, the product of sharding axis sizes in `out_sharding`
@@ -359,7 +369,7 @@ For example:
                   })
 ```
 
-This while op has n data flow edges, the i-th data flow edges is between
+This while op has n+1 data flow edges; the i-th data flow edge is between
 sources `x_i`, `return_value_i` and targets `y_i`, `pred_arg_i`,
 `body_arg_i`.
 
@@ -385,9 +395,9 @@ and targets as results, and an identity `sdy.op_sharding_rule`. That means
 that forward propagation is from sources to targets and backwards
 propagation is from targets to sources.
 
-We don\'t allow the input of a `sdy.data_flow_edge` to be defined by an
-`SdyDialect` op, so we can assume that it\'s defined by an op that has
-unregistered `sdy.sharding` attribute.
+The input of an `sdy.data_flow_edge` cannot be defined by an `SdyDialect`
+op unless that op implements `ShardableDataFlowOpInterface` (such as
+`sdy.named_computation` or `sdy.manual_computation`).
 
 NOTE: it\'s NOT the responsibility of the `sdy.data_flow_edge` to link
 between sources and targets, it\'s simply attached to the owner of the edge.
@@ -422,12 +432,14 @@ end
 
 """
 `func_data_flow_edge`
-A data flow edge op but for func arguments or call results.
-    When its operand is a BlockArgument; it is a bridge from the caller callOp\'s
-    argument to the users of the func argument. There is one func data flow edge
-    for each func argument. When its operand is an OpResult; it is a bridge
-    from the called funcOp\'s return value to the users of the call result. There
-    is one func data flow edge for each call result.
+
+A data flow edge op for func arguments or call results.
+
+When its operand is a `BlockArgument`, it is a bridge from the caller
+`func.call` argument to the users of the func argument (one edge per
+static-shaped non-main func argument). When its operand is an `OpResult`, it
+is a bridge from the called `func.func` return value to the users of the
+call result (one edge per static-shaped call result).
 """
 function func_data_flow_edge(
     operand::Value; result=nothing::Union{Nothing,IR.Type}, location=Location()
@@ -459,18 +471,19 @@ collectives, where logical shapes match local per-device physical buffer
 shapes and collectives correspond exactly to physical cross-device
 communication.
 
-The body is local wrt the manual_axes. Propagation will occur through
-the body on any free axes - those not in the manual_axes list.
+The body is local w.r.t. the `manual_axes`. Propagation will occur through
+the body on any free axes (those not in `manual_axes`).
 
-Note that any unranked tensors are expected to have a sharding with rank 0,
-i.e. fully replicated.
+Non-shaped types use a rank-0 sharding.
 
 **Constraints:**
 - Elements in `in_shardings` and `out_shardings` must satisfy the constraints listed in `TensorShardingAttr`.
 - The number of global and local tensor inputs/outputs of the op region must match.
+- All non-empty meshes in `in_shardings` and `out_shardings` must refer to the same mesh, and `manual_axes` must refer to valid, non-overlapping, non-mergeable axes (or sub-axes) in that mesh that coexist with all axes in `in_shardings` and `out_shardings`.
+- `manual_axes` cannot overlap with `manual_axes` of an enclosing `ManualComputationOp`.
 - The manual axes must come before any free axes in each dim sharding.
-- The manual axes cannot introduce padding. Namely, the dimension size must be divisible by the corresponding manual axes size.
-- The global and local shapes of the op regions arguments/results must match.
+- The manual axes cannot introduce padding. Namely, each global dimension size must be divisible by the product of sizes of its manual axes.
+- Each local region argument/result dimension size must equal the corresponding global dimension size divided by the product of sizes of its manual axes.
 """
 function manual_computation(
     tensors::Vector{Value};
@@ -506,10 +519,8 @@ end
 """
 `mesh`
 
-Defines a new named mesh. All meshes in a module must have the same number
-of devices (except for meshes with a single device_id).
-The mesh is a `Symbol` operation that appears in the module\'s
-`SymbolTable` and can be referenced by its `name`.
+Defines a new named mesh. The mesh is a `Symbol` operation that appears in
+the module\'s `SymbolTable` and can be referenced by its `name`.
 """
 function mesh(; sym_name, mesh, location=Location())
     op_ty_results = IR.Type[]
@@ -536,15 +547,16 @@ end
 `named_computation`
 
 Groups a computation, i.e. a block of operations, and gives it a name.
-Propagation will flow in/out of the region as if everything was inlined.
+Propagation flows in and out of the region as if everything were inlined.
+Optional `in_shardings` and `out_shardings` constrain the inputs and
+results of the computation.
 
-This can be used to handle propagating through call instructions to other
-functions. Any users of Shardy should write an import/export pass that
-converts their call ops to `sdy.named_computation` ops, duplicating/copying
-the body of the called function into the body of the `named_computation`.
+Note that `sdy-propagation-pipeline` natively supports propagating through
+`func.call` ops; `sdy.named_computation` is intended for inline named
+regions or custom call-like abstractions.
 
-The type of each block arguments and returned values in the region must be
-the same as the type of the operands and results type of the op.
+The type of each block argument and returned value in the region must match
+the corresponding operand and result type of the op.
 
 # Example
 
@@ -628,17 +640,25 @@ end
 """
 `reduce_scatter`
 
-Reduces chunks of a tensor along axes specified in `reduce_scatter_axes`,
-and then scatters the result along the same axes. This operation is
-essentially a combination of an `sdy.all_reduce` followed by an
-`sdy.all_slice` along the same `reduce_scatter_axes`.
+Reduces chunks of a tensor along axes specified in `reduce_scatter_axes`
+using `reduction_op` (`sum` by default, or `max` / `min`), and then scatters
+the result along the same axes. This operation is essentially a combination
+of an `sdy.all_reduce` followed by an `sdy.all_slice` along the same
+`reduce_scatter_axes`.
+
+# Example
+```mlir
+%1 = sdy.reduce_scatter [{\"a\"}, {}] %0 out_sharding=<@mesh, [{\"a\"}, {}]> : tensor<8x8xf32>
+%2 = sdy.reduce_scatter max [{\"a\"}, {}] %0 out_sharding=<@mesh, [{\"a\"}, {}]> : tensor<8x8xf32>
+```
 
 **Constraints:**
-- Must satisfy the constraints listed in `Sdy_CollectiveOpInterface`.
+- Must satisfy the constraints listed in `CollectiveOpInterface`.
 - Elements in `reduce_scatter_axes` must satisfy the constraints listed in
   `AxisRefListAttr`.
 - Applying `reduce_scatter_axes` to the operand sharding gets
-  `out_sharding`.
+  `out_sharding` (including consistent unreduced axes and `reduction_op`
+  transitions).
 """
 function reduce_scatter(
     tensor::Value;
@@ -683,12 +703,12 @@ all-reduce(replicated-to-unreduced(x, axes), axes) = x
 
 # Example
 ```mlir
-%1 = stablehlo.tanh(%0) {sdy.sharding = #sdy.sharding_per_value<[<@mesh, [{\"b\"}, {}, {}\\], replicated={\"c\", \"d\"}, unreduced={\"e\"}>]>} : tensor<8x8x8xf32>
-%2 = sdy.replicated_to_unreduced {\"a\", \"c\", \"f\"} %1 out_sharding=<@mesh, [{\"b\"}, {}, {}\\], replicated={\"d\"}, unreduced={\"a\", \"c\", \"e\", \"f\"}> : tensor<8x8x8xf32>
+%1 = stablehlo.tanh(%0) {sdy.sharding = #sdy.sharding_per_value<[<@mesh, [{\"b\"}, {}, {}], replicated={\"c\", \"d\"}, unreduced={\"e\"}>]>} : tensor<8x8x8xf32>
+%2 = sdy.replicated_to_unreduced {\"a\", \"c\", \"f\"} %1 out_sharding=<@mesh, [{\"b\"}, {}, {}], replicated={\"d\"}, unreduced={\"a\", \"c\", \"e\", \"f\"}> : tensor<8x8x8xf32>
 ```
 
 **Constraints:**
-- Must satisfy the constraints listed in `Sdy_CollectiveOpInterface`.
+- Must satisfy the constraints listed in `CollectiveOpInterface`.
 - `axes` must satisfy the constraints listed in `AxisRefListAttr`.
 - `axes` must be sorted w.r.t. the mesh.
 - `axes` are not empty.
@@ -761,6 +781,14 @@ function reshard(
     )
 end
 
+"""
+`return_`
+
+The `sdy.return` operation terminates the regions attached to `sdy`
+region-based ops and any other Shardy region-based ops. It is variadic and
+takes a list of values of any type, so it can be reused at various levels
+of the Shardy IR stack.
+"""
 function return_(results::Vector{Value}; location=Location())
     op_ty_results = IR.Type[]
     operands = Value[results...,]
@@ -791,12 +819,12 @@ all-gather, sharded-to-unreduced, all-reduce are applied on the same axes.
 
 # Example
 ```mlir
-%1 = stablehlo.tanh(%0) {sdy.sharding = #sdy.sharding_per_value<[<@mesh, [{\"a\", \"b\", \"c\"}, {}, {\"d\"}\\], unreduced={\"e\"}>]>} : tensor<8x8x8xf32>
-%2 = sdy.sharded_to_unreduced [{\"b\", \"c\"}, {}, {\"d\"}\\] %1 out_sharding=<@mesh, [{\"a\"}, {}, {}\\], unreduced={\"b\", \"c\", \"d\", \"e\"}> : tensor<8x8x8xf32>
+%1 = stablehlo.tanh(%0) {sdy.sharding = #sdy.sharding_per_value<[<@mesh, [{\"a\", \"b\", \"c\"}, {}, {\"d\"}], unreduced={\"e\"}>]>} : tensor<8x8x8xf32>
+%2 = sdy.sharded_to_unreduced [{\"b\", \"c\"}, {}, {\"d\"}] %1 out_sharding=<@mesh, [{\"a\"}, {}, {}], unreduced={\"b\", \"c\", \"d\", \"e\"}> : tensor<8x8x8xf32>
 ```
 
 **Constraints:**
-- Must satisfy the constraints listed in `Sdy_CollectiveOpInterface`.
+- Must satisfy the constraints listed in `CollectiveOpInterface`.
 - Elements in `axes` must satisfy the constraints listed in `AxisRefListAttr`.
 - Applying `axes` to the operand sharding gets `out_sharding`.
 """
@@ -835,7 +863,7 @@ Attaches a sharding to an intermediate tensor (e.g. the result of a matmul)
 to indicate that this is how that tensor, or a subset of its uses, should be
 sharded.
 
-If the sharding has open dimensions and unconstraint axes, it means the
+If the sharding has open dimensions and unconstrained axes, it means the
 tensor can be further sharded along the open dimensions.
 
 This op can either:
@@ -871,13 +899,12 @@ end
 """
 `sharding_group`
 
-This op provides an interface to assign tensors to sharding groups (
-groups of tensors that will be enforced to have identical shardings).
-During propagation, as soon as one group element is sharded, all other
-members will be sharded in exactly the same way. This operation takes the
-argument group ID and returns no result, but instead modifies the internal
-sharding group representation to add the input tensor to the group with the
-given ID.
+This op provides an interface to assign tensors to sharding groups (groups
+of tensors that will be enforced to have identical shardings). During
+propagation, as soon as one group element is sharded, all other members will
+be sharded in exactly the same way. This operation takes the argument group
+ID and returns no result, but instead modifies the internal sharding group
+representation to add the input tensor to the group with the given ID.
 """
 function sharding_group(input::Value; group_id, location=Location())
     op_ty_results = IR.Type[]

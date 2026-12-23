@@ -2,40 +2,10 @@ import ProtoBuf as PB
 using ProtoBuf: OneOf
 using ProtoBuf.EnumX: @enumx
 
-export RocmComputeCapabilityProto, var"ExecutionUnitDescriptionProto.RateInfoProto"
-export DeviceInterconnectInfoProto, RuntimeVersionProto, GpuComputeCapabilityProto
-export ExecutionUnitDescriptionProto, GpuDeviceInfoProto, GpuTargetConfigProto
+export var"ExecutionUnitDescriptionProto.RateInfoProto", DeviceInterconnectInfoProto
+export RuntimeVersionProto, ExecutionUnitDescriptionProto, GpuDeviceInfoProto
+export GpuTargetConfigProto
 
-
-struct RocmComputeCapabilityProto
-    gcn_arch_name::String
-end
-PB.default_values(::Type{RocmComputeCapabilityProto}) = (;gcn_arch_name = "")
-PB.field_numbers(::Type{RocmComputeCapabilityProto}) = (;gcn_arch_name = 1)
-
-function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:RocmComputeCapabilityProto}, _endpos::Int=0, _group::Bool=false)
-    gcn_arch_name = ""
-    while !PB.message_done(d, _endpos, _group)
-        field_number, wire_type = PB.decode_tag(d)
-        if field_number == 1
-            gcn_arch_name = PB.decode(d, String)
-        else
-            Base.skip(d, wire_type)
-        end
-    end
-    return RocmComputeCapabilityProto(gcn_arch_name)
-end
-
-function PB.encode(e::PB.AbstractProtoEncoder, x::RocmComputeCapabilityProto)
-    initpos = position(e.io)
-    !isempty(x.gcn_arch_name) && PB.encode(e, 1, x.gcn_arch_name)
-    return position(e.io) - initpos
-end
-function PB._encoded_size(x::RocmComputeCapabilityProto)
-    encoded_size = 0
-    !isempty(x.gcn_arch_name) && (encoded_size += PB._encoded_size(x.gcn_arch_name, 1))
-    return encoded_size
-end
 
 struct var"ExecutionUnitDescriptionProto.RateInfoProto"
     clock_rate_ghz::Float32
@@ -163,57 +133,6 @@ function PB._encoded_size(x::RuntimeVersionProto)
     return encoded_size
 end
 
-struct GpuComputeCapabilityProto
-    compute_capability::Union{Nothing,OneOf{<:Union{CudaComputeCapabilityProto,RocmComputeCapabilityProto,OneAPIComputeCapabilityProto}}}
-end
-PB.oneof_field_types(::Type{GpuComputeCapabilityProto}) = (;
-    compute_capability = (;cuda_compute_capability=CudaComputeCapabilityProto, rocm_compute_capability=RocmComputeCapabilityProto, oneapi_compute_capability=OneAPIComputeCapabilityProto),
-)
-PB.default_values(::Type{GpuComputeCapabilityProto}) = (;cuda_compute_capability = nothing, rocm_compute_capability = nothing, oneapi_compute_capability = nothing)
-PB.field_numbers(::Type{GpuComputeCapabilityProto}) = (;cuda_compute_capability = 1, rocm_compute_capability = 2, oneapi_compute_capability = 3)
-
-function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:GpuComputeCapabilityProto}, _endpos::Int=0, _group::Bool=false)
-    compute_capability = nothing
-    while !PB.message_done(d, _endpos, _group)
-        field_number, wire_type = PB.decode_tag(d)
-        if field_number == 1
-            compute_capability = OneOf(:cuda_compute_capability, PB.decode(d, Ref{CudaComputeCapabilityProto}))
-        elseif field_number == 2
-            compute_capability = OneOf(:rocm_compute_capability, PB.decode(d, Ref{RocmComputeCapabilityProto}))
-        elseif field_number == 3
-            compute_capability = OneOf(:oneapi_compute_capability, PB.decode(d, Ref{OneAPIComputeCapabilityProto}))
-        else
-            Base.skip(d, wire_type)
-        end
-    end
-    return GpuComputeCapabilityProto(compute_capability)
-end
-
-function PB.encode(e::PB.AbstractProtoEncoder, x::GpuComputeCapabilityProto)
-    initpos = position(e.io)
-    if isnothing(x.compute_capability);
-    elseif x.compute_capability.name === :cuda_compute_capability
-        PB.encode(e, 1, x.compute_capability[]::CudaComputeCapabilityProto)
-    elseif x.compute_capability.name === :rocm_compute_capability
-        PB.encode(e, 2, x.compute_capability[]::RocmComputeCapabilityProto)
-    elseif x.compute_capability.name === :oneapi_compute_capability
-        PB.encode(e, 3, x.compute_capability[]::OneAPIComputeCapabilityProto)
-    end
-    return position(e.io) - initpos
-end
-function PB._encoded_size(x::GpuComputeCapabilityProto)
-    encoded_size = 0
-    if isnothing(x.compute_capability);
-    elseif x.compute_capability.name === :cuda_compute_capability
-        encoded_size += PB._encoded_size(x.compute_capability[]::CudaComputeCapabilityProto, 1)
-    elseif x.compute_capability.name === :rocm_compute_capability
-        encoded_size += PB._encoded_size(x.compute_capability[]::RocmComputeCapabilityProto, 2)
-    elseif x.compute_capability.name === :oneapi_compute_capability
-        encoded_size += PB._encoded_size(x.compute_capability[]::OneAPIComputeCapabilityProto, 3)
-    end
-    return encoded_size
-end
-
 struct ExecutionUnitDescriptionProto
     rate_infos::Dict{Int32,var"ExecutionUnitDescriptionProto.RateInfoProto"}
 end
@@ -261,6 +180,7 @@ struct GpuDeviceInfoProto
     block_dim_limit_y::Int64
     block_dim_limit_z::Int64
     memory_bandwidth::Int64
+    memory_bus_width::Int64
     l2_cache_size::Int64
     clock_rate_ghz::Float32
     device_memory_size::Int64
@@ -295,8 +215,8 @@ end
 PB.oneof_field_types(::Type{GpuDeviceInfoProto}) = (;
     compute_capability = (;cuda_compute_capability=CudaComputeCapabilityProto, rocm_compute_capability=RocmComputeCapabilityProto, oneapi_compute_capability=OneAPIComputeCapabilityProto),
 )
-PB.default_values(::Type{GpuDeviceInfoProto}) = (;device_vendor = "", platform_version = "", pci_bus_id = "", name = "", model_str = "", threads_per_block_limit = zero(Int32), threads_per_warp = zero(Int32), shared_memory_per_block = zero(Int32), shared_memory_per_core = zero(Int32), threads_per_core_limit = zero(Int32), core_count = zero(Int32), fpus_per_core = zero(Int64), block_dim_limit_x = zero(Int64), block_dim_limit_y = zero(Int64), block_dim_limit_z = zero(Int64), memory_bandwidth = zero(Int64), l2_cache_size = zero(Int64), clock_rate_ghz = zero(Float32), device_memory_size = zero(Int64), shared_memory_per_block_optin = zero(Int32), cuda_compute_capability = nothing, rocm_compute_capability = nothing, oneapi_compute_capability = nothing, registers_per_core_limit = zero(Int64), registers_per_block_limit = zero(Int64), scalar_unit_description = nothing, matrix_unit_description = nothing, driver_version = "", kernel_mode_driver_version = "", runtime_version = "", compile_time_toolkit_version = "", dnn_version = "", cub_version = "", device_interconnect_info = nothing, numa_node = zero(Int32), thread_dim_limit_x = zero(Int64), thread_dim_limit_y = zero(Int64), thread_dim_limit_z = zero(Int64), device_address_bits = zero(Int64), pcie_bandwidth = zero(Int64), ecc_enabled = false, mem_clock_ghz = zero(Float32), reserved_shared_memory_per_block = zero(Int64), max_blocks_per_multiprocessor = zero(Int64), collective_memory_granularity = zero(Int64), oversized_shared_memory_per_block = zero(Int64), confidential_computing_enabled = false, locality_domain_count = zero(Int32))
-PB.field_numbers(::Type{GpuDeviceInfoProto}) = (;device_vendor = 30, platform_version = 31, pci_bus_id = 32, name = 34, model_str = 35, threads_per_block_limit = 1, threads_per_warp = 2, shared_memory_per_block = 3, shared_memory_per_core = 4, threads_per_core_limit = 5, core_count = 6, fpus_per_core = 7, block_dim_limit_x = 8, block_dim_limit_y = 9, block_dim_limit_z = 10, memory_bandwidth = 11, l2_cache_size = 12, clock_rate_ghz = 13, device_memory_size = 14, shared_memory_per_block_optin = 15, cuda_compute_capability = 16, rocm_compute_capability = 17, oneapi_compute_capability = 22, registers_per_core_limit = 18, registers_per_block_limit = 19, scalar_unit_description = 20, matrix_unit_description = 21, driver_version = 23, kernel_mode_driver_version = 24, runtime_version = 25, compile_time_toolkit_version = 26, dnn_version = 27, cub_version = 28, device_interconnect_info = 29, numa_node = 36, thread_dim_limit_x = 37, thread_dim_limit_y = 38, thread_dim_limit_z = 39, device_address_bits = 40, pcie_bandwidth = 41, ecc_enabled = 42, mem_clock_ghz = 43, reserved_shared_memory_per_block = 44, max_blocks_per_multiprocessor = 45, collective_memory_granularity = 46, oversized_shared_memory_per_block = 47, confidential_computing_enabled = 48, locality_domain_count = 49)
+PB.default_values(::Type{GpuDeviceInfoProto}) = (;device_vendor = "", platform_version = "", pci_bus_id = "", name = "", model_str = "", threads_per_block_limit = zero(Int32), threads_per_warp = zero(Int32), shared_memory_per_block = zero(Int32), shared_memory_per_core = zero(Int32), threads_per_core_limit = zero(Int32), core_count = zero(Int32), fpus_per_core = zero(Int64), block_dim_limit_x = zero(Int64), block_dim_limit_y = zero(Int64), block_dim_limit_z = zero(Int64), memory_bandwidth = zero(Int64), memory_bus_width = zero(Int64), l2_cache_size = zero(Int64), clock_rate_ghz = zero(Float32), device_memory_size = zero(Int64), shared_memory_per_block_optin = zero(Int32), cuda_compute_capability = nothing, rocm_compute_capability = nothing, oneapi_compute_capability = nothing, registers_per_core_limit = zero(Int64), registers_per_block_limit = zero(Int64), scalar_unit_description = nothing, matrix_unit_description = nothing, driver_version = "", kernel_mode_driver_version = "", runtime_version = "", compile_time_toolkit_version = "", dnn_version = "", cub_version = "", device_interconnect_info = nothing, numa_node = zero(Int32), thread_dim_limit_x = zero(Int64), thread_dim_limit_y = zero(Int64), thread_dim_limit_z = zero(Int64), device_address_bits = zero(Int64), pcie_bandwidth = zero(Int64), ecc_enabled = false, mem_clock_ghz = zero(Float32), reserved_shared_memory_per_block = zero(Int64), max_blocks_per_multiprocessor = zero(Int64), collective_memory_granularity = zero(Int64), oversized_shared_memory_per_block = zero(Int64), confidential_computing_enabled = false, locality_domain_count = zero(Int32))
+PB.field_numbers(::Type{GpuDeviceInfoProto}) = (;device_vendor = 30, platform_version = 31, pci_bus_id = 32, name = 34, model_str = 35, threads_per_block_limit = 1, threads_per_warp = 2, shared_memory_per_block = 3, shared_memory_per_core = 4, threads_per_core_limit = 5, core_count = 6, fpus_per_core = 7, block_dim_limit_x = 8, block_dim_limit_y = 9, block_dim_limit_z = 10, memory_bandwidth = 11, memory_bus_width = 50, l2_cache_size = 12, clock_rate_ghz = 13, device_memory_size = 14, shared_memory_per_block_optin = 15, cuda_compute_capability = 16, rocm_compute_capability = 17, oneapi_compute_capability = 22, registers_per_core_limit = 18, registers_per_block_limit = 19, scalar_unit_description = 20, matrix_unit_description = 21, driver_version = 23, kernel_mode_driver_version = 24, runtime_version = 25, compile_time_toolkit_version = 26, dnn_version = 27, cub_version = 28, device_interconnect_info = 29, numa_node = 36, thread_dim_limit_x = 37, thread_dim_limit_y = 38, thread_dim_limit_z = 39, device_address_bits = 40, pcie_bandwidth = 41, ecc_enabled = 42, mem_clock_ghz = 43, reserved_shared_memory_per_block = 44, max_blocks_per_multiprocessor = 45, collective_memory_granularity = 46, oversized_shared_memory_per_block = 47, confidential_computing_enabled = 48, locality_domain_count = 49)
 
 function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:GpuDeviceInfoProto}, _endpos::Int=0, _group::Bool=false)
     device_vendor = ""
@@ -315,6 +235,7 @@ function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:GpuDeviceInfoProto}, _en
     block_dim_limit_y = zero(Int64)
     block_dim_limit_z = zero(Int64)
     memory_bandwidth = zero(Int64)
+    memory_bus_width = zero(Int64)
     l2_cache_size = zero(Int64)
     clock_rate_ghz = zero(Float32)
     device_memory_size = zero(Int64)
@@ -379,6 +300,8 @@ function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:GpuDeviceInfoProto}, _en
             block_dim_limit_z = PB.decode(d, Int64)
         elseif field_number == 11
             memory_bandwidth = PB.decode(d, Int64)
+        elseif field_number == 50
+            memory_bus_width = PB.decode(d, Int64)
         elseif field_number == 12
             l2_cache_size = PB.decode(d, Int64)
         elseif field_number == 13
@@ -447,7 +370,7 @@ function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:GpuDeviceInfoProto}, _en
             Base.skip(d, wire_type)
         end
     end
-    return GpuDeviceInfoProto(device_vendor, platform_version, pci_bus_id, name, model_str, threads_per_block_limit, threads_per_warp, shared_memory_per_block, shared_memory_per_core, threads_per_core_limit, core_count, fpus_per_core, block_dim_limit_x, block_dim_limit_y, block_dim_limit_z, memory_bandwidth, l2_cache_size, clock_rate_ghz, device_memory_size, shared_memory_per_block_optin, compute_capability, registers_per_core_limit, registers_per_block_limit, scalar_unit_description[], matrix_unit_description[], driver_version, kernel_mode_driver_version, runtime_version, compile_time_toolkit_version, dnn_version, cub_version, device_interconnect_info[], numa_node, thread_dim_limit_x, thread_dim_limit_y, thread_dim_limit_z, device_address_bits, pcie_bandwidth, ecc_enabled, mem_clock_ghz, reserved_shared_memory_per_block, max_blocks_per_multiprocessor, collective_memory_granularity, oversized_shared_memory_per_block, confidential_computing_enabled, locality_domain_count)
+    return GpuDeviceInfoProto(device_vendor, platform_version, pci_bus_id, name, model_str, threads_per_block_limit, threads_per_warp, shared_memory_per_block, shared_memory_per_core, threads_per_core_limit, core_count, fpus_per_core, block_dim_limit_x, block_dim_limit_y, block_dim_limit_z, memory_bandwidth, memory_bus_width, l2_cache_size, clock_rate_ghz, device_memory_size, shared_memory_per_block_optin, compute_capability, registers_per_core_limit, registers_per_block_limit, scalar_unit_description[], matrix_unit_description[], driver_version, kernel_mode_driver_version, runtime_version, compile_time_toolkit_version, dnn_version, cub_version, device_interconnect_info[], numa_node, thread_dim_limit_x, thread_dim_limit_y, thread_dim_limit_z, device_address_bits, pcie_bandwidth, ecc_enabled, mem_clock_ghz, reserved_shared_memory_per_block, max_blocks_per_multiprocessor, collective_memory_granularity, oversized_shared_memory_per_block, confidential_computing_enabled, locality_domain_count)
 end
 
 function PB.encode(e::PB.AbstractProtoEncoder, x::GpuDeviceInfoProto)
@@ -468,6 +391,7 @@ function PB.encode(e::PB.AbstractProtoEncoder, x::GpuDeviceInfoProto)
     x.block_dim_limit_y != zero(Int64) && PB.encode(e, 9, x.block_dim_limit_y)
     x.block_dim_limit_z != zero(Int64) && PB.encode(e, 10, x.block_dim_limit_z)
     x.memory_bandwidth != zero(Int64) && PB.encode(e, 11, x.memory_bandwidth)
+    x.memory_bus_width != zero(Int64) && PB.encode(e, 50, x.memory_bus_width)
     x.l2_cache_size != zero(Int64) && PB.encode(e, 12, x.l2_cache_size)
     x.clock_rate_ghz !== zero(Float32) && PB.encode(e, 13, x.clock_rate_ghz)
     x.device_memory_size != zero(Int64) && PB.encode(e, 14, x.device_memory_size)
@@ -525,6 +449,7 @@ function PB._encoded_size(x::GpuDeviceInfoProto)
     x.block_dim_limit_y != zero(Int64) && (encoded_size += PB._encoded_size(x.block_dim_limit_y, 9))
     x.block_dim_limit_z != zero(Int64) && (encoded_size += PB._encoded_size(x.block_dim_limit_z, 10))
     x.memory_bandwidth != zero(Int64) && (encoded_size += PB._encoded_size(x.memory_bandwidth, 11))
+    x.memory_bus_width != zero(Int64) && (encoded_size += PB._encoded_size(x.memory_bus_width, 50))
     x.l2_cache_size != zero(Int64) && (encoded_size += PB._encoded_size(x.l2_cache_size, 12))
     x.clock_rate_ghz !== zero(Float32) && (encoded_size += PB._encoded_size(x.clock_rate_ghz, 13))
     x.device_memory_size != zero(Int64) && (encoded_size += PB._encoded_size(x.device_memory_size, 14))
