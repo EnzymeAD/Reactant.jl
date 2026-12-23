@@ -26061,6 +26061,22 @@ struct TimerHandle
     name::Cint
 end
 
+const kJLDeviceAttributeString = Int32(0)
+const kJLDeviceAttributeBool = Int32(1)
+const kJLDeviceAttributeInt64 = Int32(2)
+const kJLDeviceAttributeInt64List = Int32(3)
+const kJLDeviceAttributeFloat = Int32(4)
+
+struct JLDeviceAttribute
+    name::Cstring
+    string_value::Cstring
+    int64_list_value::Ptr{Int64}
+    int64_value::Int64
+    size::Int64
+    float_value::Cfloat
+    kind::Int32
+end
+
 struct JLAllocatorStats
     num_allocs::Int64
     bytes_in_use::Int64
@@ -26456,6 +26472,24 @@ function ClientGetAddressableDevices(client, out_devices)
     @ccall Reactant_jll.libReactantExtra.ClientGetAddressableDevices(
         client::Ptr{PjRtClient}, out_devices::Ptr{Ptr{PjRtDevice}}
     )::Cvoid
+end
+
+function reactant_free_device_attributes(attributes, count)
+    @ccall Reactant_jll.libReactantExtra.reactant_free_device_attributes(
+        attributes::Ptr{JLDeviceAttribute}, count::Int64
+    )::Cvoid
+end
+
+function pjrt_device_process_index(device)
+    @ccall Reactant_jll.libReactantExtra.pjrt_device_process_index(
+        device::Ptr{PjRtDevice}
+    )::Cint
+end
+
+function pjrt_device_get_attributes(device, out_count)
+    @ccall Reactant_jll.libReactantExtra.pjrt_device_get_attributes(
+        device::Ptr{PjRtDevice}, out_count::Ptr{Int64}
+    )::Ptr{JLDeviceAttribute}
 end
 
 function PjRtDeviceGetAllocatorStats(device, jlstats)
@@ -27304,6 +27338,18 @@ end
 
 function ifrt_DeviceIsAddressable(device)
     @ccall Reactant_jll.libReactantExtra.ifrt_DeviceIsAddressable(device::Ptr{Device})::Bool
+end
+
+function ifrt_DeviceGetProcessIndex(device)
+    @ccall Reactant_jll.libReactantExtra.ifrt_DeviceGetProcessIndex(
+        device::Ptr{Device}
+    )::Cint
+end
+
+function ifrt_DeviceGetAttributes(device, out_count)
+    @ccall Reactant_jll.libReactantExtra.ifrt_DeviceGetAttributes(
+        device::Ptr{Device}, out_count::Ptr{Int64}
+    )::Ptr{JLDeviceAttribute}
 end
 
 function ifrt_DeviceGetLocalHardwareId(device)

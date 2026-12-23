@@ -14,6 +14,51 @@ function is_addressable end
 function get_local_hardware_id end
 
 """
+    device_attributes(device::AbstractDevice) -> Dict{String,Any}
+
+Return the static vendor-specific PJRT/IFRT attribute map for `device`
+(for example, `"coords"`, `"core_on_chip"`, and `"slice_index"` on TPUs).
+"""
+function device_attributes end
+
+function _unpack_device_attributes(
+    ptr::Ptr{MLIR.API.JLDeviceAttribute}, count::Int64
+)::Dict{String,Any}
+    attrs = Dict{String,Any}()
+    (ptr == C_NULL || count <= 0) && return attrs
+    try
+        for i in 1:count
+            entry = unsafe_load(ptr, i)
+            name = unsafe_string(entry.name)
+            if entry.kind == MLIR.API.kJLDeviceAttributeString
+                attrs[name] = if entry.size > 0
+                    unsafe_string(Ptr{UInt8}(entry.string_value), entry.size)
+                else
+                    ""
+                end
+            elseif entry.kind == MLIR.API.kJLDeviceAttributeBool
+                attrs[name] = entry.int64_value != 0
+            elseif entry.kind == MLIR.API.kJLDeviceAttributeInt64
+                attrs[name] = entry.int64_value
+            elseif entry.kind == MLIR.API.kJLDeviceAttributeInt64List
+                attrs[name] = if entry.size > 0
+                    copy(unsafe_wrap(Array, entry.int64_list_value, entry.size))
+                else
+                    Int64[]
+                end
+            elseif entry.kind == MLIR.API.kJLDeviceAttributeFloat
+                attrs[name] = entry.float_value
+            else
+                error("Unknown device attribute kind $(entry.kind) for $(name)")
+            end
+        end
+    finally
+        MLIR.API.reactant_free_device_attributes(ptr, count)
+    end
+    return attrs
+end
+
+"""
     device_ordinal(device::Device)
 
 Given the device, return the corresponding global device ordinal in the client.

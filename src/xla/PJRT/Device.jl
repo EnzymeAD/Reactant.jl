@@ -39,6 +39,20 @@ function XLA.is_addressable(device::Device)
     end
 end
 
+function XLA.process_index(device::Device)
+    GC.@preserve device begin
+        return Int(MLIR.API.pjrt_device_process_index(device.device))
+    end
+end
+
+function XLA.device_attributes(device::Device)
+    count = Ref{Int64}(0)
+    ptr = GC.@preserve device count begin
+        MLIR.API.pjrt_device_get_attributes(device.device, count)
+    end
+    return XLA._unpack_device_attributes(ptr, count[])
+end
+
 function XLA.allocatorstats_internal(device::Device)
     ref = Ref{MLIR.API.JLAllocatorStats}()
     GC.@preserve device begin
