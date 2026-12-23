@@ -14,6 +14,32 @@ function is_addressable end
 function get_local_hardware_id end
 
 """
+    device_attributes(device::AbstractDevice) -> Dict{String,Any}
+
+Return a copy of the static vendor-specific PJRT/IFRT attribute map for `device`
+(for example, `"coords"`, `"core_on_chip"`, and `"slice_index"` on TPUs).
+"""
+function device_attributes end
+
+function _device_attributes(
+    device::AbstractDevice, get_size, get_attributes
+)::Dict{String,Any}
+    GC.@preserve device begin
+        n = Int(get_size(device.device))
+        n == 0 && return Dict{String,Any}()
+        raw = Vector{CAPI.PJRT_NamedValue}(undef, n)
+        GC.@preserve raw begin
+            total = Int(get_attributes(device.device, pointer(raw), Csize_t(n)))
+            if total > n
+                resize!(raw, total)
+                total = Int(get_attributes(device.device, pointer(raw), Csize_t(total)))
+            end
+            return unsafe_load_pjrt_named_values(pointer(raw), min(length(raw), total))
+        end
+    end
+end
+
+"""
     device_ordinal(device::Device)
 
 Given the device, return the corresponding global device ordinal in the client.

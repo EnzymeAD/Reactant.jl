@@ -62,3 +62,47 @@ function unsafe_string_and_free(str::Cstring, args...)
     @ccall free(str::Cstring)::Cvoid
     return str_jl
 end
+
+# Read `n` C-owned `PJRT_NamedValue` entries into a `Dict`, copying strings and arrays into
+# Julia-owned memory. Callers must keep the backing C buffers alive across this call.
+function unsafe_load_pjrt_named_values(
+    ptr::Ptr{CAPI.PJRT_NamedValue}, n::Integer; invalid_argument_error=ArgumentError
+)
+    values = Dict{String,Any}()
+    n <= 0 && return values
+    ptr == C_NULL && throw(
+        invalid_argument_error(
+            "cannot load $n PJRT_NamedValue entries from null pointer"
+        ),
+    )
+    sizehint!(values, Int(n))
+    for i in 1:n
+        nv = ptr + (i - 1) * sizeof(CAPI.PJRT_NamedValue)
+        name_size = unsafe_load(nv.name_size)
+        name = if name_size == 0
+            ""
+        else
+            unsafe_string(Ptr{UInt8}(unsafe_load(nv.name)), name_size)
+        end
+        type = unsafe_load(nv.type)
+        size = unsafe_load(nv.value_size)
+        values[name] = if type == CAPI.PJRT_NamedValue_kString
+            size == 0 ? "" : unsafe_string(Ptr{UInt8}(unsafe_load(nv.string_value)), size)
+        elseif type == CAPI.PJRT_NamedValue_kInt64
+            unsafe_load(nv.int64_value)
+        elseif type == CAPI.PJRT_NamedValue_kInt64List
+            if size == 0
+                Int64[]
+            else
+                copy(unsafe_wrap(Vector{Int64}, unsafe_load(nv.int64_array_value), size))
+            end
+        elseif type == CAPI.PJRT_NamedValue_kFloat
+            unsafe_load(nv.float_value)
+        elseif type == CAPI.PJRT_NamedValue_kBool
+            unsafe_load(nv.bool_value)
+        else
+            throw(invalid_argument_error("named value `$name` has unknown type $type"))
+        end
+    end
+    return values
+end

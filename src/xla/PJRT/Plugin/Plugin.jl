@@ -225,29 +225,10 @@ pjrt_eltype(::Type{ComplexF32}) = CAPI.PJRT_Buffer_Type_C64
 pjrt_eltype(::Type{ComplexF64}) = CAPI.PJRT_Buffer_Type_C128
 
 ## Named values
-# read a list of `PJRT_NamedValue`s owned by C into a `Dict`, copying their contents
 function unsafe_load_pjrt_named_values(ptr::Ptr{CAPI.PJRT_NamedValue}, n::Integer)
-    values = Dict{String,Any}()
-    for i in 1:n
-        nv = ptr + (i - 1) * sizeof(CAPI.PJRT_NamedValue)
-        name = unsafe_string(Ptr{UInt8}(unsafe_load(nv.name)), unsafe_load(nv.name_size))
-        type = unsafe_load(nv.type)
-        size = unsafe_load(nv.value_size)
-        values[name] = if type == CAPI.PJRT_NamedValue_kString
-            unsafe_string(Ptr{UInt8}(unsafe_load(nv.string_value)), size)
-        elseif type == CAPI.PJRT_NamedValue_kInt64
-            unsafe_load(nv.int64_value)
-        elseif type == CAPI.PJRT_NamedValue_kInt64List
-            copy(unsafe_wrap(Vector{Int64}, unsafe_load(nv.int64_array_value), size))
-        elseif type == CAPI.PJRT_NamedValue_kFloat
-            unsafe_load(nv.float_value)
-        elseif type == CAPI.PJRT_NamedValue_kBool
-            unsafe_load(nv.bool_value)
-        else
-            throw(invalid_argument("named value `$name` has unknown type $type"))
-        end
-    end
-    return values
+    return Reactant.XLA.unsafe_load_pjrt_named_values(
+        ptr, n; invalid_argument_error=invalid_argument
+    )
 end
 
 # build the `PJRT_NamedValue`s of the `name => value` pairs in `pairs`; also return the Julia objects they point to,
