@@ -582,7 +582,20 @@ end
         l -> occursin("llvm.func", l) && occursin("@__nv_sincos(", l), split(ir_sc, "\n")
     )
     @test length(sincos_decls) == 1
-    @test !occursin("memory_effects", sincos_decls[1])
     @test occursin("no_unwind", sincos_decls[1])
     @test occursin("will_return", sincos_decls[1])
+    if occursin(r"@__nv_sincos\([^)]*!llvm\.ptr", sincos_decls[1])
+        # Julia 1.12+ lowers Ptr{T} in `ccall(..., llvmcall)` to `!llvm.ptr`, so
+        # `mark_libdevice_attributes!` marks `@__nv_sincos` as `memory(argmem: write)`.
+        @test occursin(
+            "other = none, argMem = write, inaccessibleMem = none", sincos_decls[1]
+        )
+        @jit libdevice_sincos_load_cse!(out_s, out_c, x2, y)
+        @test Array(out_s) ≈ ox .+ sin.(oy)
+        @test Array(out_c) ≈ ox .+ cos.(oy)
+    else
+        # Earlier Julia lowers Ptr{T} in `ccall(..., llvmcall)` to `i64`, where
+        # `memory(...)` must not be attached.
+        @test !occursin("memory_effects", sincos_decls[1])
+    end
 end
