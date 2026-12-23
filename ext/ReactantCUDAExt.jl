@@ -964,7 +964,13 @@ end
 const KERNEL_BITCODE_CACHE = Dict{Any,KernelBitcode}()
 
 # compile to LLVM bitcode
-function compile(job)
+@static if isdefined(GPUCompiler, :invoke_compiler)
+    compile(job) = GPUCompiler.invoke_compiler(_compile, job)
+else
+    compile(job) = _compile(job)
+end
+
+function _compile(job)
     # lower to PTX
     # TODO(#2240): on 1.9, this actually creates a context. cache those.
     return GPUCompiler.JuliaContext() do ctx
@@ -2000,6 +2006,11 @@ const ReactantCUDAJob = GPUCompiler.CompilerJob{
 }
 GPUCompiler.can_vectorize(job::ReactantCUDAJob) = !job.config.params.raising
 
+@static if isdefined(GPUCompiler, :FrozenWorld)
+    const initialization_world = GPUCompiler.FrozenWorld()
+    GPUCompiler.compiler_world(@nospecialize(job::ReactantCUDAJob)) = initialization_world
+end
+
 # GPUCompiler 2 describes the references to Julia values in the IR with relocation records,
 # which the runtime library and the IR validation take too. GPUCompiler 1 resolved them into
 # the IR right away.
@@ -2365,6 +2376,9 @@ function __init__()
         @static if isdefined(GPUCompiler, :method_tables)
             precompile(GPUCompiler.method_tables, (GPUCompiler.CompilerJob,))
         end
+    end
+    @static if isdefined(GPUCompiler, :FrozenWorld)
+        GPUCompiler.freeze!(initialization_world)
     end
     return nothing
 end
