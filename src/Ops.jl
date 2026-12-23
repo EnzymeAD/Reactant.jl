@@ -61,6 +61,14 @@ of the callsite. This enables better debug info to be propagated about the sourc
 of different  It is recommended to use this macro for calling into any function in
 `Reactant.Ops.<function name>`.
 """
+@inline _opcall_self_name(f::Function) = String(nameof(f))
+@inline _opcall_self_name(T::DataType) = String(nameof(T))
+@inline function _opcall_self_name(T::UnionAll)
+    u = Base.unwrap_unionall(T)
+    return u isa DataType ? String(nameof(u)) : ""
+end
+@inline _opcall_self_name(@nospecialize(x)) = String(nameof(typeof(x)))
+
 macro opcall(expr)
     if !isa(expr, Expr) || expr.head != :call
         error("@opcall expects a function call")
@@ -70,10 +78,12 @@ macro opcall(expr)
     func = expr.args[1]
     args = expr.args[2:end]
 
-    # Generate location info at the callsite
+    # Generate location info at the callsite. Avoid `string(var"#self#")`, which
+    # dispatches through `Base.show_function` -> `Base.show(::IO, ::Type)` and
+    # causes every `@opcall` caller to be invalidated by late `Base.show` methods.
     location_expr = :($(mlir_stacktrace)(
         if @isdefined(var"#self#")
-            joinpath(string(var"#self#"), $(string(func)))
+            joinpath($(_opcall_self_name)(var"#self#"), $(string(func)))
         else
             $(string(func))
         end,
