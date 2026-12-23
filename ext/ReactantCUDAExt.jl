@@ -840,6 +840,98 @@ AddKernelStatePass() = LLVM.NewPMModulePass("AddKernelStatePass", kern_pass)
 LowerKernelStatePass() = LLVM.NewPMFunctionPass("LowerKernelStatePass", noop_pass)
 CleanupKernelStatePass() = LLVM.NewPMModulePass("CleanupKernelStatePass", noop_pass)
 
+# Pointer-taking libdevice functions whose pointer arguments are read-only or write-only.
+const LIBDEVICE_ARGMEM_READONLY = (
+    "__nv_nan", "__nv_nanf", "__nv_norm", "__nv_normf", "__nv_rnorm", "__nv_rnormf"
+)
+const LIBDEVICE_ARGMEM_WRITEONLY = (
+    "__nv_fast_sincosf",
+    "__nv_frexp",
+    "__nv_frexpf",
+    "__nv_lgamma_r",
+    "__nv_lgammaf_r",
+    "__nv_modf",
+    "__nv_modff",
+    "__nv_remquo",
+    "__nv_remquof",
+    "__nv_sincos",
+    "__nv_sincosf",
+    "__nv_sincospi",
+    "__nv_sincospif",
+)
+
+function has_memory_attr(fn::LLVM.Function)
+    mem_kinds = if LLVM.version().major <= 15
+        (
+            LLVM.kind(LLVM.EnumAttribute("readnone")),
+            LLVM.kind(LLVM.EnumAttribute("readonly")),
+            LLVM.kind(LLVM.EnumAttribute("writeonly")),
+            LLVM.kind(LLVM.EnumAttribute("argmemonly")),
+        )
+    else
+        (LLVM.kind(LLVM.EnumAttribute("memory")),)
+    end
+    for attr in collect(LLVM.function_attributes(fn))
+        if attr isa LLVM.EnumAttribute && LLVM.kind(attr) in mem_kinds
+            return true
+        end
+    end
+    return false
+end
+
+# Reactant intentionally skips linking libdevice.bc so MLIR's `libdevice-funcs-raise`
+# can raise `@__nv_*` calls directly. Without bodies, LLVM treats external `@__nv_*`
+# declarations as having arbitrary memory effects and refuses to CSE/hoist loads across
+# them during GPUCompiler's optimization pipeline. Annotate declarations with their
+# libdevice memory effects so LLVM can optimize across them.
+function mark_libdevice_attributes!(mod::LLVM.Module)
+    # LLVM >= 16 encodes MemoryEffects as 2 bits per IRMemLocation with ArgMem at bits 0..1
+    # (NoModRef = 0, Ref = 1, Mod = 2) and all other locations 0 (NoModRef).
+    legacy_mem = LLVM.version().major <= 15
+    for fn in LLVM.functions(mod)
+        LLVM.isdeclaration(fn) || continue
+        fname = LLVM.name(fn)
+        startswith(fname, "__nv_") || continue
+        has_memory_attr(fn) && continue
+
+        attrs = LLVM.function_attributes(fn)
+        has_ptr_arg = any(p -> LLVM.value_type(p) isa LLVM.PointerType, LLVM.parameters(fn))
+        # Check pointer-taking libdevice functions by name first: Julia's `ccall(..., llvmcall)`
+        # lowers `Ptr{T}` arguments to integer (`i64`) parameters, where `argmem` would not
+        # cover `inttoptr` accesses and `memory(none)` would miscompile the out-pointer writes.
+        if fname in LIBDEVICE_ARGMEM_WRITEONLY
+            if has_ptr_arg
+                if legacy_mem
+                    push!(attrs, LLVM.EnumAttribute("argmemonly"))
+                    push!(attrs, LLVM.EnumAttribute("writeonly"))
+                else
+                    push!(attrs, LLVM.EnumAttribute("memory", 2))
+                end
+            end
+        elseif fname in LIBDEVICE_ARGMEM_READONLY
+            if has_ptr_arg
+                if legacy_mem
+                    push!(attrs, LLVM.EnumAttribute("argmemonly"))
+                    push!(attrs, LLVM.EnumAttribute("readonly"))
+                else
+                    push!(attrs, LLVM.EnumAttribute("memory", 1))
+                end
+            end
+        elseif !has_ptr_arg && !(LLVM.return_type(LLVM.function_type(fn)) isa LLVM.VoidType)
+            if legacy_mem
+                push!(attrs, LLVM.EnumAttribute("readnone"))
+            else
+                push!(attrs, LLVM.EnumAttribute("memory", 0))
+            end
+        else
+            continue
+        end
+        push!(attrs, LLVM.EnumAttribute("nounwind"))
+        push!(attrs, LLVM.EnumAttribute("willreturn"))
+    end
+    return nothing
+end
+
 # LLVM bitcode of a kernel, ready to be linked into an MLIR module.  This is a mutable
 # struct so that it's hashed by identity when used as key of the per-module caches.
 mutable struct KernelBitcode
@@ -879,6 +971,7 @@ function compile(job)
         if Reactant.Compiler.DUMP_LLVMIR[]
             println("cuda.jl immediate IR\n", string(mod))
         end
+        mark_libdevice_attributes!(mod)
         opt_level = 2
         # Raised kernels are converted to MLIR rather than PTX: optimize them without the
         # NVPTX target machine, whose unrolling/cost heuristics would otherwise make the

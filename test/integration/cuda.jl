@@ -448,3 +448,141 @@ end
         @test Array(out) == expected
     end
 end
+
+function libdevice_load_cse_kernel!(x, y)
+    i = threadIdx().x
+    @inbounds begin
+        a = x[i]
+        s = sin(y[i])
+        # Distinct index expression so Julia's SSA optimizer does not CSE before LLVM,
+        # while LLVM GVN/EarlyCSE eliminates the second load once @__nv_sin is memory(none).
+        b = x[(i + 1) - 1]
+        x[i] = a + b + s
+    end
+    return nothing
+end
+
+function libdevice_load_cse!(x, y)
+    @cuda blocks = 1 threads = length(x) libdevice_load_cse_kernel!(x, y)
+    return nothing
+end
+
+function libdevice_sincos_load_cse_kernel!(out_s, out_c, x, y)
+    i = threadIdx().x
+    @inbounds begin
+        a = x[i]
+        s, c = sincos(y[i])
+        b = x[(i + 1) - 1]
+        out_s[i] = a + s
+        out_c[i] = b + c
+    end
+    return nothing
+end
+
+function libdevice_sincos_load_cse!(out_s, out_c, x, y)
+    @cuda blocks = 1 threads = length(out_s) libdevice_sincos_load_cse_kernel!(
+        out_s, out_c, x, y
+    )
+    return nothing
+end
+
+@testset "libdevice __nv_* memory attributes and load CSE" begin
+    LLVM = Reactant.LLVM
+    LLVM.Context() do ctx
+        mod = LLVM.Module("libdevice_attr_test")
+        f32 = LLVM.FloatType()
+        f64 = LLVM.DoubleType()
+        i64 = LLVM.Int64Type()
+        vty = LLVM.VoidType()
+        pty = LLVM.supports_typed_pointers(ctx) ? LLVM.PointerType(f32) : LLVM.PointerType()
+
+        f_fabsf = LLVM.Function(mod, "__nv_fabsf", LLVM.FunctionType(f32, [f32]))
+        f_sincosf = LLVM.Function(
+            mod, "__nv_sincosf", LLVM.FunctionType(vty, [f32, pty, pty])
+        )
+        f_sincos_i64 = LLVM.Function(
+            mod, "__nv_sincos", LLVM.FunctionType(vty, [f64, i64, i64])
+        )
+        f_nanf = LLVM.Function(mod, "__nv_nanf", LLVM.FunctionType(f32, [pty]))
+        f_nan_i64 = LLVM.Function(mod, "__nv_nan", LLVM.FunctionType(f64, [i64]))
+        f_unknown_ptr = LLVM.Function(
+            mod, "__nv_unknown_ptr", LLVM.FunctionType(vty, [pty])
+        )
+        f_unknown_void = LLVM.Function(
+            mod, "__nv_unknown_void", LLVM.FunctionType(vty, [i64])
+        )
+        f_other = LLVM.Function(mod, "other_external", LLVM.FunctionType(f32, [f32]))
+        f_preattr = LLVM.Function(mod, "__nv_fabs", LLVM.FunctionType(f64, [f64]))
+        if LLVM.version().major <= 15
+            push!(LLVM.function_attributes(f_preattr), LLVM.EnumAttribute("readonly"))
+        else
+            push!(LLVM.function_attributes(f_preattr), LLVM.EnumAttribute("memory", 1))
+        end
+
+        ReactantCUDAExt.mark_libdevice_attributes!(mod)
+
+        function has_enum(fn, name, val=nothing)
+            any(collect(LLVM.function_attributes(fn))) do attr
+                attr isa LLVM.EnumAttribute &&
+                    LLVM.kind(attr) == LLVM.kind(LLVM.EnumAttribute(name)) &&
+                    (val === nothing || LLVM.value(attr) == val)
+            end
+        end
+
+        if LLVM.version().major <= 15
+            @test has_enum(f_fabsf, "readnone")
+            @test has_enum(f_sincosf, "argmemonly") && has_enum(f_sincosf, "writeonly")
+            @test has_enum(f_nanf, "argmemonly") && has_enum(f_nanf, "readonly")
+            @test has_enum(f_preattr, "readonly") && !has_enum(f_preattr, "readnone")
+        else
+            @test has_enum(f_fabsf, "memory", 0)
+            @test has_enum(f_sincosf, "memory", 2)
+            @test has_enum(f_nanf, "memory", 1)
+            @test has_enum(f_preattr, "memory", 1)
+        end
+        for fn in (f_fabsf, f_sincosf, f_sincos_i64, f_nanf, f_nan_i64)
+            @test has_enum(fn, "nounwind")
+            @test has_enum(fn, "willreturn")
+        end
+        # Pointer-taking libdevice calls whose Ptr args lowered to i64 must NOT get
+        # memory(none) or argmem-only (argmem would not cover inttoptr writes/reads).
+        @test !ReactantCUDAExt.has_memory_attr(f_sincos_i64)
+        @test !ReactantCUDAExt.has_memory_attr(f_nan_i64)
+        @test !ReactantCUDAExt.has_memory_attr(f_unknown_ptr)
+        @test !has_enum(f_unknown_ptr, "nounwind")
+        @test !ReactantCUDAExt.has_memory_attr(f_unknown_void)
+        @test !has_enum(f_unknown_void, "nounwind")
+        @test !ReactantCUDAExt.has_memory_attr(f_other)
+        @test !has_enum(f_other, "nounwind")
+    end
+
+    ox = collect(Float64, 1:16)
+    oy = collect(Float64, range(0.1, 1.6; length=16))
+    x = Reactant.to_rarray(ox)
+    y = Reactant.to_rarray(oy)
+
+    ir = repr(@code_hlo optimize = false libdevice_load_cse!(x, y))
+    sin_decls = filter(
+        l -> occursin("llvm.func", l) && occursin("@__nv_sin(", l), split(ir, "\n")
+    )
+    @test length(sin_decls) == 1
+    @test occursin("other = none, argMem = none, inaccessibleMem = none", sin_decls[1])
+    @test occursin("no_unwind", sin_decls[1])
+    @test occursin("will_return", sin_decls[1])
+    @test count(r"llvm\.load .*!llvm\.ptr<1>", ir) == 2
+
+    @jit libdevice_load_cse!(x, y)
+    @test Array(x) ≈ 2 .* ox .+ sin.(oy)
+
+    x2 = Reactant.to_rarray(ox)
+    out_s = Reactant.to_rarray(zeros(Float64, 16))
+    out_c = Reactant.to_rarray(zeros(Float64, 16))
+    ir_sc = repr(@code_hlo optimize = false libdevice_sincos_load_cse!(out_s, out_c, x2, y))
+    sincos_decls = filter(
+        l -> occursin("llvm.func", l) && occursin("@__nv_sincos(", l), split(ir_sc, "\n")
+    )
+    @test length(sincos_decls) == 1
+    @test !occursin("memory_effects", sincos_decls[1])
+    @test occursin("no_unwind", sincos_decls[1])
+    @test occursin("will_return", sincos_decls[1])
+end
