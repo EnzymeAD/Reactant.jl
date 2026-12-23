@@ -113,10 +113,15 @@ function _cleanup_locked(d::WeakKeyIdDict)
     return d
 end
 
+struct _LimitRepr
+    x::Any
+end
+Base.print(io::IO, r::_LimitRepr) = print(io, Base.limitrepr(r.x))
+
 function Base.setindex!(d::WeakKeyIdDict{K,V}, v, key) where {K,V}
     key isa K ||
-        throw(ArgumentError("$(Base.limitrepr(key)) is not a valid key for type $K"))
-    ismutable(key) || throw(ArgumentError("$(Base.limitrepr(key)) is not mutable"))
+        throw(ArgumentError(lazy"$(_LimitRepr(key)) is not a valid key for type $K"))
+    ismutable(key) || throw(ArgumentError(lazy"$(_LimitRepr(key)) is not mutable"))
     v = convert(V, v)
     @lock d begin
         _cleanup_locked(d)
@@ -137,7 +142,9 @@ function Base.setindex!(d::WeakKeyIdDict{K,V}, v, key) where {K,V}
         while isassigned(ht, 2i - 1)
             i = _next_slot(ht, i)
         end
-        finalizer(d.finalizer, key)
+        # Mutability was already checked above; skip `Base.finalizer`'s `_check_mutable`,
+        # which formats `typeof(key)` via `Base.show(::IO, ::Type)` and triggers invalidations.
+        Core.finalizer(d.finalizer, key)
         ht[2i - 1] = WeakRef(key)
         ht[2i] = v
         d.count += 1

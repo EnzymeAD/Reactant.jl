@@ -1108,7 +1108,7 @@ function get_idx(x, prefix::Symbol)
             return path
         end
     end
-    throw(AssertionError("No path found for $x"))
+    throw(AssertionError(lazy"No path found for $x"))
 end
 
 function get_argidx(x, prefix::Symbol)

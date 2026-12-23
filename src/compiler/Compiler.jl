@@ -47,6 +47,35 @@ function release_guard_from_gc_for_module(mod::MLIR.IR.Module)
     return nothing
 end
 
+@noinline function _handle_compile_mlir_error(
+    @nospecialize(e), @nospecialize(f), @nospecialize(args), try_zip_on_failure::Bool
+)
+    # Check if this is a pass pipeline failure
+    error_msg = string(e)
+    contains(error_msg, "failed to run pass manager") || return nothing
+
+    # Prevent infinite recursion
+    if !try_zip_on_failure
+        return ErrorException(
+            "Compilation failed and we were unable to create a debug zip \
+            file.\nPlease report this issue at: \
+            https://github.com/EnzymeAD/Reactant.jl/issues\n\
+            Original error: $(error_msg)"
+        )
+    end
+
+    # Create a debug zip file with the unoptimized IR
+    zip_path = create_pass_failure_zip(f, args)
+    if zip_path !== nothing
+        return ErrorException("Compilation failed during pass pipeline execution.\n\
+                              A debug zip file has been created at: $(zip_path)\n\
+                              Please upload this file when reporting the issue at: \
+                              https://github.com/EnzymeAD/Reactant.jl/issues\n\
+                              Original error: $(error_msg)")
+    end
+    return nothing
+end
+
 function compile_mlir(
     ctx,
     f,
@@ -76,36 +105,8 @@ function compile_mlir(
                 kwargs_inner...,
             )
         catch e
-            # Check if this is a pass pipeline failure
-            error_msg = string(e)
-            if contains(error_msg, "failed to run pass manager")
-                # Prevent infinite recursion
-                if !try_zip_on_failure
-                    rethrow(
-                        ErrorException(
-                            "Compilation failed and we were unable to create a debug zip \
-                            file.\nPlease report this issue at: \
-                            https://github.com/EnzymeAD/Reactant.jl/issues\n\
-                            Original error: $(error_msg)",
-                        ),
-                    )
-                end
-
-                # Create a debug zip file with the unoptimized IR
-                zip_path = create_pass_failure_zip(f, args)
-                if zip_path !== nothing
-                    rethrow(
-                        ErrorException(
-                            "Compilation failed during pass pipeline execution.\n\
-                            A debug zip file has been created at: $(zip_path)\n\
-                            Please upload this file when reporting the issue at: \
-                            https://github.com/EnzymeAD/Reactant.jl/issues\n\
-                            Original error: $(error_msg)"
-                        ),
-                    )
-                end
-            end
-            rethrow()
+            err = invokelatest(_handle_compile_mlir_error, e, f, args, try_zip_on_failure)
+            err === nothing ? rethrow() : rethrow(err)
         end
 
         # Attach a name, and partitioning attributes to the module

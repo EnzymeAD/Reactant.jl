@@ -135,7 +135,7 @@ const device_description_debug_string_cache = WeakKeyIdDict{DeviceDescription,St
     ptr = Ptr{DeviceDescription}(unsafe_load(args.device_description))
     desc = unsafe_pointer_to_objref(ptr)::DeviceDescription
     str = get!(device_description_debug_string_cache, desc) do
-        debug_string(desc)::String
+        invokelatest(debug_string, desc)::String
     end
     unsafe_store!(args.debug_string, Cstring(pointer(str)))
     unsafe_store!(args.debug_string_size, sizeof(str))
