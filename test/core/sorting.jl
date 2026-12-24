@@ -55,6 +55,29 @@ using Reactant, Test, FileCheck
     end
 end
 
+@testset "sortperm preserves the order of ties" begin
+    x = repeat(Int32[2, 1, 3, 1], 32)
+    x_ra = Reactant.to_rarray(x)
+    @test Array(@jit(sortperm(x_ra))) == sortperm(x)
+
+    ix = similar(x_ra, Int)
+    @jit sortperm!(ix, x_ra; rev=true)
+    @test Array(ix) == sortperm(x; rev=true)
+
+    # Distinct values can compare equal under the requested ordering.
+    a = reshape(repeat(Int32[-2, 1, 2, -1], 32), 2, :)
+    a_ra = Reactant.to_rarray(a)
+    @test Array(@jit(sortperm(a_ra; dims=2, by=abs2))) == sortperm(a; dims=2, by=abs2)
+
+    # A backend may happen to preserve ties even if stability was not requested.
+    hlo = @code_hlo optimize = false sortperm(x_ra)
+    @test @filecheck begin
+        @check "stablehlo.sort"
+        @check "is_stable = true"
+        repr(hlo)
+    end
+end
+
 @testset "partialsort & partialsortperm" begin
     x = Reactant.TestUtils.construct_test_array(Float64, 10)
     x_ra = Reactant.to_rarray(x)
