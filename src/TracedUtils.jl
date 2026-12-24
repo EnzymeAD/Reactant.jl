@@ -767,6 +767,7 @@ Base.@nospecializeinfer function finalize_mlir_fn(
         argis = []
         for arg in linear_args
             for path in get_paths(arg)
+                path = path::Tuple
                 if length(path) == 0
                     continue
                 end
@@ -779,6 +780,7 @@ Base.@nospecializeinfer function finalize_mlir_fn(
         resis = []
         for arg in linear_results
             for path in get_paths(arg)
+                path = path::Tuple
                 if length(path) == 0
                     continue
                 end
@@ -1335,6 +1337,7 @@ function elem_apply(f, args::Vararg{Any,Nargs}) where {Nargs}
         resv = MLIR.IR.result(res, residx)
         residx += 1
         for path in get_paths(a)
+            path = path::Tuple
             if length(path) == 0
                 continue
             end

@@ -126,7 +126,7 @@ function generate_device_list_from_iota_tile(
     tile_assignment_dimensions, iota_reshape_dims, iota_transpose_perm
 )
     # Generate device IDs using iota
-    num_devices = prod(tile_assignment_dimensions)
+    num_devices = Int(prod(tile_assignment_dimensions))
     ird = Int64.(iota_reshape_dims)
 
     # Permute the iota array if iota_transpose_perm is provided
