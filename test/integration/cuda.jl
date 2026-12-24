@@ -554,6 +554,7 @@ end
         @test !has_enum(f_unknown_void, "nounwind")
         @test !ReactantCUDAExt.has_memory_attr(f_other)
         @test !has_enum(f_other, "nounwind")
+        LLVM.dispose(mod)
     end
 
     ox = collect(Float64, 1:16)
