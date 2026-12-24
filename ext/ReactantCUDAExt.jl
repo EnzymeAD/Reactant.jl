@@ -780,39 +780,6 @@ end
     )
 end
 
-function GPULowerCPUFeaturesPass(job)
-    return LLVM.NewPMModulePass(
-        "GPULowerCPUFeatures",
-        if isdefined(GPUCompiler, :CPUFeatures)
-            GPUCompiler.CPUFeatures(job)
-        else
-            GPUCompiler.cpu_features!
-        end,
-    )
-end
-function GPULowerPTLSPass(job)
-    return LLVM.NewPMModulePass(
-        "GPULowerPTLS",
-        if isdefined(GPUCompiler, :LowerPTLS)
-            GPUCompiler.LowerPTLS(job)
-        else
-            GPUCompiler.lower_ptls!
-        end,
-    )
-end
-function GPULowerGCFramePass(job, meta)
-    return LLVM.NewPMFunctionPass(
-        "GPULowerGCFrame",
-        if !isdefined(GPUCompiler, :LowerGCFrame)
-            GPUCompiler.lower_gc_frame!
-        elseif hasfield(GPUCompiler.LowerGCFrame, :relocs)
-            # GPUCompiler 2.10 also needs the kernel's relocations
-            GPUCompiler.LowerGCFrame(job, meta.relocations)
-        else
-            GPUCompiler.LowerGCFrame(job)
-        end,
-    )
-end
 function noop_pass(x)
     return false
 end
@@ -839,6 +806,40 @@ end
 AddKernelStatePass() = LLVM.NewPMModulePass("AddKernelStatePass", kern_pass)
 LowerKernelStatePass() = LLVM.NewPMFunctionPass("LowerKernelStatePass", noop_pass)
 CleanupKernelStatePass() = LLVM.NewPMModulePass("CleanupKernelStatePass", noop_pass)
+
+# `buildNewPMPipeline!` refers to GPUCompiler's own passes by name, so they have to be
+# registered with the pass builder. Which ones exist, and what their constructors take,
+# depends on the GPUCompiler version.
+function register_gpucompiler_passes!(pb, job, meta)
+    for name in (
+        :GPULowerCPUFeaturesPass,
+        :GPULowerPTLSPass,
+        :GPULowerGCFramePass,
+        :GPULinkRuntimePass,
+        :GPUInternalizeRuntimePass,
+        :GPULinkLibrariesPass,
+        :GPUFinishRuntimeIntrinsicsPass,
+        :IRCEWithCleanupPass,
+        :AnnotateThrowBranchesPass,
+        :DemoteTagLoadsPass,
+        :GPULowerJuliaAddrspacesPass,
+    )
+        isdefined(GPUCompiler, name) || continue
+        pass = getfield(GPUCompiler, name)
+        if Reactant.GPUCOMPILER_2 && applicable(pass, job, meta.relocations)
+            LLVM.register!(pb, pass(job, meta.relocations))
+        elseif applicable(pass, job)
+            LLVM.register!(pb, pass(job))
+        else
+            LLVM.register!(pb, pass())
+        end
+    end
+    if isdefined(GPUCompiler, :JuliaIR)
+        # Julia's own passes, which GPUCompiler 2.33 registers separately
+        getfield(GPUCompiler, :JuliaIR).register!(pb)
+    end
+    return nothing
+end
 
 # Pointer-taking libdevice functions whose pointer arguments are read-only or write-only.
 const LIBDEVICE_ARGMEM_READONLY = (
@@ -989,9 +990,7 @@ function compile(job)
 
         try
             LLVM.@dispose pb = LLVM.NewPMPassBuilder() begin
-                LLVM.register!(pb, GPULowerCPUFeaturesPass(job))
-                LLVM.register!(pb, GPULowerPTLSPass(job))
-                LLVM.register!(pb, GPULowerGCFramePass(job, meta))
+                register_gpucompiler_passes!(pb, job, meta)
                 LLVM.register!(pb, AddKernelStatePass())
                 LLVM.register!(pb, LowerKernelStatePass())
                 LLVM.register!(pb, CleanupKernelStatePass())
