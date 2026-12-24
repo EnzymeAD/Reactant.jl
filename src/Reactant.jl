@@ -60,6 +60,14 @@ end
 
 struct ReactantABI <: EnzymeCore.ABI end
 
+using LLVM: LLVM
+using GPUCompiler: GPUCompiler
+
+# GPUCompiler 2 and LLVM.jl 10 changed some of the interfaces that Reactant extends and calls.
+# Reactant supports both GPUCompiler 1 & 2 and LLVM.jl 9 & 10, selecting with these constants.
+const GPUCOMPILER_2 = pkgversion(GPUCompiler) >= v"2"
+const LLVM_10 = pkgversion(LLVM) >= v"10"
+
 include("PrimitiveTypes.jl")
 include("mlir/MLIR.jl")
 include("xla/XLA.jl")
