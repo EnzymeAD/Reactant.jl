@@ -1219,8 +1219,14 @@ Base.@nospecializeinfer function compile_mlir!(
         end
     end
 
-    # drop certain operations from the module if using TPU or Trainium backend
-    if backend == "tpu" || backend == "neuron" || backend == "trainium"
+    # Drop leftover top-level LLVM ops (e.g. `llvm.module_flags`) on backends whose XLA
+    # compiler rejects them, but only after kernel and JIT lowering have run; unlowered
+    # pipelines such as `optimize = false` (`:none`) still reference top-level `llvm.func`
+    # ops from `enzymexla.kernel_call`.
+    if (backend == "tpu" || backend == "neuron" || backend == "trainium") && (
+        is_all ||
+        compile_options.optimization_passes in (:after_enzyme, :probprog, :before_enzyme)
+    )
         for op in collect(MLIR.IR.body(mod))
             if MLIR.IR.dialect(op) == :llvm
                 MLIR.IR.dispose(op)
