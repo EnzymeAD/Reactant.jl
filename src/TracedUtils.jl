@@ -314,10 +314,10 @@ Base.@nospecializeinfer function make_mlir_fn(
     construct_function_without_args::Bool=false,
     do_transpose=true,
     within_autodiff=false,
-    input_shardings=nothing,  # This is not meant to be used by the user.
-    output_shardings=nothing, # This is not meant to be used by the user.
-    runtime=nothing,
-    verify_arg_names=nothing,
+    @nospecialize(input_shardings = nothing),  # This is not meant to be used by the user.
+    @nospecialize(output_shardings = nothing), # This is not meant to be used by the user.
+    @nospecialize(runtime = nothing),
+    @nospecialize(verify_arg_names = nothing),
     argprefix::Symbol=:args,
     resprefix::Symbol=:result,
     resargprefix::Symbol=:resargs,
@@ -468,11 +468,11 @@ Base.@nospecializeinfer function prepare_mlir_fn_args(
     concretein,
     toscalar,
     argprefix,
-    runtime,
+    @nospecialize(runtime),
     optimize_then_pad,
     do_transpose,
-    input_shardings,
-    verify_arg_names,
+    @nospecialize(input_shardings),
+    @nospecialize(verify_arg_names),
 )
     N = length(args)
     traced_args = Vector{Any}(undef, N)
@@ -651,13 +651,13 @@ Base.@nospecializeinfer function finalize_mlir_fn(
     resprefix,
     argprefix,
     resargprefix,
-    verify_arg_names,
+    @nospecialize(verify_arg_names),
     return_dialect,
     traced_args_to_shardings,
-    output_shardings,
-    sym_visibility,
+    @nospecialize(output_shardings),
+    @nospecialize(sym_visibility),
     num_replicas,
-    runtime,
+    @nospecialize(runtime),
     construct_function_without_args,
     @nospecialize(args),
     N,

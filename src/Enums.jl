@@ -97,13 +97,13 @@ for jlop in (
     @eval begin
         function $(jlop)(
             lhs::AbstractReactantEnum{E}, rhs::AbstractReactantEnum{E}
-        ) where {E}
+        ) where {E<:Base.Enum}
             return $(jlop)(_enum_payload(lhs), _enum_payload(rhs))
         end
-        function $(jlop)(lhs::AbstractReactantEnum{E}, rhs::E) where {E}
+        function $(jlop)(lhs::AbstractReactantEnum{E}, rhs::E) where {E<:Base.Enum}
             return $(jlop)(_enum_payload(lhs), _enum_payload(rhs))
         end
-        function $(jlop)(lhs::E, rhs::AbstractReactantEnum{E}) where {E}
+        function $(jlop)(lhs::E, rhs::AbstractReactantEnum{E}) where {E<:Base.Enum}
             return $(jlop)(_enum_payload(lhs), _enum_payload(rhs))
         end
     end
