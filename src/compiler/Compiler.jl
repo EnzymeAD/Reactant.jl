@@ -19,6 +19,7 @@ import ..Reactant:
     TracedType,
     MPI_REQUEST_WIDTH
 import Reactant: OptimizeCommunicationOptions, ShardyPropagationOptions, CompileOptions
+using JSON: JSON
 using ..Reactant.TracedUtils: get_mlir_data, get_paths
 using Reactant_jll: Reactant_jll
 
@@ -995,6 +996,21 @@ Base.@nospecializeinfer function compile_mlir!(
         end
     end
 
+    # Before full optimization the elementwise chains are split across batched scalar
+    # functions, where the rewrite finds nothing to do.
+    if compile_options.poseidon !== nothing && compile_options.optimization_passes === :all
+        poseidon = compile_options.poseidon
+        profile = if poseidon.profile
+            poseidon_profile(mod, compiled_f, seen_args, linear_args, is_sharded, client)
+        end
+        pipeline = String(poseidon; profile_file=something(profile, poseidon.profile_file))
+        try
+            run_pass_pipeline!(mod, pipeline, "poseidon_rewrite")
+        finally
+            profile === nothing || rm(profile; force=true)
+        end
+    end
+
     if compile_options.multifloat !== nothing
         run_pass_pipeline!(mod, String(compile_options.multifloat), "multifloat")
     end
@@ -1352,6 +1368,125 @@ function __resolve_device_and_client(client, seen_args, linear_args, is_sharded)
     end
 
     return (client, device)
+end
+
+# Runs a copy of `mod` with `poseidon-profile`'s results added, differentiated as
+# `Enzyme.autodiff` is, on the concrete arguments the function is compiled for, and writes the
+# ranges and sensitivities it returns to a file in the format of `poseidon-rewrite`'s profile.
+# Returns the file's path.
+function poseidon_profile(mod, compiled_f, seen_args, linear_args, is_sharded, client)
+    if !(XLA.runtime(client) isa Val{:PJRT}) || is_sharded
+        error(
+            "PoseidonOptions(profile=true) needs the PJRT runtime and unsharded arguments"
+        )
+    end
+    concrete = IdDict(v => k for (k, v) in seen_args if v isa TracedType)
+    buffers = map(linear_args) do arg
+        carg = get(concrete, arg, nothing)
+        if !(carg isa Union{Reactant.ConcretePJRTArray,Reactant.ConcretePJRTNumber})
+            error("PoseidonOptions(profile=true) needs a concrete value for each argument")
+        end
+        return only(XLA.unsynced_buffer(carg.data))
+    end
+    device = isempty(buffers) ? XLA.default_device(client) : XLA.device(first(buffers))
+
+    name = String(MLIR.IR.getattr(compiled_f, "sym_name"))
+    nresults = MLIR.IR.nresults(MLIR.IR.Type(MLIR.IR.getattr(compiled_f, "function_type")))
+    profiled = copy(mod)
+    try
+        run_pass_pipeline!(
+            profiled,
+            join(
+                [
+                    "poseidon-profile",
+                    enzyme_pass,
+                    "canonicalize",
+                    "remove-unnecessary-enzyme-ops",
+                    "enzyme-simplify-math",
+                ],
+                ",",
+            ),
+            "poseidon_profile",
+        )
+        func = MLIR.IR.@dispose sym_table = MLIR.IR.SymbolTable(profiled) begin
+            MLIR.IR.lookup(sym_table, "main") === nothing ||
+                error("PoseidonOptions(profile=true) cannot run a module with a @main")
+            MLIR.IR.lookup(sym_table, name)
+        end
+        ftype = MLIR.IR.Type(MLIR.IR.getattr(func, "function_type"))
+        nprofiled = MLIR.IR.nresults(ftype)
+        # Where each result goes: the core, then the input and which bound, or the
+        # statistic.
+        places = map((nresults + 1):nprofiled) do i
+            attrs = MLIR.IR.getattr(func, "res_attrs")[i - 1]
+            core = String(attrs["poseidon.core"])
+            T = MLIR.IR.julia_type(eltype(MLIR.IR.result(ftype, i)))
+            bound = MLIR.API.mlirDictionaryAttrGetElementByName(attrs, "poseidon.bound")
+            bound.ptr == C_NULL &&
+                return (core, "sensitivity", String(attrs["poseidon.sensitivity"]), T)
+            min = String(MLIR.IR.Attribute(bound)) == "min"
+            return (core, String(attrs["poseidon.input"]), min ? 1 : 2, T)
+        end
+
+        # XLA runs the function called main.
+        MLIR.IR.setattr!(func, "sym_name", MLIR.IR.Attribute("main"))
+        MLIR.IR.setattr!(func, "sym_visibility", MLIR.IR.Attribute("public"))
+        run_pass_pipeline!(
+            profiled, "drop-unsupported-attributes", "drop_enzymexla_attributes"
+        )
+        exec = XLA.compile(
+            client,
+            profiled;
+            compile_options=XLA.make_compile_options(;
+                device_id=Int64(XLA.device_ordinal(device))
+            ),
+            num_parameters=length(linear_args),
+            num_outputs=nprofiled,
+            is_sharded=false,
+            num_replicas=1,
+            num_partitions=1,
+        )
+        outputs = GC.@preserve buffers XLA.execute_sharded(
+            exec,
+            device,
+            Tuple(buffer.buffer for buffer in buffers),
+            ntuple(Returns(UInt8(0)), length(buffers)),
+            Val(nprofiled),
+        )
+
+        # JSON has no number for the values that are not finite.
+        function json_number(x)
+            return if isfinite(x)
+                Float64(x)
+            elseif isnan(x)
+                "nan"
+            elseif x > 0
+                "inf"
+            else
+                "-inf"
+            end
+        end
+        profile = Dict{String,Dict{String,Dict{String,Any}}}()
+        for ((core, key, place, T), output) in zip(places, outputs[(nresults + 1):end])
+            value = Vector{T}(undef, 1)
+            GC.@preserve value XLA.to_host(only(output), pointer(value), nothing)
+            measured = get!(profile, core) do
+                Dict("ranges" => Dict{String,Any}(), "sensitivity" => Dict{String,Any}())
+            end
+            if key == "sensitivity"
+                measured["sensitivity"][place] = json_number(only(value))
+            else
+                range = get!(() -> Any[nothing, nothing], measured["ranges"], key)
+                range[place] = json_number(only(value))
+            end
+        end
+        path, io = mktemp()
+        JSON.print(io, profile)
+        close(io)
+        return path
+    finally
+        MLIR.IR.dispose(profiled)
+    end
 end
 
 function compile_xla(f, args; kwargs...)

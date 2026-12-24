@@ -109,7 +109,11 @@ include("accelerators/Accelerators.jl")
 include("CompileOptions.jl")
 
 export OptimizeCommunicationOptions,
-    ShardyPropagationOptions, CompileOptions, MultiFloatOptions, RaiseOptions
+    ShardyPropagationOptions,
+    CompileOptions,
+    MultiFloatOptions,
+    PoseidonOptions,
+    RaiseOptions
 
 include("Configuration.jl")
 include("Sharding.jl")
