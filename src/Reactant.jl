@@ -365,6 +365,8 @@ function initialize_ptrs()
         "__kmpc_for_static_fini",
         "__kmpc_for_static_init_8u",
         "__kmpc_fork_call",
+        "__kmpc_reduce",
+        "__kmpc_end_reduce",
     )
         MLIR.API.EnzymeJaXMapSymbol(name, Libdl.dlsym(LLVMOpenMP_jll.libomp_handle, name))
     end
