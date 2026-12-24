@@ -82,49 +82,24 @@ function XLA.compile(
     )
 end
 
-function execute_ir(N, M, n_outs, with_device::Bool, nmesh_ids::Int64)
+function execute_ir(N, n_outs)
     ptr = @static if VERSION < v"1.12"
         sizeof(Int) == sizeof(Int64) ? "i64" : "i32"
     else
         "ptr"
     end
     cint = sizeof(Cint) == sizeof(Int64) ? "i64" : "i32"
-    args = N > 0 ? ", [$N x $ptr] %inps, [$M x i8] %donated" : ""
-    if with_device
-        args = "$ptr %dev $args"
-    else
-        args = "[$nmesh_ids x $ptr] %mesh_ids $args"
-    end
+    args = N > 0 ? ", [$N x $ptr] %inps, [$N x i8] %donated" : ""
+    args = "$ptr %dev $args"
 
     stores = N > 0 ? """
    store [$N x $ptr] %inps, [$N x $ptr]* %inpa
-   store [$M x i8] %donated, [$M x i8]* %dona
+   store [$N x i8] %donated, [$N x i8]* %dona
    	""" : ""
-
-    if !with_device
-        stores *= """
-      store [$nmesh_ids x $ptr] %mesh_ids, [$nmesh_ids x $ptr]* %mesha
-      		"""
-    end
-
-    extra_str1 = with_device ? "$ptr" : "[$nmesh_ids x $ptr]*, i64"
-    extra_str2 = if with_device
-        "$ptr %dev"
-    else
-        "[$(nmesh_ids) x $ptr]* nocapture readonly %mesha, i64 $(nmesh_ids)"
-    end
-
-    fn = if with_device
-        "@XLAExecuteSharded"
-    else
-        "@XLAExecute"
-    end
 
     decls = """
 declare void @XLAExecuteSharded($ptr %exec, $cint %num_args, [$N x $ptr]* readonly nocapture %op_args, $ptr %device, 
-[$M x i8]* nocapture readonly %is_arg_donatable, $cint %num_results, [$n_outs x $ptr]* writeonly nocapture %op_results, i8* writeonly nocapture %futures, [$n_outs x $ptr]* writeonly nocapture %future_results)
-
-declare void @XLAExecute($ptr %exec, $cint %op_args_len, [$N x $ptr]* readonly nocapture %op_args, [$M x i8]* nocapture readonly %is_arg_donatable, $cint %num_results, [$n_outs x $ptr]* writeonly nocapture %op_results, i8* writeonly nocapture %futures, [$n_outs x $ptr]* writeonly nocapture %future_results)
+[$N x i8]* nocapture readonly %is_arg_donatable, $cint %num_results, [$n_outs x $ptr]* writeonly nocapture %op_results, i8* writeonly nocapture %futures, [$n_outs x $ptr]* writeonly nocapture %future_results)
     """
 
     res = if n_outs == 0
@@ -134,11 +109,10 @@ declare void @XLAExecute($ptr %exec, $cint %op_args_len, [$N x $ptr]* readonly n
         define { i8 } @f($ptr %exec, $args) alwaysinline {
            entry:
            	%inpa = alloca [$N x $ptr]
-           	%dona = alloca [$M x i8]
-           	%mesha = alloca [$nmesh_ids x $ptr]
+           	%dona = alloca [$N x i8]
            	$stores
            	%futa = alloca i8
-           	call void $fn($ptr %exec, $cint $N, [$N x $ptr]* nocapture readonly %inpa, $extra_str2, [$M x i8]* nocapture readonly %dona, $cint $n_outs, [$n_outs x $ptr]* nocapture readnone null, i8* nocapture writeonly %futa, [$n_outs x $ptr]* nocapture readnone null)
+           	call void @XLAExecuteSharded($ptr %exec, $cint $N, [$N x $ptr]* nocapture readonly %inpa, $ptr %dev, [$N x i8]* nocapture readonly %dona, $cint $n_outs, [$n_outs x $ptr]* nocapture readnone null, i8* nocapture writeonly %futa, [$n_outs x $ptr]* nocapture readnone null)
            	%fut = load i8, i8* %futa
            	%fca.2.insert = insertvalue { i8 } undef, i8 %fut, 0
            	ret { i8 } %fca.2.insert
@@ -151,13 +125,12 @@ declare void @XLAExecute($ptr %exec, $cint %op_args_len, [$N x $ptr]* readonly n
         define { [$n_outs x $ptr], [$n_outs x $ptr], i8 } @f($ptr %exec, $args) alwaysinline {
            entry:
            	%inpa = alloca [$N x $ptr]
-           	%dona = alloca [$M x i8]
+           	%dona = alloca [$N x i8]
            	%outa = alloca [$n_outs x $ptr]
            	%futpa = alloca [$n_outs x $ptr]
-           	%mesha = alloca [$nmesh_ids x $ptr]
            	$stores
            	%futa = alloca i8
-           	call void $fn($ptr %exec, $cint $N, [$N x $ptr]* nocapture readonly %inpa, $extra_str2, [$M x i8]* nocapture readonly %dona, $cint $n_outs, [$n_outs x $ptr]* nocapture writeonly %outa, i8* nocapture writeonly %futa, [$n_outs x $ptr]* nocapture writeonly %futpa)
+           	call void @XLAExecuteSharded($ptr %exec, $cint $N, [$N x $ptr]* nocapture readonly %inpa, $ptr %dev, [$N x i8]* nocapture readonly %dona, $cint $n_outs, [$n_outs x $ptr]* nocapture writeonly %outa, i8* nocapture writeonly %futa, [$n_outs x $ptr]* nocapture writeonly %futpa)
            	%out = load [$n_outs x $ptr], [$n_outs x $ptr]* %outa
            	%fut = load i8, i8* %futa
            	%futp = load [$n_outs x $ptr], [$n_outs x $ptr]* %futpa
@@ -179,7 +152,7 @@ end
     donated_args::NTuple{N,UInt8},
     ::Val{n_outs},
 ) where {N,n_outs}
-    ir = execute_ir(N, N, n_outs, true, 0)
+    ir = execute_ir(N, n_outs)
     results = []
     for i in 1:n_outs
         push!(
