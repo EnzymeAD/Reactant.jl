@@ -1577,8 +1577,9 @@ Reactant.@reactant_overlay function (func::LLVMFunc{F,tt})(
         push!(wrapper_tys, cullvm_ty)
     end
 
-    symtab = MLIR.IR.SymbolTable(MLIR.IR.Operation(mod))
-    gpufunc = MLIR.IR.lookup(symtab, fname)
+    gpufunc = LLVM.@dispose symtab = MLIR.IR.SymbolTable(MLIR.IR.Operation(mod)) begin
+        MLIR.IR.lookup(symtab, fname)
+    end
     MLIR.IR.setattr!(
         gpufunc,
         "CConv",
