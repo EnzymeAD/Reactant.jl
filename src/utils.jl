@@ -364,10 +364,8 @@ function should_rewrite_call(@nospecialize(ft))
     if ft === typeof(Core.Intrinsics.llvmcall)
         return false
     end
-    if ft <: Core.Function
-        if hasfield(typeof(ft), :name) &&
-            hasfield(typeof(ft.name), :name) &&
-            isdefined(ft.name, :name)
+    if ft <: Core.Function && ft isa DataType
+        if isdefined(ft.name, :name)
             namestr = String(ft.name.name)
             if startswith(namestr, "##(overlay (. Reactant (inert REACTANT_METHOD_TABLE)")
                 return false
@@ -375,21 +373,20 @@ function should_rewrite_call(@nospecialize(ft))
         end
 
         # We need this for closures to work
-        if hasfield(typeof(ft), :name) && hasfield(typeof(ft.name), :module)
-            mod = ft.name.module
-            # Don't rewrite primitive ops, tracing utilities, or any MLIR-based functions
-            for nrwmod in no_rewrite_ancestor_modules
-                if has_ancestor(mod, nrwmod)
-                    return false
-                end
+        mod = ft.name.module
+        # Don't rewrite primitive ops, tracing utilities, or any MLIR-based functions
+        for nrwmod in no_rewrite_ancestor_modules
+            if has_ancestor(mod, nrwmod)
+                return false
             end
-            if string(mod) == "CUDA"
-                if ft.name.name == Symbol("#launch_configuration")
-                    return false
-                end
-                if ft.name.name == Symbol("cudaconvert")
-                    return false
-                end
+        end
+        modname = nameof(mod)
+        if parentmodule(mod) === mod && (modname === :CUDA || modname === :CUDACore)
+            if ft.name.name == Symbol("#launch_configuration")
+                return false
+            end
+            if ft.name.name == Symbol("cudaconvert")
+                return false
             end
         end
     end
