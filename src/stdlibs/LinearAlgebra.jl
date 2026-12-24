@@ -308,7 +308,7 @@ function overloaded_mul!(
             @opcall(
                 multiply(
                     tmp,
-                    @opcall(fill(Reactant.promote_to(TracedRNumber{T}, α), size(tmp)))
+                    @opcall(fill(Reactant.promote_to(TracedRNumber{T}, α), size(tmp))),
                 )
             )
         end
@@ -920,14 +920,12 @@ end
 function LinearAlgebra.pinv(
     A::AnyTracedRMatrix;
     atol::Real=0.0,
-    rtol::Real=(
-        eps(real(float(Reactant.unwrapped_eltype(A)))) * min(size(A)...)
-    ) * iszero(atol),
+    rtol::Real=(eps(real(float(unwrapped_eltype(A)))) * min(size(A)...)) * iszero(atol),
 )
     m, n = size(A)
-    T = float(Reactant.unwrapped_eltype(A))
+    T = float(unwrapped_eltype(A))
     isempty(A) && return fill!(similar(A, T, n, m), zero(T))
-    return Reactant.with_config(; dot_general_precision=Reactant.PrecisionConfig.HIGHEST) do
+    return with_config(; dot_general_precision=PrecisionConfig.HIGHEST) do
         F = LinearAlgebra.svd(A; full=false)
         maxabsS = maximum(F.S)
         tol = max(rtol * maxabsS, oftype(maxabsS, atol))

@@ -156,7 +156,7 @@ end
     @test Array(@jit(mul_const_vec(tall_ra))) ≈ tall * v rtol = 1e-3
 
     # one `dot_general`, not one op per output element
-    hlo = repr(@code_hlo(optimize = false, mul_const_rhs(W_ra)))
+    hlo = repr(@code_hlo(optimize=false, mul_const_rhs(W_ra)))
     @test count("stablehlo.dot_general", hlo) == 1
     @test count("stablehlo.concatenate", hlo) == 0
 
@@ -625,13 +625,14 @@ end
 @testset "pinv" begin
     @testset "Square nonsingular: $T" for T in (Float32, Float64, ComplexF64)
         (T == Float64 || T == ComplexF64) && RunningOnTPU && continue
-        A = T == ComplexF64 ? T[2+im 1-im; 0 3+2im] : T[2 1; 1 3]
+        A = T == ComplexF64 ? T[2 + im 1 - im; 0 3 + 2im] : T[2 1; 1 3]
         @test Array(@jit(pinv(Reactant.to_rarray(A)))) ≈ pinv(A) atol = 1e-4 rtol = 1e-3
     end
 
     @testset "Singular and zero matrices" begin
         A_sing = Float64[1 2; 2 4]
-        RunningOnTPU || @test Array(@jit(pinv(Reactant.to_rarray(A_sing)))) ≈ pinv(A_sing) atol = 1e-10
+        RunningOnTPU ||
+            @test Array(@jit(pinv(Reactant.to_rarray(A_sing)))) ≈ pinv(A_sing) atol = 1e-10
         A_zero = zeros(Float32, 3, 3)
         res_zero = Array(@jit(pinv(Reactant.to_rarray(A_zero))))
         @test all(iszero, res_zero)
@@ -652,8 +653,10 @@ end
         if !RunningOnTPU
             fn_atol = X -> pinv(X; atol=1e-2)
             fn_rtol = X -> pinv(X; rtol=1e-2)
-            @test Array(@jit(fn_atol(Reactant.to_rarray(A)))) ≈ pinv(A; atol=1e-2) atol = 1e-10
-            @test Array(@jit(fn_rtol(Reactant.to_rarray(A)))) ≈ pinv(A; rtol=1e-2) atol = 1e-10
+            @test Array(@jit(fn_atol(Reactant.to_rarray(A)))) ≈ pinv(A; atol=1e-2) atol =
+                1e-10
+            @test Array(@jit(fn_rtol(Reactant.to_rarray(A)))) ≈ pinv(A; rtol=1e-2) atol =
+                1e-10
         end
     end
 end
