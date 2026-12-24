@@ -46,6 +46,7 @@ genrule(
         "@xla//xla/pjrt/proto:execute_options.proto",
         "@xla//xla/pjrt/proto:compile_options.proto",
         "@xla//xla/stream_executor:device_description.proto",
+        "@xla//xla/stream_executor:gpu_compute_capability.proto",
         "@xla//xla/stream_executor/cuda:cublas_lt_matmul_algorithm.proto",
         "@xla//xla/stream_executor/cuda:cuda_compute_capability.proto",
         "@xla//xla/stream_executor/gpu:blas_lt_matmul_algorithm.proto",
