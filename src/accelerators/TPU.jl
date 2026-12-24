@@ -126,7 +126,7 @@ function download_libtpu_if_needed(path=nothing)
                 tmp_dir = mktempdir(path)
                 zip_file_path = joinpath(tmp_dir, "tpu.zip")
                 Downloads.download(
-                    "https://storage.googleapis.com/libtpu-nightly-releases/wheels/libtpu/libtpu-$(LIBTPU_VERSION)+nightly-cp314-cp314-manylinux_2_31_x86_64.whl",
+                    "https://storage.googleapis.com/libtpu-nightly-releases/wheels/libtpu/libtpu-$(LIBTPU_VERSION)+nightly-cp312-abi3-manylinux_2_31_x86_64.whl",
                     zip_file_path,
                 )
                 run(
