@@ -6,7 +6,6 @@ const ReactantCUDAExt = Base.get_extension(Reactant, :ReactantCUDAExt)
 const RunningOnCPU = Reactant.XLA.platform_name(Reactant.XLA.default_backend()) == "cpu"
 const RunningOnTPU = Reactant.XLA.platform_name(Reactant.XLA.default_backend()) == "tpu"
 const RunningOnCUDA = Reactant.XLA.platform_name(Reactant.XLA.default_backend()) == "cuda"
-const cfunction_closure = Sys.ARCH === :x86_64 || Sys.ARCH === :i686
 
 # LLVM's X86 backend marks bf16 vector types legal on hosts advertising avx512_bf16 but has
 # no selection patterns for them, so vectorized bf16 code aborts during instruction
@@ -106,7 +105,7 @@ end
             CUDACore._initialization_world[] = ext_world - 1
         end
 
-        if (RunningOnCUDA || (RunningOnCPU && has_invoke_frozen)) && cfunction_closure
+        if RunningOnCUDA || (RunningOnCPU && has_invoke_frozen)
             x = Float32[1, 2, 3, 4]
             @test Array(@jit cb_double(Reactant.to_rarray(x))) == Float32[2, 4, 6, 8]
         end
