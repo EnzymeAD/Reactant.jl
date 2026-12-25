@@ -594,9 +594,11 @@ function libdevice_load_cse_kernel!(x, y)
     @inbounds begin
         a = x[i]
         s = sin(y[i])
-        # Distinct index expression so Julia's SSA optimizer does not CSE before LLVM,
-        # while LLVM GVN/EarlyCSE eliminates the second load once @__nv_sin is memory(none).
-        b = x[(i + 1) - 1]
+        # Distinct same-width index expression so Julia's SSA optimizer does not CSE before
+        # LLVM, while InstSimplify + GVN/EarlyCSE eliminates the second load once @__nv_sin
+        # is memory(none) (including under raising/TPU where InstCombine is disabled and
+        # LLVM.jl 9 preserves Int32 GEP indices instead of widening to Int).
+        b = x[(i + one(i)) - one(i)]
         x[i] = a + b + s
     end
     return nothing
@@ -612,7 +614,7 @@ function libdevice_sincos_load_cse_kernel!(out_s, out_c, x, y)
     @inbounds begin
         a = x[i]
         s, c = sincos(y[i])
-        b = x[(i + 1) - 1]
+        b = x[(i + one(i)) - one(i)]
         out_s[i] = a + s
         out_c[i] = b + c
     end
