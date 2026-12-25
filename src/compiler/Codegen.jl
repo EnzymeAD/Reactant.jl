@@ -902,10 +902,20 @@ function codegen_flatten!(
                     end
                 else
                     if DEBUG_DISABLE_RESHARDING[]
-                        error(lazy"Resharding is disabled. Problematic input:\ntypeof: \
-                               $(typeof(carg))\nsize: $(size(carg))\nsharding: \
-                               $(carg.sharding)\nInput Index: $(i)\nInput Path: \
-                               $(Base.tail(Base.tail(path)))")
+                        error(
+                            LazyString(
+                                "Resharding is disabled. Problematic input:\ntypeof: ",
+                                typeof(carg),
+                                "\nsize: ",
+                                size(carg),
+                                "\nsharding: ",
+                                carg.sharding,
+                                "\nInput Index: ",
+                                i,
+                                "\nInput Path: ",
+                                Base.tail(Base.tail(path)),
+                            ),
+                        )
                     end
 
                     push!(flatten_code, :($usbuf = $carg_sym))
@@ -1009,10 +1019,20 @@ function codegen_flatten!(
                     push!(flatten_code, :($sbuf = XLA.unsynced_buffer($usbuf)))
                 else
                     if DEBUG_DISABLE_RESHARDING[]
-                        error(lazy"Resharding is disabled. Problematic input:\ntypeof: \
-                               $(typeof(carg))\nsize: $(size(carg))\nsharding: \
-                               $(carg.sharding)\nInput Index: $(i)\nInput Path: \
-                               $(Base.tail(Base.tail(path)))")
+                        error(
+                            LazyString(
+                                "Resharding is disabled. Problematic input:\ntypeof: ",
+                                typeof(carg),
+                                "\nsize: ",
+                                size(carg),
+                                "\nsharding: ",
+                                carg.sharding,
+                                "\nInput Index: ",
+                                i,
+                                "\nInput Path: ",
+                                Base.tail(Base.tail(path)),
+                            ),
+                        )
                     end
 
                     device_sym = gensym(:device)

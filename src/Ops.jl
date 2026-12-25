@@ -3547,10 +3547,12 @@ We return a NamedTuple with the following fields:
         cached = cache[key]
         # The cache key doesn't include the physical device ids, so make sure we don't
         # silently reuse a mesh which is placed on a different set of devices.
-        @assert cached.mesh.device_ids == m.device_ids lazy"All meshes must have the same \
-                                                        device ids, got \
-                                                        $(cached.mesh.device_ids) and \
-                                                        $(m.device_ids)"
+        @assert cached.mesh.device_ids == m.device_ids LazyString(
+            "All meshes must have the same device ids, got ",
+            cached.mesh.device_ids,
+            " and ",
+            m.device_ids,
+        )
         return cached
     end
     result = mesh(
@@ -3586,10 +3588,10 @@ end
     end
 
     sorted_logical_device_ids = Base.sort(logical_device_ids)
-    @assert sorted_logical_device_ids == 0:(ndevices - 1) lazy"sorted logical_device_ids \
-                                                           must be the same \
-                                                           as iota(product(axes)), got \
-                                                           $(sorted_logical_device_ids)"
+    @assert sorted_logical_device_ids == 0:(ndevices - 1) LazyString(
+        "sorted logical_device_ids must be the same as iota(product(axes)), got ",
+        sorted_logical_device_ids,
+    )
 
     # error: if the ordered device ids are the same as iota(product(axes)), no need to
     # specify them for simplicity
