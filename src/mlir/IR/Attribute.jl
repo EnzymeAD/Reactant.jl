@@ -816,32 +816,32 @@ function Base.getindex(attr::Attribute, i)
         end
     elseif isdenseelements(attr)
         elem_type = julia_type(eltype(type(attr)))
-        if elem_type isa Bool
+        if elem_type === Bool
             API.mlirDenseElementsAttrGetBoolValue(attr, i)
-        elseif elem_type isa Int8
+        elseif elem_type === Int8
             API.mlirDenseElementsAttrGetInt8Value(attr, i)
-        elseif elem_type isa UInt8
+        elseif elem_type === UInt8
             API.mlirDenseElementsAttrGetUInt8Value(attr, i)
-        elseif elem_type isa Int16
+        elseif elem_type === Int16
             API.mlirDenseElementsAttrGetInt16Value(attr, i)
-        elseif elem_type isa UInt16
+        elseif elem_type === UInt16
             API.mlirDenseElementsAttrGetUInt16Value(attr, i)
-        elseif elem_type isa Int32
+        elseif elem_type === Int32
             API.mlirDenseElementsAttrGetInt32Value(attr, i)
-        elseif elem_type isa UInt32
+        elseif elem_type === UInt32
             API.mlirDenseElementsAttrGetUInt32Value(attr, i)
-        elseif elem_type isa Int64
+        elseif elem_type === Int64
             API.mlirDenseElementsAttrGetInt64Value(attr, i)
-        elseif elem_type isa UInt64
+        elseif elem_type === UInt64
             API.mlirDenseElementsAttrGetUInt64Value(attr, i)
-        elseif elem_type isa Float32
+        elseif elem_type === Float32
             API.mlirDenseElementsAttrGetFloatValue(attr, i)
-        elseif elem_type isa Float64
+        elseif elem_type === Float64
             API.mlirDenseElementsAttrGetDoubleValue(attr, i)
-        elseif elem_type isa String # TODO(#2244) does this case work?
+        elseif elem_type === String # TODO(#2244) does this case work?
             String(API.mlirDenseElementsAttrGetStringValue(attr, i))
         else
-            throw("unsupported element type $(elem_type)")
+            error(lazy"unsupported element type $(elem_type)")
         end
     else
         if isdensearray(attr, Bool)
@@ -871,35 +871,35 @@ function Base.iterate(attr::Attribute, state=1)
 end
 
 function Base.getindex(attr::Attribute)
-    @assert isdenseelements(attr) "attribute $(attr) is not a dense elements attribute"
-    @assert issplat(attr) "attribute $(attr) is not splatted (more than one different elements)"
+    @assert isdenseelements(attr) lazy"attribute $(attr) is not a dense elements attribute"
+    @assert issplat(attr) lazy"attribute $(attr) is not splatted (more than one different elements)"
     elem_type = julia_type(eltype(type(attr)))
-    if elem_type isa Bool
+    if elem_type === Bool
         API.mlirDenseElementsAttrGetBoolSplatValue(attr)
-    elseif elem_type isa Int8
+    elseif elem_type === Int8
         API.mlirDenseElementsAttrGetInt8SplatValue(attr)
-    elseif elem_type isa UInt8
+    elseif elem_type === UInt8
         API.mlirDenseElementsAttrGetUInt8SplatValue(attr)
-    elseif elem_type isa Int16
+    elseif elem_type === Int16
         API.mlirDenseElementsAttrGetInt16SplatValue(attr)
-    elseif elem_type isa UInt16
+    elseif elem_type === UInt16
         API.mlirDenseElementsAttrGetUInt16SplatValue(attr)
-    elseif elem_type isa Int32
+    elseif elem_type === Int32
         API.mlirDenseElementsAttrGetInt32SplatValue(attr)
-    elseif elem_type isa UInt32
+    elseif elem_type === UInt32
         API.mlirDenseElementsAttrGetUInt32SplatValue(attr)
-    elseif elem_type isa Int64
+    elseif elem_type === Int64
         API.mlirDenseElementsAttrGetInt64SplatValue(attr)
-    elseif elem_type isa UInt64
+    elseif elem_type === UInt64
         API.mlirDenseElementsAttrGetUInt64SplatValue(attr)
-    elseif elem_type isa Float32
+    elseif elem_type === Float32
         API.mlirDenseElementsAttrGetFloatSplatValue(attr)
-    elseif elem_type isa Float64
+    elseif elem_type === Float64
         API.mlirDenseElementsAttrGetDoubleSplatValue(attr)
-    elseif elem_type isa String # TODO(#2244) does this case work?
+    elseif elem_type === String # TODO(#2244) does this case work?
         String(API.mlirDenseElementsAttrGetStringSplatValue(attr))
     else
-        throw("unsupported element type $(elem_type)")
+        error(lazy"unsupported element type $(elem_type)")
     end
 end
 
