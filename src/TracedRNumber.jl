@@ -1064,14 +1064,26 @@ function Base.ceil(::Type{T}, x::TracedRNumber{<:Integer}) where {T<:Real}
 end
 
 # Concatenation. Numbers in Julia are handled in a much less generic fashion than arrays
+function _typed_cat_numbers(::Type{T}, dim::Int, shape::Dims{N}, x) where {T,N}
+    RT = unwrapped_eltype(T)
+    isempty(x) && return similar(TracedRArray{RT}, ntuple(Returns(0), Val(N)))
+    inputs = Vector{TracedRArray{RT,N}}(undef, length(x))
+    for i in eachindex(x)
+        @inbounds inputs[i] = Reactant.broadcast_to_size(
+            Reactant.promote_to(TracedRNumber{RT}, x[i]), shape
+        )
+    end
+    return @opcall concatenate(inputs, dim)
+end
+
 Base.vcat(x::TracedRNumber...) = Base.typed_vcat(Base.promote_eltypeof(x...), x...)
 function Base.typed_vcat(::Type{T}, x::TracedRNumber...) where {T}
-    return Base.typed_vcat(T, map(Base.Fix2(Reactant.broadcast_to_size, (1,)), x)...)
+    return _typed_cat_numbers(T, 1, (1,), x)
 end
 
 Base.hcat(x::TracedRNumber...) = Base.typed_hcat(Base.promote_eltypeof(x...), x...)
 function Base.typed_hcat(::Type{T}, x::TracedRNumber...) where {T}
-    return Base.typed_hcat(T, map(Base.Fix2(Reactant.broadcast_to_size, (1, 1)), x)...)
+    return _typed_cat_numbers(T, 2, (1, 1), x)
 end
 
 function Base.hvcat(rows::Tuple{Vararg{Int}}, xs::TracedRNumber...)

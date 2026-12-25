@@ -26,7 +26,13 @@ function Base.getindex(
     a::TracedRArray{T,N}, index::Vararg{Union{Int,TracedRNumber{Int}},N}
 ) where {T,N}
     assertscalar("getindex(::TracedRArray, ::Vararg{Int, N})")
-    res = @opcall(reshape(@opcall(dynamic_slice(a, [index...], ones(Int32, N))), Int[]))
+    sliced = if index isa NTuple{N,Int} && checkbounds(Bool, a, index...)
+        starts = collect(Int64, index)
+        @opcall slice(a, starts, starts)
+    else
+        @opcall dynamic_slice(a, [index...], ones(Int32, N))
+    end
+    res = @opcall reshape(sliced, Int[])
     return TracedRNumber{unwrapped_eltype(T)}((), get_mlir_data(res))
 end
 
