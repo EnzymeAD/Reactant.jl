@@ -26141,6 +26141,12 @@ function enzymeSymbolAttrGet(ctx, ptr)
     )::MlirAttribute
 end
 
+struct FindIfrtDeviceAttribute
+    target::Cint
+    out_attribute::Ptr{Cint}
+    found::Bool
+end
+
 struct CachedExec
     exec::Ptr{Cint}
     written::Ptr{UInt8}
@@ -26198,6 +26204,12 @@ struct AllocationInfo
     size::Csize_t
 end
 
+struct FillIfrtDeviceAttributes
+    attributes::Ptr{Cint}
+    max_attributes::Csize_t
+    count::Csize_t
+end
+
 struct JLEstimateRunTimeData
     flops::Int64
     bytes_read::Int64
@@ -26245,75 +26257,77 @@ struct DistributedRuntimeServiceOptions
     shutdown_timeout_in_minutes::Int32
 end
 
-const HeldPjRtClient = Cvoid
-
 const HeldIfrtConstSharding = Cvoid
-
-const LinkableRuntime = Cvoid
-
-const Operation = Cvoid
 
 const DeviceDescription = Cvoid
 
-const Client = Cvoid
-
-const Memory = Cvoid
-
 const PjRtBuffer = Cvoid
-
-const IfRtFutureType = Cvoid
-
-const PjRtClient = Cvoid
-
-const HloComputation = Cvoid
-
-const HloModule = Cvoid
 
 const FutureType = Cvoid
 
 const Device = Cvoid
 
-const HeldIfrtLoadedExecutable = Cvoid
-
 const HeldHloModule = Cvoid
 
-const PjRtLoadedExecutable = Cvoid
+const PJRT_NamedValue = Cvoid
 
 const HloSharding = Cvoid
 
+const HeldPjRtBuffer = Cvoid
+
+const ProfilerSession = Cvoid
+
+const PJRT_Api = Cvoid
+
+const LinkableRuntime = Cvoid
+
+const Client = Cvoid
+
+const IfRtFutureType = Cvoid
+
+const PjRtClient = Cvoid
+
+const HloModule = Cvoid
+
+const HeldIfrtLoadedExecutable = Cvoid
+
+const PjRtLoadedExecutable = Cvoid
+
 const HeldDistributedRuntimeClient = Cvoid
+
+const GrpcServer = Cvoid
+
+const LocalExecutable = Cvoid
 
 const DistributedRuntimeService = Cvoid
 
 const Module = Cvoid
 
-const LLVMContext = Cvoid
-
-const GrpcServer = Cvoid
-
 const HloInstruction = Cvoid
 
-const GPUPerformanceModel = Cvoid
-
 const ProfilerServer = Cvoid
-
-const HeldPjRtBuffer = Cvoid
-
-const HeldIfrtSharding = Cvoid
 
 const MemoryKind = Cvoid
 
 const PjRtDevice = Cvoid
 
-const ProfilerSession = Cvoid
-
-const LocalExecutable = Cvoid
-
 const OpSharding = Cvoid
 
-const PJRT_Api = Cvoid
-
 const HeldIfrtArray = Cvoid
+
+const HeldPjRtClient = Cvoid
+
+const Operation = Cvoid
+
+const Memory = Cvoid
+
+const HloComputation = Cvoid
+
+const LLVMContext = Cvoid
+
+const GPUPerformanceModel = Cvoid
+
+const HeldIfrtSharding = Cvoid
 
 function ReactantHandleCuResult(curesult)
     @ccall Reactant_jll.libReactantExtra.ReactantHandleCuResult(curesult::UInt32)::Cvoid
@@ -26560,6 +26574,33 @@ function ClientGetAddressableDevices(client, out_devices)
     @ccall Reactant_jll.libReactantExtra.ClientGetAddressableDevices(
         client::Ptr{PjRtClient}, out_devices::Ptr{Ptr{PjRtDevice}}
     )::Cvoid
+end
+
+function pjrt_device_process_index(device)
+    @ccall Reactant_jll.libReactantExtra.pjrt_device_process_index(
+        device::Ptr{PjRtDevice}
+    )::Cint
+end
+
+function pjrt_device_get_attributes_size(device)
+    @ccall Reactant_jll.libReactantExtra.pjrt_device_get_attributes_size(
+        device::Ptr{PjRtDevice}
+    )::Csize_t
+end
+
+function pjrt_device_get_attributes(device, attributes, max_attributes)
+    @ccall Reactant_jll.libReactantExtra.pjrt_device_get_attributes(
+        device::Ptr{PjRtDevice}, attributes::Ptr{PJRT_NamedValue}, max_attributes::Csize_t
+    )::Csize_t
+end
+
+function pjrt_device_get_attribute(device, name, name_size, out_attribute)
+    @ccall Reactant_jll.libReactantExtra.pjrt_device_get_attribute(
+        device::Ptr{PjRtDevice},
+        name::Cstring,
+        name_size::Csize_t,
+        out_attribute::Ptr{PJRT_NamedValue},
+    )::Bool
 end
 
 function PjRtDeviceGetAllocatorStats(device, jlstats)
@@ -27408,6 +27449,33 @@ end
 
 function ifrt_DeviceIsAddressable(device)
     @ccall Reactant_jll.libReactantExtra.ifrt_DeviceIsAddressable(device::Ptr{Device})::Bool
+end
+
+function ifrt_DeviceGetProcessIndex(device)
+    @ccall Reactant_jll.libReactantExtra.ifrt_DeviceGetProcessIndex(
+        device::Ptr{Device}
+    )::Cint
+end
+
+function ifrt_DeviceGetAttributesSize(device)
+    @ccall Reactant_jll.libReactantExtra.ifrt_DeviceGetAttributesSize(
+        device::Ptr{Device}
+    )::Csize_t
+end
+
+function ifrt_DeviceGetAttributes(device, attributes, max_attributes)
+    @ccall Reactant_jll.libReactantExtra.ifrt_DeviceGetAttributes(
+        device::Ptr{Device}, attributes::Ptr{PJRT_NamedValue}, max_attributes::Csize_t
+    )::Csize_t
+end
+
+function ifrt_DeviceGetAttribute(device, name, name_size, out_attribute)
+    @ccall Reactant_jll.libReactantExtra.ifrt_DeviceGetAttribute(
+        device::Ptr{Device},
+        name::Cstring,
+        name_size::Csize_t,
+        out_attribute::Ptr{PJRT_NamedValue},
+    )::Bool
 end
 
 function ifrt_DeviceGetLocalHardwareId(device)
