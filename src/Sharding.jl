@@ -53,8 +53,9 @@ struct Mesh{D,ID<:AbstractVector{Int}}
         )
     end
 
+    # Entry `i` of `device_ids` is the physical device id for logical id `i - 1`.
     function Mesh(
-        sorted_device_ids::AbstractVector{<:Integer},
+        device_ids::AbstractVector{<:Integer},
         logical_device_ids::AbstractVector{Int64},
         axis_names::NTuple{D,Union{String,Symbol}},
         axis_sizes::Dims{D},
@@ -69,7 +70,7 @@ struct Mesh{D,ID<:AbstractVector{Int}}
                    `Reactant.set_default_backend(\"cpu\")`." maxlog = 1
         end
         return new{D,typeof(logical_device_ids)}(
-            sorted_device_ids, logical_device_ids, Symbol.(axis_names), axis_sizes
+            device_ids, logical_device_ids, Symbol.(axis_names), axis_sizes
         )
     end
 
@@ -1260,5 +1261,7 @@ function sdy_sharding_to_reactant_sharding(attr, global_device_ids, mod)
         MLIR.IR.Attribute(mlir_attr),
     )
 end
+
+include("MeshUtils.jl")
 
 end
