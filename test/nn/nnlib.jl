@@ -216,9 +216,11 @@ end
                 @code_hlo optimize = false NNlib.scaled_dot_product_attention(q, k, v)
             )
             @test occursin("enzymexla.ml.attention", hlo_pre)
+            @test occursin("HIGH", hlo_pre)
 
             hlo_post = repr(@code_hlo NNlib.scaled_dot_product_attention(q, k, v))
             @test !occursin("enzymexla.ml.attention", hlo_post)
+            @test occursin("precision = [HIGH, HIGH]", hlo_post)
 
             if isdefined(NNlib, :is_fused_attention)
                 @test @jit(NNlib.is_fused_attention(q, k, v))
