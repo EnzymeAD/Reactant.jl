@@ -32,11 +32,11 @@ function Base.convert(::Type{Vector{HloInstruction}}, hlo_computation::HloComput
     GC.@preserve hlo_computation begin
         num_instructions = MLIR.API.hloComputationInstructionCount(hlo_computation.ptr)
     end
-    hlo_instructions = Ref{NTuple{num_instructions,Ptr{Cvoid}}}()
-    GC.@preserve hlo_computation begin
+    hlo_instructions = Vector{Ptr{Cvoid}}(undef, Int(num_instructions))
+    GC.@preserve hlo_computation hlo_instructions begin
         MLIR.API.hloComputationGetInstructionsPostOrder(
             hlo_computation.ptr, num_instructions, hlo_instructions
         )
     end
-    return [map(HloInstruction, hlo_instructions[])...]
+    return [HloInstruction(inst) for inst in hlo_instructions]
 end
