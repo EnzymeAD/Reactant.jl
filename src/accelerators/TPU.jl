@@ -13,7 +13,7 @@ const libtpu_dir = Ref{Union{Nothing,String}}(nothing)
 const RUNNING_IN_CLOUD_TPU_VM = Ref{Union{Nothing,Bool}}(nothing)
 
 # Check https://storage.googleapis.com/libtpu-wheels/index.html for latest
-const LIBTPU_VERSION = "0.0.53.dev20261114"
+const LIBTPU_VERSION = "0.0.56.dev20261224"
 const LIBTPU_SO = "libtpu-$(replace(string(LIBTPU_VERSION), '.' => '_')).so"
 
 function setup_correct_env_vars!()
@@ -126,7 +126,7 @@ function download_libtpu_if_needed(path=nothing)
                 tmp_dir = mktempdir(path)
                 zip_file_path = joinpath(tmp_dir, "tpu.zip")
                 Downloads.download(
-                    "https://storage.googleapis.com/libtpu-nightly-releases/wheels/libtpu/libtpu-$(LIBTPU_VERSION)+nightly-cp314-cp314-manylinux_2_31_x86_64.whl",
+                    "https://storage.googleapis.com/libtpu-nightly-releases/wheels/libtpu/libtpu-$(LIBTPU_VERSION)+nightly-cp312-abi3-manylinux_2_31_x86_64.whl",
                     zip_file_path,
                 )
                 run(

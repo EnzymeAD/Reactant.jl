@@ -193,7 +193,9 @@ function codegen_op!(exprs, op, opname, operands, vars, nvals)
             mod = IR.parent_op(mod)
         end
         callee = IR.flatsymbol(IR.getattr(op, symattr))
-        func = IR.lookup(IR.SymbolTable(mod), callee)
+        func = IR.@dispose symtab = IR.SymbolTable(mod) begin
+            IR.lookup(symtab, callee)
+        end
         isnothing(func) && throw(invalid_argument("function `@$callee` not found"))
         [IR.first_block(IR.region(func, 1))]
     else

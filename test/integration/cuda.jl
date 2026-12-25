@@ -554,6 +554,7 @@ end
         @test !has_enum(f_unknown_void, "nounwind")
         @test !ReactantCUDAExt.has_memory_attr(f_other)
         @test !has_enum(f_other, "nounwind")
+        LLVM.dispose(mod)
     end
 
     ox = collect(Float64, 1:16)
@@ -597,5 +598,37 @@ end
         # Earlier Julia lowers Ptr{T} in `ccall(..., llvmcall)` to `i64`, where
         # `memory(...)` must not be attached.
         @test !occursin("memory_effects", sincos_decls[1])
+    end
+
+    # On TPU/Neuron/Trainium, top-level `:llvm` ops must only be stripped after kernel/JIT
+    # lowering; `optimize = false` (`:none`) must preserve verifiable `llvm.func` ops.
+    Reactant.MLIR.IR.@dispose ctx = Reactant.ReactantContext() begin
+        mod_unopt, _ = Reactant.Compiler.compile_mlir(
+            ctx, libdevice_load_cse!, (x2, y); optimize=false, backend="tpu"
+        )
+        try
+            @test Reactant.MLIR.IR.verify(Reactant.MLIR.IR.Operation(mod_unopt))
+            ir_tpu = repr(Reactant.Compiler.TextualModule(mod_unopt))
+            tpu_sin_decls = filter(
+                l -> occursin("llvm.func", l) && occursin("@__nv_sin(", l),
+                split(ir_tpu, "\n"),
+            )
+            @test length(tpu_sin_decls) == 1
+            @test count(r"llvm\.load .*!llvm\.ptr<1>", ir_tpu) == 2
+        finally
+            Reactant.MLIR.IR.dispose(mod_unopt)
+        end
+
+        mod_opt, _ = Reactant.Compiler.compile_mlir(
+            ctx, libdevice_load_cse!, (x2, y); optimize=true, backend="tpu"
+        )
+        try
+            @test Reactant.MLIR.IR.verify(Reactant.MLIR.IR.Operation(mod_opt))
+            @test all(
+                op -> Reactant.MLIR.IR.dialect(op) != :llvm, Reactant.MLIR.IR.body(mod_opt)
+            )
+        finally
+            Reactant.MLIR.IR.dispose(mod_opt)
+        end
     end
 end
