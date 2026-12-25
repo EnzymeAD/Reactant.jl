@@ -87,7 +87,7 @@ for runtime in (:PJRT, :IFRT)
     @eval function finalize_backend_state(state::$(backend_state))
         state.initialized || return nothing
 
-        @debug "[GETPID $(getpid())] Finalizing backend state, $state"
+        @debug "[GETPID $(getpid())] Finalizing backend state" state
         for (_, client) in state.clients
             free_client(client)
         end
@@ -123,7 +123,7 @@ const global_state = State()
 const is_live = Threads.Atomic{Bool}(true)
 
 function cleanup_backend_state()
-    @debug "[GETPID $(getpid())] Cleanup Backend State, $global_backend_state, $global_state"
+    @debug "[GETPID $(getpid())] Cleanup Backend State" global_backend_state global_state
     finalize_backend_state(global_backend_state)
     shutdown(global_state)
     is_live[] = false
