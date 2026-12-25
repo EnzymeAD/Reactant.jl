@@ -2034,15 +2034,30 @@ function GPUCompiler.optimization_options(job::ReactantCUDAJob)
     return (; instcombine=!raising, fastmath=!raising, aggressiveinstcombine=!raising)
 end
 
-function GPUCompiler.method_table(@nospecialize(job::ReactantCUDAJob))
-    return job.config.params.raising ? REACTANT_CUDA_METHOD_TABLE : CUDACore.method_table
-end
-function GPUCompiler.method_table_view(@nospecialize(job::ReactantCUDAJob))
-    pview = GPUCompiler.get_method_table_view(job.world, CUDACore.method_table)
-    return if job.config.params.raising
-        GPUCompiler.StackedMethodTable(job.world, REACTANT_CUDA_METHOD_TABLE, pview)
-    else
-        pview
+@static if isdefined(GPUCompiler, :method_tables)
+    function GPUCompiler.method_tables(@nospecialize(job::ReactantCUDAJob))
+        base = invoke(GPUCompiler.method_tables, Tuple{CUDACore.AnyCUDAJob}, job)
+        return job.config.params.raising ? (REACTANT_CUDA_METHOD_TABLE, base...) : base
+    end
+else
+    # GPUCompiler 1 keys its inference cache token on `method_table(job)` rather than
+    # `job.config.params`, so raising and non-raising jobs need distinct tables there.
+    @static if !Reactant.GPUCOMPILER_2
+        function GPUCompiler.method_table(@nospecialize(job::ReactantCUDAJob))
+            return if job.config.params.raising
+                REACTANT_CUDA_METHOD_TABLE
+            else
+                CUDACore.method_table
+            end
+        end
+    end
+    function GPUCompiler.method_table_view(@nospecialize(job::ReactantCUDAJob))
+        pview = GPUCompiler.get_method_table_view(job.world, CUDACore.method_table)
+        return if job.config.params.raising
+            GPUCompiler.StackedMethodTable(job.world, REACTANT_CUDA_METHOD_TABLE, pview)
+        else
+            pview
+        end
     end
 end
 
@@ -2330,6 +2345,25 @@ end
 function __init__()
     # Required to unbreak with_profile
     delete!(ENV, "NVTX_INJECTION64_PATH")
+    # Work around a Julia 1.12+ code-cache soundness bug in `add_codeinsts_to_jit!`
+    # (`jl_get_ci_equiv` / `find_equivalent_cached_ci`, JuliaLang/julia#66101): when an
+    # `@nospecialize` GPUCompiler wrapper is inferred without being JIT-compiled in the
+    # current world (for example under `--code-coverage`, where precompiled CodeInstances
+    # are discarded, during `@jit` on `NativeCompilerJob`), a subsequent
+    # `CUDACore.invoke_frozen` call in `CUDACore`'s older initialization world can attach
+    # native code compiled without `ReactantCUDAExt`'s methods onto the latest-world
+    # `CodeInstance`. Precompiling these wrappers ensures their current-world
+    # `CodeInstance`s already have native code before `CUDACore` compiles in its frozen
+    # world.
+    # TODO(#4087): Restrict this guard to Julia versions without JuliaLang/julia#66101
+    # once the fix ships.
+    @static if VERSION >= v"1.12-"
+        precompile(GPUCompiler.get_interpreter, (GPUCompiler.CompilerJob,))
+        precompile(GPUCompiler.method_table_view, (GPUCompiler.CompilerJob,))
+        @static if isdefined(GPUCompiler, :method_tables)
+            precompile(GPUCompiler.method_tables, (GPUCompiler.CompilerJob,))
+        end
+    end
     return nothing
 end
 
