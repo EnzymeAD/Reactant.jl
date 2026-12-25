@@ -990,9 +990,14 @@ Base.@nospecializeinfer function finalize_mlir_fn(
             undef, length(linear_args)
         )
 
+        # Only the top-level function gets shardings on its mutated arguments. Nested functions
+        # (batch bodies, loop bodies, callees) are left to sharding propagation: they may not
+        # return their mutated arguments, and batching changes their argument ranks.
+        sharded_mutated_args = concretein ? mutated_args : Int[]
+
         # If an argument is mutated but is not sharded (aka sharding is NoSharding), we
         # need to force a replicated sharding.
-        for i in mutated_args
+        for i in sharded_mutated_args
             arg = linear_args[i]
             if !haskey(traced_args_to_shardings, arg) && !isempty(mesh_cache)
                 # Force a replicated sharding (it doesn't matter with mesh we use)
@@ -1027,7 +1032,7 @@ Base.@nospecializeinfer function finalize_mlir_fn(
         end
 
         # Ensure the sharding of the mutated arguments is propagated to the results
-        for i in mutated_args
+        for i in sharded_mutated_args
             arg = linear_args[i]
 
             if haskey(traced_args_to_shardings, arg) &&
