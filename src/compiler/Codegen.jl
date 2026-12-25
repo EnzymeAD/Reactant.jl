@@ -343,7 +343,7 @@ function create_result(
         sym = Symbol("result", var_idx[])
         var_idx[] += 1
 
-        @assert haskey(result_stores, path) "Expected $(path) in $(keys(result_stores))"
+        @assert haskey(result_stores, path) lazy"Expected $(path) in $(keys(result_stores))"
         restore = result_stores[path]
         delete!(result_stores, path)
         if path_to_shard_info !== nothing && haskey(path_to_shard_info, path)
@@ -858,17 +858,17 @@ function codegen_flatten!(
     for (i, arg) in enumerate(linear_args)
         paths = ((p for p in get_paths(arg) if length(p) > 0 && p[1] == :args)...,)
         path = if length(paths) == 1
-            paths[1]
+            paths[1]::Tuple
         else
-            throw("Invalid path duplication $(get_paths(arg)) into $(paths)")
+            error(lazy"Invalid path duplication $(get_paths(arg)) into $(paths)")
         end
 
         carg_sym = Symbol(:carg_, i)
         usbuf = Symbol(:usbuf_, i)
 
         flatcode = :(getindex(args, $(path[2])))
-        for p in path[3:end]
-            flatcode = :(traced_getfield($flatcode, $(Meta.quot(p))))
+        for j in 3:length(path)
+            flatcode = :(traced_getfield($flatcode, $(Meta.quot(path[j]))))
         end
 
         if runtime isa Val{:PJRT}
@@ -902,10 +902,10 @@ function codegen_flatten!(
                     end
                 else
                     if DEBUG_DISABLE_RESHARDING[]
-                        error("Resharding is disabled. Problematic input:\ntypeof: \
+                        error(lazy"Resharding is disabled. Problematic input:\ntypeof: \
                                $(typeof(carg))\nsize: $(size(carg))\nsharding: \
                                $(carg.sharding)\nInput Index: $(i)\nInput Path: \
-                               $(path[3:end])")
+                               $(Base.tail(Base.tail(path)))")
                     end
 
                     push!(flatten_code, :($usbuf = $carg_sym))
@@ -924,7 +924,9 @@ function codegen_flatten!(
                         )
                     end
 
-                    resharded_inputs[path[3:end]] = (device_sym, xla_parameter_sharding_sym)
+                    resharded_inputs[Base.tail(Base.tail(path))] = (
+                        device_sym, xla_parameter_sharding_sym
+                    )
 
                     device_to_array_slices, _ = XLA.sharding_to_concrete_array_indices(
                         condensed_op_sharding, size(carg), 0:(ndevices - 1)
@@ -974,7 +976,7 @@ function codegen_flatten!(
                 if arg isa TracedRArray || arg isa TracedRNumber
                     push!(flatten_code, :($sbuf = only(XLA.unsynced_buffer($usbuf))))
                 else
-                    error("Unsupported type $(typeof(arg))")
+                    error(lazy"Unsupported type $(typeof(arg))")
                 end
             end
             # Important to mark donated after we have extracted the data
@@ -1007,10 +1009,10 @@ function codegen_flatten!(
                     push!(flatten_code, :($sbuf = XLA.unsynced_buffer($usbuf)))
                 else
                     if DEBUG_DISABLE_RESHARDING[]
-                        error("Resharding is disabled. Problematic input:\ntypeof: \
+                        error(lazy"Resharding is disabled. Problematic input:\ntypeof: \
                                $(typeof(carg))\nsize: $(size(carg))\nsharding: \
                                $(carg.sharding)\nInput Index: $(i)\nInput Path: \
-                               $(path[3:end])")
+                               $(Base.tail(Base.tail(path)))")
                     end
 
                     device_sym = gensym(:device)
@@ -1471,13 +1473,15 @@ function codegen_unflatten_aliased_args!(
         read_code = aliases_input ? pre_execution_read_code : post_execution_read_code
 
         seen_dsts = Set{Any}()
-        argpath_tail = (argpath::Tuple)[2:end]
+        argpath_tail = Base.tail(argpath::Tuple)
         for path in paths
             path = path::Tuple
             initial_path = path
-            path_tail = path[2:end]
-            # We can optimize cases where we set the arg to itself
-            if path_tail == argpath_tail
+            path_tail = Base.tail(path)
+            # We can optimize cases where we set the arg to itself.
+            # Use `isequal` rather than `==` on untyped `Tuple`s to avoid invalidations from
+            # packages defining `Base.:(==)` on specialized tuple types (e.g. DataStructures).
+            if isequal(path_tail, argpath_tail)
                 continue
             end
             # The destination position is independent of the path prefix; an `:args` and a
