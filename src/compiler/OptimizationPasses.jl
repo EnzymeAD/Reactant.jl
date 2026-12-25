@@ -49,6 +49,22 @@ function _propagate_direction(sym::Symbol)
     return MLIR.API.ENZYMEXLA_PROPAGATE_NONE
 end
 
+function _precision_config(prec::Reactant.PrecisionConfig.T)
+    prec === Reactant.PrecisionConfig.HIGH && return MLIR.API.ENZYMEXLA_PRECISION_HIGH
+    prec === Reactant.PrecisionConfig.HIGHEST && return MLIR.API.ENZYMEXLA_PRECISION_HIGHEST
+    return MLIR.API.ENZYMEXLA_PRECISION_DEFAULT
+end
+
+function _precision_config(
+    prec::Tuple{Reactant.PrecisionConfig.T,Reactant.PrecisionConfig.T}
+)
+    return _precision_config(Int(prec[1]) >= Int(prec[2]) ? prec[1] : prec[2])
+end
+
+function _precision_config(::Nothing)
+    return MLIR.API.ENZYMEXLA_PRECISION_DEFAULT
+end
+
 # Optimization passes via transform dialect
 function optimization_passes(
     compile_options::CompileOptions;
@@ -97,6 +113,7 @@ function optimization_passes(
         Int64(compile_options.loop_unswitch_threshold),              # loop_unswitch_threshold
         !compile_options.disable_pad_optimization_passes,            # enable_pad_optimization_passes
         !compile_options.disable_dot_formation_passes,               # enable_dot_formation_passes
+        _precision_config(Reactant.DOT_GENERAL_PRECISION[]),         # dot_general_precision
         Int64(compile_options.max_reused_const_prop_size),           # max_reused_const_prop_size
         excl_ptr,                                                    # excluded_passes
         Csize_t(length(excl_cstrs)),                                 # num_excluded_passes
