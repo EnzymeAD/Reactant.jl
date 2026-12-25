@@ -430,6 +430,81 @@ end
     end
 end
 
+const CUDACore = ReactantCUDAExt.CUDACore
+
+function capability_kernel!(out)
+    capability = CUDACore.compute_capability()
+    @inbounds out[1] = capability.major
+    @inbounds out[2] = capability.minor
+    return nothing
+end
+
+capability!(out) = (@cuda capability_kernel!(out); nothing)
+
+@testset "Kernels see the GPU they run on" begin
+    out = Reactant.to_rarray(zeros(Int32, 2))
+    if RunningOnCUDA
+        expected = CUDA.zeros(Int32, 2)
+        capability!(expected)
+        @jit capability!(out)
+        @test Array(out) == Array(expected)
+    end
+
+    # Raising must not depend on the GPU
+    @jit raise = true capability!(out)
+    @test Array(out) == [5, 0]
+end
+
+function add_kernel!(y, x)
+    i = threadIdx().x
+    @inbounds y[i] += x[i]
+    return nothing
+end
+
+function double_kernel!(y)
+    i = threadIdx().x
+    @inbounds y[i] *= 2
+    return nothing
+end
+
+function same_name!(y, x)
+    @cuda threads = length(x) name = "kernel" always_inline = true add_kernel!(y, x)
+    @cuda threads = length(x) name = "kernel" always_inline = true double_kernel!(y)
+    return nothing
+end
+maxregs!(y, x) = (@cuda threads = length(x) maxregs = 32 add_kernel!(y, x); nothing)
+function cooperative!(y, x)
+    return (@cuda threads = length(x) cooperative = true add_kernel!(y, x); nothing)
+end
+# Newer versions of CUDA.jl call this option `arch`
+capability!(out, cap) = (@cuda cap = cap capability_kernel!(out); nothing)
+# `@cuda` in CUDA.jl 5 already rejects unknown options, so leave it out
+unknown_option(x) = (CUDA.cufunction(() -> nothing; no_such_option=1); x)
+
+@testset "`@cuda` options" begin
+    x = Reactant.to_rarray(collect(1.0f0:64.0f0))
+    y = Reactant.to_rarray(ones(Float32, 64))
+    @jit same_name!(y, x)
+    @test Array(y) == 2 .* ((1:64) .+ 1)
+
+    y = Reactant.to_rarray(zeros(Float32, 64))
+    @test_logs (:warn, r"`maxregs` is ignored") match_mode = :any @jit maxregs!(y, x)
+    @test Array(y) == 1:64
+
+    @test_throws "`cooperative` isn't supported" @jit cooperative!(y, x)
+    @test_throws "no_such_option" @jit unknown_option(y)
+
+    out = Reactant.to_rarray(zeros(Int32, 2))
+    if RunningOnCUDA
+        @jit capability!(out, v"7.0")
+        @test Array(out) == [7, 0]
+        @test_throws "can't run on this GPU" @jit capability!(out, v"99.0")
+        @test_throws "only supported for kernels" @jit raise = true capability!(out, v"7.0")
+    else
+        @test_throws "only supported for kernels" @jit capability!(out, v"7.0")
+    end
+end
+
 @kernel function fill_cartesian_indices_kernel!(out)
     i, j = @index(Global, NTuple)
     @inbounds out[i, j] = i + 1000j

@@ -200,6 +200,27 @@ function cubinChip(major::Integer, minor::Integer, features::AbstractString=cubi
     return "sm_$(major)$(minor)$(suffix)"
 end
 
+# The CUDA chip and PTX version that Julia compiles kernels for, before they are assembled
+# for `cubinChip` and `cubinFeatures`.
+struct CUDATarget
+    cap::VersionNumber
+    ptx::VersionNumber
+    # Which instructions beyond the portable ones are available: `:arch` for those that are
+    # tied to this exact chip (`sm_90a`), `:baseline` for none (`sm_90`).
+    feature_set::Symbol
+end
+
+# For kernels that must not depend on a particular chip.
+const PORTABLE_CUDA_TARGET = CUDATarget(v"5.0", v"6.3", :baseline)
+
+function CUDATarget(client::XLA.AbstractClient)
+    (; major, minor) = XLA.device_properties(XLA.default_device(client))
+    features = cubinFeatures()
+    ptx = VersionNumber(divrem(parse(Int, chopprefix(features, "+ptx")), 10)...)
+    feature_set = endswith(cubinChip(major, minor, features), "a") ? :arch : :baseline
+    return CUDATarget(VersionNumber(major, minor), ptx, feature_set)
+end
+
 function activate_raising!(is_raising::Bool)
     stack = get!(task_local_storage(), :reactant_is_raising) do
         return Bool[]
@@ -259,6 +280,29 @@ function kernelad()
     return !Base.isempty(stack) && last(stack)
 end
 
+# The CUDA target of the program that is being traced.
+function activate_cuda_target!(target::CUDATarget)
+    stack = get!(task_local_storage(), :reactant_cuda_target) do
+        CUDATarget[]
+    end::Vector{CUDATarget}
+    push!(stack, target)
+    return nothing
+end
+
+function deactivate_cuda_target!(target::CUDATarget)
+    key = :reactant_cuda_target
+    target === last(task_local_storage(key)::Vector{CUDATarget}) ||
+        error("Deactivating wrong Reactant CUDA target context")
+    return pop!(task_local_storage(key)::Vector{CUDATarget})
+end
+
+function cuda_target()
+    key = :reactant_cuda_target
+    haskey(task_local_storage(), key) || return PORTABLE_CUDA_TARGET
+    stack = task_local_storage(key)::Vector{CUDATarget}
+    return Base.isempty(stack) ? PORTABLE_CUDA_TARGET : last(stack)
+end
+
 # The pass pipeline is independent of the model's Julia function and argument types.
 Base.@nospecializeinfer function compile_mlir!(
     mod,
@@ -284,6 +328,9 @@ Base.@nospecializeinfer function compile_mlir!(
     @assert compile_options.optimization_passes !== :kernelad ||
         backend in ("cuda", "rocm", "cpu") "kernelad only supports the cuda, rocm and cpu backends right now"
 
+    cuda_target =
+        XLA.platform_name(client) == "cuda" ? CUDATarget(client) : PORTABLE_CUDA_TARGET
+
     # Explicitly don't use with_block to avoid creating a closure, which creates
     # both compile-time and relocatability issues
 
@@ -305,6 +352,7 @@ Base.@nospecializeinfer function compile_mlir!(
     activate_raising!(is_raising)
     is_kernelad = compile_options.optimization_passes === :kernelad
     activate_kernelad!(is_kernelad)
+    activate_cuda_target!(cuda_target)
 
     fnname = string(f)
     mlir_fn_res = try
@@ -321,6 +369,7 @@ Base.@nospecializeinfer function compile_mlir!(
             )
         end
     finally
+        deactivate_cuda_target!(cuda_target)
         deactivate_kernelad!(is_kernelad)
         deactivate_raising!(is_raising)
         deactivate_sdycache!(sdycache)

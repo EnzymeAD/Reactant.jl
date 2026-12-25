@@ -1548,8 +1548,24 @@ Reactant.@reactant_overlay function (func::LLVMFunc{F,tt})(
     threads::CuDim=1,
     cooperative::Bool=false,
     shmem::Integer=0,
-    call_kwargs...,
+    clustersize::CuDim=1,
+    dependent::Bool=false,
+    stream=nothing,
 ) where {F,tt}
+    for (option, used) in (
+        :cooperative => cooperative,
+        :clustersize => prod(Tuple(clustersize)) != 1,
+        :dependent => dependent,
+    )
+        used && throw(
+            ArgumentError(
+                "`@cuda` option `$option` isn't supported in functions compiled by Reactant",
+            ),
+        )
+    end
+    # XLA chooses the stream
+    call_with_native(warn_ignored_option, :stream, stream)
+
     blockdim = CUDA.CuDim3(blocks)
     threaddim = CUDA.CuDim3(threads)
     mod = MLIR.IR.current_module()
@@ -2054,35 +2070,117 @@ function Base.getproperty(RCP::ReactantCUDACompilerParams, field::Symbol)
     end
 end
 
+# The target to compile a kernel for. It decides what `compute_capability()` returns on the
+# device, and with that which instructions CUDA.jl uses or refuses.
+function kernel_target(arch=nothing, ptx=nothing)
+    # Raised kernels become tensor operations, and `:kernelad` ones are converted to affine
+    # like them. Whether that works shouldn't depend on the GPU, so they don't get to use
+    # instructions of newer chips.
+    portable = raising() || kernelad()
+    target =
+        portable ? Reactant.Compiler.PORTABLE_CUDA_TARGET : Reactant.Compiler.cuda_target()
+    if arch !== nothing || ptx !== nothing
+        target == Reactant.Compiler.PORTABLE_CUDA_TARGET && throw(
+            ArgumentError(
+                "`@cuda` options `arch` and `ptx` are only supported for kernels that run " *
+                "unchanged on a CUDA GPU, not for ones that are raised, compiled with " *
+                "`optimize=:kernelad`, or run on another backend",
+            ),
+        )
+        target = requested_target(target, arch, ptx)
+    end
+    @static if CUVERSION == 5
+        # GPUCompiler then hands the target to Julia's LLVM, which may be too old to know it.
+        support = CUDA.llvm_compat()
+        cap = maximum(filter(<=(target.cap), support.cap))
+        ptx = maximum(filter(<=(target.ptx), support.ptx))
+        target = Reactant.Compiler.CUDATarget(cap, ptx, :baseline)
+    end
+    return target
+end
+
+# Kernels are always assembled for the GPU they run on, `device`, so the requested target can
+# be any that `device` runs the PTX of.
+function requested_target(device, arch, ptx)
+    (; cap, feature_set) = device
+    if arch !== nothing
+        cap, feature_set = @static if CUVERSION == 6
+            sm = CUDACore.SMVersion(arch)
+            VersionNumber(sm.major, sm.minor), sm.feature_set
+        else
+            arch, :baseline
+        end
+        compatible = if feature_set === :arch
+            cap == device.cap && device.feature_set === :arch
+        elseif feature_set === :family
+            cap.major == device.cap.major && cap <= device.cap
+        else
+            cap <= device.cap
+        end
+        compatible || throw(
+            ArgumentError(
+                "a kernel compiled for `arch=$arch` can't run on this GPU, which is " *
+                "$(Reactant.Compiler.cubinChip(device.cap.major, device.cap.minor))",
+            ),
+        )
+    end
+    if ptx !== nothing
+        ptx <= device.ptx ||
+            throw(ArgumentError("PTX $ptx isn't supported, the newest is $(device.ptx)"))
+    else
+        ptx = device.ptx
+    end
+    return Reactant.Compiler.CUDATarget(cap, ptx, feature_set)
+end
+
+# For options that can be ignored without changing what a kernel computes. Printing waits for
+# IO, which crashes when that code is rewritten by Reactant: call this with `call_with_native`.
+function warn_ignored_option(option, value)
+    value === nothing ||
+        @warn "`@cuda` option `$option` is ignored in functions compiled by Reactant" maxlog =
+            1 _id = option
+    return nothing
+end
+
 Reactant.@reactant_overlay function CUDA.cufunction(
-    f::F, tt::TT=Tuple{}; kwargs...
+    f::F,
+    tt::TT=Tuple{};
+    kernel=true,
+    name=nothing,
+    always_inline=false,
+    arch=nothing,
+    cap=nothing, # the old name of `arch`
+    ptx=nothing,
+    minthreads=nothing,
+    maxthreads=nothing,
+    maxregs=nothing,
+    blocks_per_sm=nothing,
+    target_kwargs...,
 ) where {F,TT}
+    # `minthreads` and `maxthreads` have nothing to add: kernels are assembled for the exact
+    # block size they are launched with.
+    call_with_native(warn_ignored_option, :maxregs, maxregs)
+    call_with_native(warn_ignored_option, :blocks_per_sm, blocks_per_sm)
+    target = kernel_target(something(arch, cap, Some(nothing)), ptx)
     res = Base.@lock CUDACore.cufunction_lock begin
         # compile the function
         cache = llvm_compiler_cache(MLIR.IR.current_module())
         effective_tt = _substitute_bfloat16_tt(tt, _bfloat16_compile_type())
         source = GPUCompiler.methodinstance(F, effective_tt)
-        # cuda = CUDA.active_state()
-        device = nothing # cuda.device
-        # config = CUDA.compiler_config(device; kwargs...)::CUDA.CUDACompilerConfig
-        cuda_cap = v"5.0"
-        cuda_ptx = v"6.3"
-        llvm_cap = v"5.0"
-        llvm_ptx = v"6.3"
-        kernel = true
-        always_inline = false
-        name = nothing
-        debuginfo = false
+        (; cap, ptx, feature_set) = target
 
         params = if CUVERSION == 6
-            llvm_sm = CUDACore.SMVersion(cuda_cap.major, cuda_cap.minor)
-            CUDACore.CUDACompilerParams(; sm=llvm_sm, ptx=cuda_ptx)
+            sm = CUDACore.SMVersion(cap.major, cap.minor, feature_set)
+            CUDACore.CUDACompilerParams(; sm, ptx)
         else
-            CUDACore.CUDACompilerParams(; cap=cuda_cap, ptx=cuda_ptx)
+            CUDACore.CUDACompilerParams(; cap, ptx)
         end
 
         config = GPUCompiler.CompilerConfig(
-            GPUCompiler.PTXCompilerTarget(; cap=llvm_cap, ptx=llvm_ptx, debuginfo),
+            # As in CUDA.jl, other options go to the target, which rejects unknown ones
+            GPUCompiler.PTXCompilerTarget(;
+                cap, ptx, feature_set, debuginfo=false, target_kwargs...
+            ),
             # Kernels differentiated by `:kernelad` are converted to affine like raised
             # ones, so compile them the same way (e.g. without vectorization)
             ReactantCUDACompilerParams(params, raising() || kernelad());
