@@ -1131,7 +1131,7 @@ function __lookup_unique_name_in_module(mod, name)
                 return new_name
         end
     end
-    return error(lazy"Mod\n$(mod)\nCould not find unique name for $(name)")
+    return error(LazyString("Mod\n", mod, "\nCould not find unique name for ", name))
 end
 
 function __take_region(compiled_fn)
