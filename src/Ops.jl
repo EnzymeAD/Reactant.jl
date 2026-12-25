@@ -4571,6 +4571,7 @@ end
 end
 
 const _CALLBACK_REGISTRY = Dict{UInt,Any}()
+const _CALLBACK_BOXES = IdDict{Any,Any}()
 const _CALLBACK_LOCK = ReentrantLock()
 
 function _register_callback!(ptr::Ptr{Cvoid}, closure)
@@ -4578,6 +4579,17 @@ function _register_callback!(ptr::Ptr{Cvoid}, closure)
         _CALLBACK_REGISTRY[UInt(ptr)] = closure
     end
     return nothing
+end
+
+function _root_callback_box(f::F) where {F}
+    return @lock _CALLBACK_LOCK begin
+        box = get(_CALLBACK_BOXES, f, nothing)
+        if box === nothing
+            box = Ref{F}(f)
+            _CALLBACK_BOXES[f] = box
+        end
+        box::Base.RefValue{F}
+    end
 end
 
 @inline function _construct_host_julia_buffer(::Type{T}, shape, ptr) where {T}
@@ -4689,25 +4701,23 @@ function (::_StaticJuliaCallback{FVal,OutSpecs,InSpecs})(
     )
 end
 
-struct _JuliaCallback{F,OutSpecs<:Tuple,InSpecs<:Tuple}
-    f::F
-end
+struct _BoxedJuliaCallback{PtrAddr,F,OutSpecs<:Tuple,InSpecs<:Tuple} end
 
-function (cb::_JuliaCallback{F,OutSpecs,InSpecs})(
+function (::_BoxedJuliaCallback{PtrAddr,F,OutSpecs,InSpecs})(
     inputs_ptr::Ptr{Ptr{Cvoid}},
     outputs_ptr::Ptr{Ptr{Cvoid}},
     backend::Int32,
     stream::Ptr{Cvoid},
-)::Bool where {F,OutSpecs<:Tuple,InSpecs<:Tuple}
+)::Bool where {PtrAddr,F,OutSpecs<:Tuple,InSpecs<:Tuple}
+    box = unsafe_pointer_to_objref(Ptr{Cvoid}(PtrAddr))::Base.RefValue{F}
     return _run_julia_callback(
-        cb.f, OutSpecs, InSpecs, inputs_ptr, outputs_ptr, backend, stream
+        box[], OutSpecs, InSpecs, inputs_ptr, outputs_ptr, backend, stream
     )
 end
 
 # Keep `@cfunction` in a `@noinline` method parameterized on the concrete
-# callable type `CB` so that when `CB` is a singleton, Julia compiles a direct
-# C entry point without an LLVM closure trampoline (unsupported on AArch64,
-# ARM, and PPC64).
+# singleton callable type `CB` so Julia compiles a direct C entry point
+# without an LLVM closure trampoline (unsupported on AArch64, ARM, and PPC64).
 @noinline function _compile_callback_cfunction(cb::CB) where {CB}
     return @cfunction($cb, Bool, (
         Ptr{Ptr{Cvoid}},  # inputs
@@ -4727,7 +4737,9 @@ function _make_c_callback(f::F, output_specs::Tuple, input_specs::Tuple) where {
     trampoline = if _can_embed_callback_in_type(f)
         _StaticJuliaCallback{f,out_specs,in_specs}()
     else
-        _JuliaCallback{F,out_specs,in_specs}(f)
+        box = _root_callback_box(f)
+        ptr_addr = UInt(pointer_from_objref(box))
+        _BoxedJuliaCallback{ptr_addr,F,out_specs,in_specs}()
     end
     cfunc = _compile_callback_cfunction(trampoline)
 

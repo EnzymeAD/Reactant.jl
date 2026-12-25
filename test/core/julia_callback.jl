@@ -15,6 +15,22 @@ function (::Type{_TypeCallableCallback})(out, x)
     return nothing
 end
 
+struct _LargeBitsCallback
+    weights::NTuple{16,Float64}
+end
+function (cb::_LargeBitsCallback)(out, x)
+    out .= x .+ cb.weights[1] .+ cb.weights[16]
+    return nothing
+end
+
+mutable struct _MutableAdderCallback
+    delta::Float64
+end
+function (cb::_MutableAdderCallback)(out, x)
+    out .= x .+ cb.delta
+    return nothing
+end
+
 const _CALLBACK_SINK_SEEN = Float32[]
 _callback_sink(s) = (push!(_CALLBACK_SINK_SEEN, s); nothing)
 
@@ -220,15 +236,75 @@ if RunningOnCPU || RunningOnCUDA
         )
     end
 
-    if Sys.ARCH === :x86_64 || Sys.ARCH === :i686
-        @testset "capturing closure" begin
-            function make_adder(v::Vector{Float64})
-                return (out, x) -> (out .= x .+ v[1]; nothing)
+    @testset "boxed capturing closures without cfunction trampolines (#3814)" begin
+        x = Reactant.to_rarray([1.0, 2.0, 3.0])
+
+        # Large isbits callable struct (>64 bytes)
+        large_cb = _LargeBitsCallback(ntuple(Float64, 16))
+        @test isbits(large_cb) && sizeof(large_cb) > 64
+        traced_large(x) = Reactant.Ops.julia_callback(large_cb, ((Float64, size(x)),), x)
+        @test Array(@jit traced_large(x)) ≈ [18.0, 19.0, 20.0]
+        assert_no_cfunction_trampoline(large_cb, ((Float64, (3,)),), ((Float64, (3,)),))
+
+        # Non-isbits closure capturing a Ref (survives GC across repeated executions)
+        function make_counter_cb()
+            cnt = Ref(0)
+            return function (out)
+                cnt[] += 1
+                fill!(out, cnt[])
+                return nothing
             end
-            cb = make_adder([10.0])
-            traced_cl(x) = Reactant.Ops.julia_callback(cb, ((Float64, size(x)),), x)
-            x = Reactant.to_rarray([1.0, 2.0, 3.0])
-            @test Array(@jit traced_cl(x)) ≈ [11.0, 12.0, 13.0]
         end
+        counter_cb = make_counter_cb()
+        @test !isbits(counter_cb)
+        traced_counter() = Reactant.Ops.julia_callback(counter_cb, ((Int64, (1,)),))
+        g_counter = @compile traced_counter()
+        GC.gc()
+        @test Array(g_counter()) == Int64[1]
+        @test Array(g_counter()) == Int64[2]
+        assert_no_cfunction_trampoline(counter_cb, ((Int64, (1,)),), ())
+
+        # Core.Box closure (reassigned captured local)
+        function make_box_cb()
+            n = 0
+            return function (out)
+                n += 10
+                fill!(out, n)
+                return nothing
+            end
+        end
+        box_cb = make_box_cb()
+        @test !isbits(box_cb)
+        traced_box() = Reactant.Ops.julia_callback(box_cb, ((Int64, (1,)),))
+        g_box = @compile traced_box()
+        GC.gc()
+        @test Array(g_box()) == Int64[10]
+        @test Array(g_box()) == Int64[20]
+        assert_no_cfunction_trampoline(box_cb, ((Int64, (1,)),), ())
+
+        # Distinct closures capturing equal-valued Vectors remain independent (IdDict)
+        make_vec_adder(v::Vector{Float64}) = (out, x) -> (out .= x .+ v[1]; nothing)
+        v1 = [10.0]
+        v2 = [10.0]
+        cb1 = make_vec_adder(v1)
+        cb2 = make_vec_adder(v2)
+        traced_v1(x) = Reactant.Ops.julia_callback(cb1, ((Float64, (3,)),), x)
+        traced_v2(x) = Reactant.Ops.julia_callback(cb2, ((Float64, (3,)),), x)
+        g1 = @compile traced_v1(x)
+        g2 = @compile traced_v2(x)
+        v1[1] = 99.0
+        @test Array(g1(x)) ≈ [100.0, 101.0, 102.0]
+        @test Array(g2(x)) ≈ [11.0, 12.0, 13.0]
+        assert_no_cfunction_trampoline(cb1, ((Float64, (3,)),), ((Float64, (3,)),))
+        assert_no_cfunction_trampoline(cb2, ((Float64, (3,)),), ((Float64, (3,)),))
+
+        # Mutable callable struct
+        mut_cb = _MutableAdderCallback(5.0)
+        traced_mut(x) = Reactant.Ops.julia_callback(mut_cb, ((Float64, size(x)),), x)
+        g_mut = @compile traced_mut(x)
+        @test Array(g_mut(x)) ≈ [6.0, 7.0, 8.0]
+        mut_cb.delta = 100.0
+        @test Array(g_mut(x)) ≈ [101.0, 102.0, 103.0]
+        assert_no_cfunction_trampoline(mut_cb, ((Float64, (3,)),), ((Float64, (3,)),))
     end
 end
