@@ -226,6 +226,38 @@ function mpi_recv(
     )
 end
 
+"""
+`mpi_reduce`
+
+Reduces `sendbuf` across all ranks in `comm` with `reduceOp`, and stores the result on rank `root`.
+On every other rank, `recvbuf` is filled with zeros.
+"""
+function mpi_reduce(
+    sendbuf::Value,
+    root::Value,
+    comm::Value;
+    recvbuf::IR.Type,
+    reduceOp,
+    location=Location(),
+)
+    op_ty_results = IR.Type[recvbuf,]
+    operands = Value[sendbuf, root, comm]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[NamedAttribute("reduceOp", reduceOp),]
+
+    return create_operation(
+        "comm.mpi.reduce",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=op_ty_results,
+        result_inference=false,
+    )
+end
+
 function mpi_send(buffer::Value, dest::Value, tag::Value, comm::Value; location=Location())
     op_ty_results = IR.Type[]
     operands = Value[buffer, dest, tag, comm]
@@ -545,6 +577,38 @@ function nccl_recv(peer::Value, comm::Value; recvbuff::IR.Type, location=Locatio
 
     return create_operation(
         "comm.nccl.recv",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=op_ty_results,
+        result_inference=false,
+    )
+end
+
+"""
+`nccl_reduce`
+
+Reduces `sendbuff` across all ranks in `comm` with `reduceOp`, and stores the result on rank `root`.
+On every other rank, `recvbuff` is filled with zeros.
+"""
+function nccl_reduce(
+    sendbuff::Value,
+    root::Value,
+    comm::Value;
+    recvbuff::IR.Type,
+    reduceOp,
+    location=Location(),
+)
+    op_ty_results = IR.Type[recvbuff,]
+    operands = Value[sendbuff, root, comm]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[NamedAttribute("reduceOp", reduceOp),]
+
+    return create_operation(
+        "comm.nccl.reduce",
         location;
         operands,
         owned_regions,
