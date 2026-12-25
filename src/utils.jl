@@ -1,6 +1,3 @@
-using LLVM: LLVM
-using GPUCompiler: GPUCompiler
-
 struct CompilerParams <: GPUCompiler.AbstractCompilerParams
     use_native_interp::Bool
 end
@@ -38,10 +35,6 @@ function GPUCompiler.get_interpreter(@nospecialize(job::NativeCompilerJob))
         ReactantInterpreter(; world=job.world)
     end
 end
-
-# GPUCompiler 2 changed some of the interfaces that Reactant extends and calls. Reactant
-# supports both GPUCompiler 1 and 2, and selects the code for either with this constant.
-const GPUCOMPILER_2 = pkgversion(GPUCompiler) >= v"2"
 
 # GPUCompiler 2 looks up (and filters) the code instances it compiles by the job's cache
 # owner, so that has to be the owner the interpreter above caches them under.
@@ -1056,6 +1049,7 @@ function call_llvm_generator(
             ts_ctx = GPUCompiler.JuliaContext()
             ctx = LLVM.context(ts_ctx)
             LLVM.activate(ctx)
+            llvm_module = nothing
             obj = try
                 # Run in the caller's world: code generation may format values of type
                 # parameters (e.g. GPUCompiler 2 mangles the signature to name relocations),
@@ -1092,7 +1086,7 @@ function call_llvm_generator(
 
                 sfn = LLVM.subprogram(p.entry)
                 if sfn !== nothing
-                    LLVM.set_subprogram!(wrapper_f, sfn)
+                    LLVM.API.LLVMSetSubprogram(wrapper_f, sfn)
                 end
 
                 for f in LLVM.functions(llvm_module)
@@ -1124,10 +1118,14 @@ function call_llvm_generator(
 
                             if shouldemit
                                 LLVM.@dispose b = LLVM.IRBuilder() begin
-                                    LLVM.position!(b, term)
+                                    @static if LLVM_10
+                                        LLVM.position!(b, LLVM.before(term))
+                                    else
+                                        LLVM.position!(b, term)
+                                    end
 
                                     if LLVM.subprogram(f) !== nothing
-                                        LLVM.debuglocation!(
+                                        LLVM.API.LLVMSetCurrentDebugLocation2(
                                             b,
                                             LLVM.DILocation(0, 0, LLVM.subprogram(f)),
                                         )
@@ -1158,12 +1156,16 @@ function call_llvm_generator(
                 LLVM.@dispose builder = LLVM.IRBuilder() begin
                     entry = LLVM.BasicBlock(wrapper_f, "entry")
                     if LLVM.subprogram(wrapper_f) !== nothing
-                        LLVM.debuglocation!(
+                        LLVM.API.LLVMSetCurrentDebugLocation2(
                             builder,
                             LLVM.DILocation(0, 0, LLVM.subprogram(wrapper_f)),
                         )
                     end
-                    LLVM.position!(builder, entry)
+                    @static if LLVM_10
+                        LLVM.position!(builder, LLVM.at_end(entry))
+                    else
+                        LLVM.position!(builder, entry)
+                    end
 
                     args = collect(LLVM.Value, LLVM.parameters(wrapper_f))
                     args[2] = LLVM.bitcast!(builder, args[2], LLVM.PointerType(jlvaluet))
@@ -1271,9 +1273,12 @@ function call_llvm_generator(
                     if isempty(LLVM.blocks(f))
                         continue
                     end
-                    if !Enzyme.Compiler.has_fn_attr(
-                        f, LLVM.StringAttribute("frame-pointer")
-                    )
+                    has_fp = @static if LLVM_10
+                        haskey(LLVM.function_attributes(f), "frame-pointer")
+                    else
+                        Enzyme.Compiler.has_fn_attr(f, LLVM.StringAttribute("frame-pointer"))
+                    end
+                    if !has_fp
                         push!(
                             LLVM.function_attributes(f),
                             LLVM.StringAttribute("frame-pointer", "all"),
@@ -1290,6 +1295,10 @@ function call_llvm_generator(
                 end
                 mod, p.compiled[mi].ci.rettype, globals
             finally
+                # GPUCompiler 2's LLVM.jl 10 port hands ownership of the module to the caller
+                @static if GPUCOMPILER_2 && LLVM_10
+                    llvm_module === nothing || LLVM.dispose(llvm_module)
+                end
                 LLVM.deactivate(ctx)
                 LLVM.dispose(ts_ctx)
             end

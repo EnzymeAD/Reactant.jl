@@ -780,39 +780,18 @@ end
     )
 end
 
-function GPULowerCPUFeaturesPass(job)
-    return LLVM.NewPMModulePass(
-        "GPULowerCPUFeatures",
-        if isdefined(GPUCompiler, :CPUFeatures)
-            GPUCompiler.CPUFeatures(job)
-        else
-            GPUCompiler.cpu_features!
-        end,
-    )
+@static if Reactant.LLVM_10
+    const _PassBuilder = LLVM.PassBuilder
+    const _ModulePassManager = LLVM.ModulePassManager
+    const _ModulePass = LLVM.ModulePass
+    const _FunctionPass = LLVM.FunctionPass
+else
+    const _PassBuilder = LLVM.NewPMPassBuilder
+    const _ModulePassManager = LLVM.NewPMModulePassManager
+    const _ModulePass = LLVM.NewPMModulePass
+    const _FunctionPass = LLVM.NewPMFunctionPass
 end
-function GPULowerPTLSPass(job)
-    return LLVM.NewPMModulePass(
-        "GPULowerPTLS",
-        if isdefined(GPUCompiler, :LowerPTLS)
-            GPUCompiler.LowerPTLS(job)
-        else
-            GPUCompiler.lower_ptls!
-        end,
-    )
-end
-function GPULowerGCFramePass(job, meta)
-    return LLVM.NewPMFunctionPass(
-        "GPULowerGCFrame",
-        if !isdefined(GPUCompiler, :LowerGCFrame)
-            GPUCompiler.lower_gc_frame!
-        elseif hasfield(GPUCompiler.LowerGCFrame, :relocs)
-            # GPUCompiler 2.10 also needs the kernel's relocations
-            GPUCompiler.LowerGCFrame(job, meta.relocations)
-        else
-            GPUCompiler.LowerGCFrame(job)
-        end,
-    )
-end
+
 function noop_pass(x)
     return false
 end
@@ -836,9 +815,43 @@ function kern_pass(mod)
     return true
 end
 
-AddKernelStatePass() = LLVM.NewPMModulePass("AddKernelStatePass", kern_pass)
-LowerKernelStatePass() = LLVM.NewPMFunctionPass("LowerKernelStatePass", noop_pass)
-CleanupKernelStatePass() = LLVM.NewPMModulePass("CleanupKernelStatePass", noop_pass)
+AddKernelStatePass() = _ModulePass("AddKernelStatePass", kern_pass)
+LowerKernelStatePass() = _FunctionPass("LowerKernelStatePass", noop_pass)
+CleanupKernelStatePass() = _ModulePass("CleanupKernelStatePass", noop_pass)
+
+# `buildNewPMPipeline!` refers to GPUCompiler's own passes by name, so they have to be
+# registered with the pass builder. Which ones exist, and what their constructors take,
+# depends on the GPUCompiler version.
+function register_gpucompiler_passes!(pb, job, meta)
+    for name in (
+        :GPULowerCPUFeaturesPass,
+        :GPULowerPTLSPass,
+        :GPULowerGCFramePass,
+        :GPULinkRuntimePass,
+        :GPUInternalizeRuntimePass,
+        :GPULinkLibrariesPass,
+        :GPUFinishRuntimeIntrinsicsPass,
+        :IRCEWithCleanupPass,
+        :AnnotateThrowBranchesPass,
+        :DemoteTagLoadsPass,
+        :GPULowerJuliaAddrspacesPass,
+    )
+        isdefined(GPUCompiler, name) || continue
+        pass = getfield(GPUCompiler, name)
+        if Reactant.GPUCOMPILER_2 && applicable(pass, job, meta.relocations)
+            LLVM.register!(pb, pass(job, meta.relocations))
+        elseif applicable(pass, job)
+            LLVM.register!(pb, pass(job))
+        else
+            LLVM.register!(pb, pass())
+        end
+    end
+    if isdefined(GPUCompiler, :JuliaIR)
+        # Julia's own passes, which GPUCompiler 2.33 registers separately
+        getfield(GPUCompiler, :JuliaIR).register!(pb)
+    end
+    return nothing
+end
 
 # Pointer-taking libdevice functions whose pointer arguments are read-only or write-only.
 const LIBDEVICE_ARGMEM_READONLY = (
@@ -963,105 +976,110 @@ function compile(job)
             # :llvm, job; optimize=false, cleanup=false, validate=false, libraries=false
         )
 
-        if !Reactant.precompiling()
-            link_runtime!(mod, job)
-        end
-        entryname = LLVM.name(meta.entry)
-
-        if Reactant.Compiler.DUMP_LLVMIR[]
-            println("cuda.jl immediate IR\n", string(mod))
-        end
-        mark_libdevice_attributes!(mod)
-        opt_level = 2
-        # Raised kernels are converted to MLIR rather than PTX: optimize them without the
-        # NVPTX target machine, whose unrolling/cost heuristics would otherwise make the
-        # IR (and whether it can be raised) depend on whether the host LLVM has NVPTX.
-        tm = if job.config.params.raising
-            nothing
-        else
-            GPUCompiler.llvm_machine(job.config.target)
-        end
-
-        if isdefined(GPUCompiler, :current_job)
-            prev_job = GPUCompiler.current_job
-            GPUCompiler.current_job = job
-        end
-
         try
-            LLVM.@dispose pb = LLVM.NewPMPassBuilder() begin
-                LLVM.register!(pb, GPULowerCPUFeaturesPass(job))
-                LLVM.register!(pb, GPULowerPTLSPass(job))
-                LLVM.register!(pb, GPULowerGCFramePass(job, meta))
-                LLVM.register!(pb, AddKernelStatePass())
-                LLVM.register!(pb, LowerKernelStatePass())
-                LLVM.register!(pb, CleanupKernelStatePass())
-
-                LLVM.add!(pb, LLVM.NewPMModulePassManager()) do mpm
-                    GPUCompiler.buildNewPMPipeline!(mpm, job, opt_level)
-                end
-                LLVM.run!(pb, mod, tm)
+            if !Reactant.precompiling()
+                link_runtime!(mod, job)
             end
+            entryname = LLVM.name(meta.entry)
+
             if Reactant.Compiler.DUMP_LLVMIR[]
-                println("cuda.jl pre vendor IR\n", string(mod))
+                println("cuda.jl immediate IR\n", string(mod))
+            end
+            mark_libdevice_attributes!(mod)
+            opt_level = 2
+            # Raised kernels are converted to MLIR rather than PTX: optimize them without the
+            # NVPTX target machine, whose unrolling/cost heuristics would otherwise make the
+            # IR (and whether it can be raised) depend on whether the host LLVM has NVPTX.
+            tm = if job.config.params.raising
+                nothing
+            else
+                GPUCompiler.llvm_machine(job.config.target)
             end
 
-            LLVM.run!(LLVM.AlwaysInlinerPass(), mod, tm)
-
-            GPUCompiler.optimize_module!(job, mod)
-            if Reactant.Compiler.DUMP_LLVMIR[]
-                println("cuda.jl post vendor IR\n", string(mod))
-            end
-            LLVM.run!(GPUCompiler.DeadArgumentEliminationPass(), mod, tm)
-        finally
             if isdefined(GPUCompiler, :current_job)
-                GPUCompiler.current_job = prev_job
+                prev_job = GPUCompiler.current_job
+                GPUCompiler.current_job = job
             end
-            # The target machine isn't owned by the LLVM context: dispose it explicitly,
-            # otherwise it's leaked at every kernel compilation. There is none when
-            # raising, or when LLVM was built without the NVPTX backend (macOS), where
-            # llvm_machine returns nothing and the passes above run without one.
-            tm === nothing || LLVM.dispose(tm)
-        end
 
-        for fname in ("gpu_report_exception", "gpu_signal_exception")
-            if LLVM.haskey(LLVM.functions(mod), fname)
-                fn = LLVM.functions(mod)[fname]
-                insts = LLVM.Instruction[]
-                for u in LLVM.uses(fn)
-                    push!(insts, LLVM.user(u))
-                end
-                for inst in insts
-                    Reactant.Enzyme.Compiler.eraseInst(LLVM.parent(inst), inst)
-                end
-                Reactant.Enzyme.Compiler.eraseInst(mod, fn)
-            end
-        end
+            try
+                LLVM.@dispose pb = _PassBuilder() begin
+                    register_gpucompiler_passes!(pb, job, meta)
+                    LLVM.register!(pb, AddKernelStatePass())
+                    LLVM.register!(pb, LowerKernelStatePass())
+                    LLVM.register!(pb, CleanupKernelStatePass())
 
-        errors = check_ir(job, mod, meta)
-        unique!(errors)
-        filter!(errors) do err
-            (kind, bt, meta) = err
-            if meta !== nothing
-                if kind == GPUCompiler.UNKNOWN_FUNCTION && startswith(meta, "__nv")
-                    return false
+                    LLVM.add!(pb, _ModulePassManager()) do mpm
+                        GPUCompiler.buildNewPMPipeline!(mpm, job, opt_level)
+                    end
+                    LLVM.run!(pb, mod, tm)
+                end
+                if Reactant.Compiler.DUMP_LLVMIR[]
+                    println("cuda.jl pre vendor IR\n", string(mod))
+                end
+
+                LLVM.run!(LLVM.AlwaysInlinerPass(), mod, tm)
+
+                GPUCompiler.optimize_module!(job, mod)
+                if Reactant.Compiler.DUMP_LLVMIR[]
+                    println("cuda.jl post vendor IR\n", string(mod))
+                end
+                LLVM.run!(GPUCompiler.DeadArgumentEliminationPass(), mod, tm)
+            finally
+                if isdefined(GPUCompiler, :current_job)
+                    GPUCompiler.current_job = prev_job
+                end
+                # The target machine isn't owned by the LLVM context: dispose it explicitly,
+                # otherwise it's leaked at every kernel compilation. There is none when
+                # raising, or when LLVM was built without the NVPTX backend (macOS), where
+                # llvm_machine returns nothing and the passes above run without one.
+                tm === nothing || LLVM.dispose(tm)
+            end
+
+            for fname in ("gpu_report_exception", "gpu_signal_exception")
+                if LLVM.haskey(LLVM.functions(mod), fname)
+                    fn = LLVM.functions(mod)[fname]
+                    insts = LLVM.Instruction[]
+                    for u in LLVM.uses(fn)
+                        push!(insts, LLVM.user(u))
+                    end
+                    for inst in insts
+                        Reactant.Enzyme.Compiler.eraseInst(LLVM.parent(inst), inst)
+                    end
+                    Reactant.Enzyme.Compiler.eraseInst(mod, fn)
                 end
             end
-            return true
+
+            errors = check_ir(job, mod, meta)
+            unique!(errors)
+            filter!(errors) do err
+                (kind, bt, meta) = err
+                if meta !== nothing
+                    if kind == GPUCompiler.UNKNOWN_FUNCTION && startswith(meta, "__nv")
+                        return false
+                    end
+                end
+                return true
+            end
+            if Reactant.Compiler.DUMP_LLVMIR[]
+                println("cuda.jl postopt IR\n", string(mod))
+            end
+            if !isempty(errors)
+                throw(GPUCompiler.InvalidIRError(job, errors))
+            end
+            # LLVM.strip_debuginfo!(mod)
+            dl = string(LLVM.datalayout(mod))
+            # This is a bit weird since we're taking a module from julia's llvm into reactant's llvm version
+            # so we serialize and reparse with the right llvm module api. Bitcode is used rather than
+            # textual IR: the bitcode reader auto-upgrades constructs whose spelling changed between the
+            # two LLVM versions (e.g. `llvm.loop.distribute.enable` metadata), whereas the .ll parser does
+            # not, and mismatches there abort the process in the verifier.
+            KernelBitcode(convert(Vector{UInt8}, mod), entryname, dl)
+        finally
+            # GPUCompiler 2's LLVM.jl 10 port hands ownership of the module to the caller
+            @static if Reactant.GPUCOMPILER_2 && Reactant.LLVM_10
+                LLVM.dispose(mod)
+            end
         end
-        if Reactant.Compiler.DUMP_LLVMIR[]
-            println("cuda.jl postopt IR\n", string(mod))
-        end
-        if !isempty(errors)
-            throw(GPUCompiler.InvalidIRError(job, errors))
-        end
-        # LLVM.strip_debuginfo!(mod)
-        dl = string(LLVM.datalayout(mod))
-        # This is a bit weird since we're taking a module from julia's llvm into reactant's llvm version
-        # so we serialize and reparse with the right llvm module api. Bitcode is used rather than
-        # textual IR: the bitcode reader auto-upgrades constructs whose spelling changed between the
-        # two LLVM versions (e.g. `llvm.loop.distribute.enable` metadata), whereas the .ll parser does
-        # not, and mismatches there abort the process in the verifier.
-        KernelBitcode(convert(Vector{UInt8}, mod), entryname, dl)
     end
 end
 
@@ -1577,8 +1595,9 @@ Reactant.@reactant_overlay function (func::LLVMFunc{F,tt})(
         push!(wrapper_tys, cullvm_ty)
     end
 
-    symtab = MLIR.IR.SymbolTable(MLIR.IR.Operation(mod))
-    gpufunc = MLIR.IR.lookup(symtab, fname)
+    gpufunc = LLVM.@dispose symtab = MLIR.IR.SymbolTable(MLIR.IR.Operation(mod)) begin
+        MLIR.IR.lookup(symtab, fname)
+    end
     MLIR.IR.setattr!(
         gpufunc,
         "CConv",

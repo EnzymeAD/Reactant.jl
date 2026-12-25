@@ -94,7 +94,9 @@ end
 
 function compile(client::JuliaClient, code, options)
     # `code` lives in a context owned by the caller, so only copies of its contents are kept
-    main = IR.lookup(IR.SymbolTable(code), "main")
+    main = IR.@dispose symtab = IR.SymbolTable(code) begin
+        IR.lookup(symtab, "main")
+    end
     isnothing(main) && throw(invalid_argument("program has no `main` function"))
     ftype = IR.FunctionType(main)
     output_types = map(1:IR.nresults(ftype)) do i
