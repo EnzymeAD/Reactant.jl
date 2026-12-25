@@ -4645,11 +4645,10 @@ end
     end
 end
 
-struct _JuliaCallback{F,OutSpecs<:Tuple,InSpecs<:Tuple}
-    f::F
-end
-
-function (cb::_JuliaCallback{F,OutSpecs,InSpecs})(
+@noinline function _run_julia_callback(
+    f::F,
+    ::Type{OutSpecs},
+    ::Type{InSpecs},
     inputs_ptr::Ptr{Ptr{Cvoid}},
     outputs_ptr::Ptr{Ptr{Cvoid}},
     backend::Int32,
@@ -4662,13 +4661,13 @@ function (cb::_JuliaCallback{F,OutSpecs,InSpecs})(
             function call_julia_callback()
                 output_arrays = _wrap_buffers(outputs_ptr, OutSpecs, backend)
                 input_arrays = _wrap_buffers(inputs_ptr, InSpecs, backend)
-                return cb.f(output_arrays..., input_arrays...)
+                return f(output_arrays..., input_arrays...)
             end
             __with_cuda_stream_fork(call_julia_callback, stream)
         else
             output_arrays = _wrap_buffers(outputs_ptr, OutSpecs, backend)
             input_arrays = _wrap_buffers(inputs_ptr, InSpecs, backend)
-            cb.f(output_arrays..., input_arrays...)
+            f(output_arrays..., input_arrays...)
         end
         return true
     catch e
@@ -4677,10 +4676,38 @@ function (cb::_JuliaCallback{F,OutSpecs,InSpecs})(
     end
 end
 
+struct _StaticJuliaCallback{FVal,OutSpecs<:Tuple,InSpecs<:Tuple} end
+
+function (::_StaticJuliaCallback{FVal,OutSpecs,InSpecs})(
+    inputs_ptr::Ptr{Ptr{Cvoid}},
+    outputs_ptr::Ptr{Ptr{Cvoid}},
+    backend::Int32,
+    stream::Ptr{Cvoid},
+)::Bool where {FVal,OutSpecs<:Tuple,InSpecs<:Tuple}
+    return _run_julia_callback(
+        FVal, OutSpecs, InSpecs, inputs_ptr, outputs_ptr, backend, stream
+    )
+end
+
+struct _JuliaCallback{F,OutSpecs<:Tuple,InSpecs<:Tuple}
+    f::F
+end
+
+function (cb::_JuliaCallback{F,OutSpecs,InSpecs})(
+    inputs_ptr::Ptr{Ptr{Cvoid}},
+    outputs_ptr::Ptr{Ptr{Cvoid}},
+    backend::Int32,
+    stream::Ptr{Cvoid},
+)::Bool where {F,OutSpecs<:Tuple,InSpecs<:Tuple}
+    return _run_julia_callback(
+        cb.f, OutSpecs, InSpecs, inputs_ptr, outputs_ptr, backend, stream
+    )
+end
+
 # Keep `@cfunction` in a `@noinline` method parameterized on the concrete
-# callable type `CB` so that when `CB` is a singleton (non-capturing `f`),
-# Julia compiles a direct C entry point without an LLVM closure trampoline
-# (unsupported on AArch64, ARM, and PPC64).
+# callable type `CB` so that when `CB` is a singleton, Julia compiles a direct
+# C entry point without an LLVM closure trampoline (unsupported on AArch64,
+# ARM, and PPC64).
 @noinline function _compile_callback_cfunction(cb::CB) where {CB}
     return @cfunction($cb, Bool, (
         Ptr{Ptr{Cvoid}},  # inputs
@@ -4690,10 +4717,18 @@ end
     ))
 end
 
+function _can_embed_callback_in_type(f)
+    return f isa Type || (isbits(f) && sizeof(f) <= 64)
+end
+
 function _make_c_callback(f::F, output_specs::Tuple, input_specs::Tuple) where {F}
     out_specs = _encode_callback_specs(output_specs)
     in_specs = _encode_callback_specs(input_specs)
-    trampoline = _JuliaCallback{F,out_specs,in_specs}(f)
+    trampoline = if _can_embed_callback_in_type(f)
+        _StaticJuliaCallback{f,out_specs,in_specs}()
+    else
+        _JuliaCallback{F,out_specs,in_specs}(f)
+    end
     cfunc = _compile_callback_cfunction(trampoline)
 
     # Extract raw pointer from Base.CFunction

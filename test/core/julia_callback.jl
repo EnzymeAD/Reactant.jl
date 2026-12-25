@@ -9,6 +9,12 @@ function (::_SingletonCallback)(out, x)
     return nothing
 end
 
+struct _TypeCallableCallback end
+function (::Type{_TypeCallableCallback})(out, x)
+    out .= x .* 5.0
+    return nothing
+end
+
 const _CALLBACK_SINK_SEEN = Float32[]
 _callback_sink(s) = (push!(_CALLBACK_SINK_SEEN, s); nothing)
 
@@ -189,6 +195,29 @@ if RunningOnCPU || RunningOnCUDA
             Reactant.Ops.julia_callback(singleton_cb, ((Float64, size(x)),), x)
         @test Array(@jit traced_singleton(x)) ≈ [3.0, 6.0, 9.0]
         assert_no_cfunction_trampoline(singleton_cb, ((Float64, (3,)),), ((Float64, (3,)),))
+
+        # Small isbits closure
+        make_bits_cb(alpha::Float64) = (out, x) -> (out .= alpha .* x; nothing)
+        bits_cb = make_bits_cb(3.5)
+        @test isbits(bits_cb) && !Base.issingletontype(typeof(bits_cb))
+        traced_bits(x) = Reactant.Ops.julia_callback(bits_cb, ((Float64, size(x)),), x)
+        @test Array(@jit traced_bits(x)) ≈ [3.5, 7.0, 10.5]
+        assert_no_cfunction_trampoline(bits_cb, ((Float64, (3,)),), ((Float64, (3,)),))
+
+        # Base.Fix1 with isbits argument
+        scaled_add!(scale, out, x) = (out .= scale .* x; nothing)
+        fix1_cb = Base.Fix1(scaled_add!, 4.0)
+        traced_fix1(x) = Reactant.Ops.julia_callback(fix1_cb, ((Float64, size(x)),), x)
+        @test Array(@jit traced_fix1(x)) ≈ [4.0, 8.0, 12.0]
+        assert_no_cfunction_trampoline(fix1_cb, ((Float64, (3,)),), ((Float64, (3,)),))
+
+        # Type callable
+        traced_type(x) =
+            Reactant.Ops.julia_callback(_TypeCallableCallback, ((Float64, size(x)),), x)
+        @test Array(@jit traced_type(x)) ≈ [5.0, 10.0, 15.0]
+        assert_no_cfunction_trampoline(
+            _TypeCallableCallback, ((Float64, (3,)),), ((Float64, (3,)),)
+        )
     end
 
     if Sys.ARCH === :x86_64 || Sys.ARCH === :i686
