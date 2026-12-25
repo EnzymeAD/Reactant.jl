@@ -1648,16 +1648,17 @@ for cache_type in (:callcache, :sdycache, :sdygroupidcache, :debugcache)
         end
 
         function $(has_fn)()
-            return haskey(task_local_storage(), $(Meta.quot(cache_type))) &&
-                   !Base.isempty(task_local_storage($(Meta.quot(cache_type)))::Vector)
+            stack = get(task_local_storage(), $(Meta.quot(cache_type)), nothing)
+            return stack !== nothing && !Base.isempty(stack::Vector)
         end
 
         function $(cache_type)(; throw_error::Bool=true)
-            if !$(has_fn)()
+            stack = get(task_local_storage(), $(Meta.quot(cache_type)), nothing)
+            if stack === nothing || Base.isempty(stack::Vector)
                 throw_error && error("No cache is active")
                 return nothing
             end
-            return last(task_local_storage($(Meta.quot(cache_type)))::Vector)
+            return last(stack::Vector)
         end
     end
 end
@@ -1700,7 +1701,8 @@ function default_callcache()
 end
 
 function default_debugcache()
-    return Vector{@NamedTuple{f_name::String, file::String, line::Int64}}(undef, 0)
+    ctx = MLIR.IR.has_context() ? MLIR.IR.current_context() : nothing
+    return Reactant.DebugCache(ctx)
 end
 
 struct LLVMFunc{F,tt}
