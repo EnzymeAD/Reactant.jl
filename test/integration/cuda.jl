@@ -632,3 +632,62 @@ end
         end
     end
 end
+
+function setmaxnreg_copy_kernel!(y, x)
+    i = threadIdx().x
+    if x[i] == 12345.0f0
+        Reactant.LLVM.Interop.@asmcall(
+            "setmaxnreg.dec.sync.aligned.u32 24;", "", true, Cvoid, Tuple{}
+        )
+    end
+    y[i] = x[i]
+    return nothing
+end
+
+function setmaxnreg_copy(x)
+    y = similar(x)
+    @cuda threads = length(x) setmaxnreg_copy_kernel!(y, x)
+    return y
+end
+
+@testset "CUDA architecture-accelerated chip target (#4073)" begin
+    @test Reactant.Compiler.cubinChip(8, 0, "+ptx87") == "sm_80"
+    @test Reactant.Compiler.cubinChip(8, 9, "+ptx87") == "sm_89"
+    # sm_90a requires PTX >= 8.0 (CUDA >= 12.0); CUDA 11.8 (PTX 7.8) only supports sm_90
+    @test Reactant.Compiler.cubinChip(9, 0, "+ptx78") == "sm_90"
+    @test Reactant.Compiler.cubinChip(9, 0, "+ptx80") == "sm_90a"
+    @test Reactant.Compiler.cubinChip(10, 0, "+ptx87") == "sm_100a"
+    @test Reactant.Compiler.cubinChip(12, 1, "+ptx90") == "sm_121a"
+
+    ox = collect(1.0f0:64.0f0)
+    x = Reactant.to_rarray(ox)
+
+    for (major, minor, features) in ((9, 0, "+ptx80"), (12, 1, "+ptx90"))
+        chip = Reactant.Compiler.cubinChip(major, minor, features)
+        Reactant.MLIR.IR.@dispose ctx = Reactant.ReactantContext() begin
+            mod, _ = Reactant.Compiler.compile_mlir(
+                ctx, setmaxnreg_copy, (x,); optimize=:before_kernel, raise=false
+            )
+            Reactant.MLIR.IR.activate(ctx)
+            try
+                pipe = "lower-kernel,canonicalize,strip-gpu-info,deduplicate-gpu-modules,convert-polygeist-to-llvm{backend=cuda preserve-xla-funcs=true cuda-get-kernel=false},nvvm-attach-target{chip=$(chip) features=$(features) O=2},enzymexla-gpu-module-to-binary{format=assembly parallel=true}"
+                Reactant.Compiler.run_pass_pipeline!(mod, pipe, "test_ptx_$(chip)")
+                ir = repr(Reactant.Compiler.TextualModule(mod))
+                @test occursin(".target $(chip)", ir)
+                @test occursin("setmaxnreg.dec.sync.aligned.u32 24;", ir)
+            finally
+                Reactant.MLIR.IR.deactivate(ctx)
+                Reactant.MLIR.IR.dispose(mod)
+            end
+        end
+    end
+
+    if RunningOnCUDA
+        props = Reactant.XLA.device_properties(
+            Reactant.XLA.default_device(Reactant.XLA.default_backend())
+        )
+        if props.major >= 9
+            @test Array(@jit setmaxnreg_copy(x)) == ox
+        end
+    end
+end
