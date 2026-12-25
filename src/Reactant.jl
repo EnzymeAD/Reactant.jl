@@ -89,8 +89,13 @@ function ancestor(T::Type{<:AbstractArray})
         p_T == T && return T
         return ancestor(p_T)
     end
-    @warn "`Adapt.parent_type` is not implemented for $(T). Assuming $T isn't a wrapped \
-           array." maxlog = 1
+    @warn LazyString(
+        "`Adapt.parent_type` is not implemented for ",
+        T,
+        ". Assuming ",
+        T,
+        " isn't a wrapped array.",
+    ) maxlog = 1
     return T
 end
 

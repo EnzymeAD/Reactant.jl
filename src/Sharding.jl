@@ -310,7 +310,7 @@ function NamedSharding(
         elseif p isa Vector
             new_partition_spec[i] = copy(p)
         else
-            error("Unexpected partition spec $(partition_spec) [$(p)]")
+            error(lazy"Unexpected partition spec $(partition_spec) [$(p)]")
         end
     end
     @assert allunique(axis_names) "Duplicate axis names!"
@@ -1147,7 +1147,7 @@ function get_tensor_sharding_attribute(
         )
         return sharding_attr, :mhlo
     else
-        error("Unknown dialect: $(dialect). Only :sdy and :mhlo are supported.")
+        error(lazy"Unknown dialect: $(dialect). Only :sdy and :mhlo are supported.")
     end
 end
 
@@ -1221,26 +1221,17 @@ unwrap_shardinfo(x::ShardInfo) = unwrap_shardinfo(x.sharding)
 
 # sdy attributes to high-level sharding information
 function sdy_sharding_to_reactant_sharding(attr, global_device_ids, mod)
+    ndevices = length(global_device_ids)::Int
     if !MLIR.IR.isdict(attr)
         return Replicated(
-            Mesh(
-                global_device_ids,
-                0:(length(global_device_ids) - 1),
-                (:all_axes,),
-                (length(global_device_ids),),
-            ),
+            Mesh(global_device_ids, 0:(ndevices - 1), (:all_axes,), (ndevices,))
         )
     end
 
     mlir_attr = MLIR.API.mlirDictionaryAttrGetElementByName(attr, "sdy.sharding")
     if mlir_attr.ptr == C_NULL
         return Replicated(
-            Mesh(
-                global_device_ids,
-                0:(length(global_device_ids) - 1),
-                (:all_axes,),
-                (length(global_device_ids),),
-            ),
+            Mesh(global_device_ids, 0:(ndevices - 1), (:all_axes,), (ndevices,))
         )
     end
 
