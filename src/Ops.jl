@@ -3547,7 +3547,7 @@ We return a NamedTuple with the following fields:
         cached = cache[key]
         # The cache key doesn't include the physical device ids, so make sure we don't
         # silently reuse a mesh which is placed on a different set of devices.
-        @assert cached.mesh.device_ids == m.device_ids "All meshes must have the same \
+        @assert cached.mesh.device_ids == m.device_ids lazy"All meshes must have the same \
                                                         device ids, got \
                                                         $(cached.mesh.device_ids) and \
                                                         $(m.device_ids)"
@@ -3574,14 +3574,19 @@ end
     # See https://github.com/openxla/shardy/blob/f9d83e779a58b811b848c4edfaf68e88b636787d/shardy/dialect/sdy/ir/verifiers.cc#L647-L699 for the checks
     ndevices = prod(last, mesh_axes)
 
-    @assert allunique(first, mesh_axes) "mesh_axes must be unique"
+    seen_axes = Set{Union{String,Symbol}}()
+    for (axis, _) in mesh_axes
+        @assert !(axis in seen_axes) "mesh_axes must be unique"
+        push!(seen_axes, axis)
+    end
     @assert ndevices == length(logical_device_ids) "length(logical_device_ids) should be \
                                                     same as prod(last, mesh_axes)"
-    @assert all(Base.Fix2(≥, 0), logical_device_ids) "logical_device_ids must be \
-                                                  non-negative"
+    for id in logical_device_ids
+        @assert id >= 0 "logical_device_ids must be non-negative"
+    end
 
     sorted_logical_device_ids = Base.sort(logical_device_ids)
-    @assert sorted_logical_device_ids == 0:(ndevices - 1) "sorted logical_device_ids \
+    @assert sorted_logical_device_ids == 0:(ndevices - 1) lazy"sorted logical_device_ids \
                                                            must be the same \
                                                            as iota(product(axes)), got \
                                                            $(sorted_logical_device_ids)"
