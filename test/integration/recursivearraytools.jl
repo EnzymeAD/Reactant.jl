@@ -20,6 +20,7 @@ parts(x::NamedArrayPartition) = parts(ArrayPartition(x))
         @test @jit(sum(rx .* ry)) ≈ sum(x .* y)
         @test @jit(maximum(rx)) ≈ maximum(x)
         @test @jit(mapreduce(abs, +, rx; init=1.0)) ≈ mapreduce(abs, +, x; init=1.0)
+        @test @jit(sum(rx; dims=1)) ≈ sum(x; dims=1)
     end
 end
 

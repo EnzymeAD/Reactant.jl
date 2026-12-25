@@ -15,11 +15,10 @@ function Reactant.use_overlayed_version(x::Partitioned)
     return Reactant.use_overlayed_version(partitions(x))
 end
 
+# Like RecursiveArrayTools' `mapreduce` on an `ArrayPartition`, this ignores `dims`.
 function TracedRArrayOverrides.overloaded_mapreduce(
     @nospecialize(f), @nospecialize(op), A::Partitioned; dims=:, init=Base._InitialValue()
 )
-    dims isa Colon ||
-        throw(ArgumentError("mapreduce over an ArrayPartition supports only `dims = :`"))
     parts = map(a -> TracedRArrayOverrides.overloaded_mapreduce(f, op, a), partitions(A))
     return init isa Base._InitialValue ? reduce(op, parts) : reduce(op, parts; init)
 end
