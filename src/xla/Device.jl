@@ -13,49 +13,131 @@ function memories end
 function is_addressable end
 function get_local_hardware_id end
 
-"""
-    device_attributes(device::AbstractDevice) -> Dict{String,Any}
+function _num_device_attributes end
+function _get_device_attributes! end
+function _get_device_attribute end
 
-Return the static vendor-specific PJRT/IFRT attribute map for `device`
+"""
+    DeviceAttributes{D<:AbstractDevice} <: AbstractDict{String,Any}
+
+Read-only view of the vendor-specific PJRT/IFRT attributes on a device
 (for example, `"coords"`, `"core_on_chip"`, and `"slice_index"` on TPUs).
 """
-function device_attributes end
+struct DeviceAttributes{D<:AbstractDevice} <: AbstractDict{String,Any}
+    device::D
+end
 
-function _unpack_device_attributes(
-    ptr::Ptr{MLIR.API.JLDeviceAttribute}, count::Int64
-)::Dict{String,Any}
-    attrs = Dict{String,Any}()
-    (ptr == C_NULL || count <= 0) && return attrs
-    try
-        for i in 1:count
-            entry = unsafe_load(ptr, i)
-            name = unsafe_string(entry.name)
-            if entry.kind == MLIR.API.kJLDeviceAttributeString
-                attrs[name] = if entry.size > 0
-                    unsafe_string(Ptr{UInt8}(entry.string_value), entry.size)
-                else
-                    ""
-                end
-            elseif entry.kind == MLIR.API.kJLDeviceAttributeBool
-                attrs[name] = entry.int64_value != 0
-            elseif entry.kind == MLIR.API.kJLDeviceAttributeInt64
-                attrs[name] = entry.int64_value
-            elseif entry.kind == MLIR.API.kJLDeviceAttributeInt64List
-                attrs[name] = if entry.size > 0
-                    copy(unsafe_wrap(Array, entry.int64_list_value, entry.size))
-                else
-                    Int64[]
-                end
-            elseif entry.kind == MLIR.API.kJLDeviceAttributeFloat
-                attrs[name] = entry.float_value
-            else
-                error("Unknown device attribute kind $(entry.kind) for $(name)")
-            end
+"""
+    device_attributes(device::AbstractDevice) -> DeviceAttributes
+
+Return a read-only [`DeviceAttributes`](@ref) view over the static vendor-specific
+PJRT/IFRT attributes of `device` (for example, `"coords"`, `"core_on_chip"`, and
+`"slice_index"` on TPUs).
+"""
+device_attributes(device::AbstractDevice) = DeviceAttributes(device)
+
+function _unpack_pjrt_named_value_name(nv::Ptr{CAPI.PJRT_NamedValue})::String
+    name_size = unsafe_load(nv.name_size)
+    return name_size > 0 ? unsafe_string(Ptr{UInt8}(unsafe_load(nv.name)), name_size) : ""
+end
+
+function _unpack_pjrt_named_value_data(nv::Ptr{CAPI.PJRT_NamedValue})
+    type = unsafe_load(nv.type)
+    size = unsafe_load(nv.value_size)
+    if type == CAPI.PJRT_NamedValue_kString
+        return if size > 0
+            unsafe_string(Ptr{UInt8}(unsafe_load(nv.string_value)), size)
+        else
+            ""
         end
-    finally
-        MLIR.API.reactant_free_device_attributes(ptr, count)
+    elseif type == CAPI.PJRT_NamedValue_kBool
+        return unsafe_load(nv.bool_value)
+    elseif type == CAPI.PJRT_NamedValue_kInt64
+        return unsafe_load(nv.int64_value)
+    elseif type == CAPI.PJRT_NamedValue_kInt64List
+        return if size > 0
+            copy(unsafe_wrap(Array, unsafe_load(nv.int64_array_value), size))
+        else
+            Int64[]
+        end
+    elseif type == CAPI.PJRT_NamedValue_kFloat
+        return unsafe_load(nv.float_value)
+    else
+        name = _unpack_pjrt_named_value_name(nv)
+        error("Unknown device attribute kind $(type) for $(name)")
     end
-    return attrs
+end
+
+Base.length(attrs::DeviceAttributes) = _num_device_attributes(attrs.device)
+Base.isempty(attrs::DeviceAttributes) = length(attrs) == 0
+
+function Base.haskey(attrs::DeviceAttributes, key::AbstractString)
+    return _get_device_attribute(attrs.device, String(key), C_NULL)
+end
+Base.haskey(::DeviceAttributes, key) = false
+
+struct _AttrNotFound end
+const _ATTR_NOT_FOUND = _AttrNotFound()
+
+function _lookup_device_attribute(attrs::DeviceAttributes, key::AbstractString)
+    name = String(key)
+    ref = Ref{CAPI.PJRT_NamedValue}()
+    GC.@preserve attrs ref begin
+        ptr = Base.unsafe_convert(Ptr{CAPI.PJRT_NamedValue}, ref)
+        found = _get_device_attribute(attrs.device, name, ptr)
+        found || return _ATTR_NOT_FOUND
+        return _unpack_pjrt_named_value_data(ptr)
+    end
+end
+
+function Base.get(attrs::DeviceAttributes, key::AbstractString, default)
+    val = _lookup_device_attribute(attrs, key)
+    return val === _ATTR_NOT_FOUND ? default : val
+end
+Base.get(::DeviceAttributes, key, default) = default
+
+function Base.get(f::Base.Callable, attrs::DeviceAttributes, key::AbstractString)
+    val = _lookup_device_attribute(attrs, key)
+    return val === _ATTR_NOT_FOUND ? f() : val
+end
+Base.get(f::Base.Callable, ::DeviceAttributes, key) = f()
+
+function Base.getindex(attrs::DeviceAttributes, key::AbstractString)
+    val = _lookup_device_attribute(attrs, key)
+    val === _ATTR_NOT_FOUND && throw(KeyError(key))
+    return val
+end
+Base.getindex(::DeviceAttributes, key) = throw(KeyError(key))
+
+function Base.collect(attrs::DeviceAttributes)
+    n = length(attrs)
+    n == 0 && return Pair{String,Any}[]
+    raw = Vector{CAPI.PJRT_NamedValue}(undef, n)
+    GC.@preserve attrs raw begin
+        actual = _get_device_attributes!(attrs.device, raw)
+        while actual > length(raw)
+            resize!(raw, actual)
+            actual = _get_device_attributes!(attrs.device, raw)
+        end
+        entries = Vector{Pair{String,Any}}(undef, actual)
+        base = pointer(raw)
+        stride = sizeof(CAPI.PJRT_NamedValue)
+        for i in 1:actual
+            nv = base + (i - 1) * stride
+            entries[i] =
+                _unpack_pjrt_named_value_name(nv) => _unpack_pjrt_named_value_data(nv)
+        end
+        return entries
+    end
+end
+
+function Base.iterate(attrs::DeviceAttributes)
+    entries = collect(attrs)
+    return isempty(entries) ? nothing : (entries[1], (entries, 2))
+end
+
+function Base.iterate(::DeviceAttributes, (entries, i)::Tuple{Vector{Pair{String,Any}},Int})
+    return i > length(entries) ? nothing : (entries[i], (entries, i + 1))
 end
 
 """

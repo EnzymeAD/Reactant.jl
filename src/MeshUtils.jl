@@ -107,9 +107,7 @@ function _make_axis_cycle(
     end
 end
 
-function _compose_coord(
-    vx::Int, vy::Int, fx::Int, fy::Int, wrap_safe::Bool
-)::Int
+function _compose_coord(vx::Int, vy::Int, fx::Int, fy::Int, wrap_safe::Bool)::Int
     fx == 1 && return vy
     fy == 1 && return vx
     if fx == 2 && fy == 2 && wrap_safe
@@ -145,10 +143,7 @@ function _infer_wrap_safety(dims::NTuple{3,Int})::NTuple{3,Bool}
 end
 
 function _chip_step_cost(
-    p1::NTuple{3,Int},
-    p2::NTuple{3,Int},
-    dims::NTuple{3,Int},
-    wrap_safe::NTuple{3,Bool},
+    p1::NTuple{3,Int}, p2::NTuple{3,Int}, dims::NTuple{3,Int}, wrap_safe::NTuple{3,Bool}
 )::Tuple{Int,Int}
     hops = 0
     unsafe_wraps = 0
@@ -194,10 +189,7 @@ function _build_coord_grid(
 end
 
 function _axis_hop_stats(
-    grid::Matrix{NTuple{4,Int}},
-    dims::NTuple{3,Int},
-    wrap_safe::NTuple{3,Bool},
-    axis::Int,
+    grid::Matrix{NTuple{4,Int}}, dims::NTuple{3,Int}, wrap_safe::NTuple{3,Bool}, axis::Int
 )::Tuple{Int,Int,Int}
     rx, ry = size(grid)
     (axis == 1 ? rx : ry) <= 1 && return (0, 0, 0)
@@ -328,9 +320,13 @@ function _parse_slice_grid(slice_infos::Vector{_DeviceTopologyInfo})
     (coord_len == 2 || coord_len == 3) || return nothing
     all(info -> length(info.coords) == coord_len, slice_infos) || return nothing
 
-    c3(info) = coord_len == 3 ?
-        (Int(info.coords[1]), Int(info.coords[2]), Int(info.coords[3])) :
-        (Int(info.coords[1]), Int(info.coords[2]), 0)
+    function c3(info)
+        return if coord_len == 3
+            (Int(info.coords[1]), Int(info.coords[2]), Int(info.coords[3]))
+        else
+            (Int(info.coords[1]), Int(info.coords[2]), 0)
+        end
+    end
 
     xs = [c3(info)[1] for info in slice_infos]
     ys = [c3(info)[2] for info in slice_infos]
@@ -370,10 +366,9 @@ function _default_dcn_mesh_shape(
     heavy_dim = heavy_idx == 1 ? rx : ry
     d_light = gcd(num_slices, light_dim)
     d_heavy = num_slices ÷ d_light
-    (heavy_dim % d_heavy == 0) ||
-        throw(ArgumentError(
-            "Cannot factor num_slices=$num_slices across mesh_shape=($rx, $ry)"
-        ))
+    (heavy_dim % d_heavy == 0) || throw(
+        ArgumentError("Cannot factor num_slices=$num_slices across mesh_shape=($rx, $ry)"),
+    )
     return heavy_idx == 1 ? (d_heavy, d_light) : (d_light, d_heavy)
 end
 
@@ -385,7 +380,7 @@ function _order_devices_by_topology(
 )::Vector{Int64} where {D}
     n = length(infos)
     prod(mesh_shape) == n || throw(
-        ArgumentError("mesh_shape $mesh_shape product $(prod(mesh_shape)) != $n devices")
+        ArgumentError("mesh_shape $mesh_shape product $(prod(mesh_shape)) != $n devices"),
     )
     1 <= heavy_axis <= D ||
         throw(ArgumentError("heavy_axis must be in 1:$D, got $heavy_axis"))
@@ -405,7 +400,7 @@ function _order_devices_by_topology(
         ) || throw(
             ArgumentError(
                 "dcn_mesh_shape=$dcn_mesh_shape incompatible with " *
-                "num_slices=$num_slices and mesh_shape=$mesh_shape"
+                "num_slices=$num_slices and mesh_shape=$mesh_shape",
             ),
         )
     end
@@ -515,9 +510,8 @@ function create_device_mesh(
     dcn_mesh_shape::Union{Nothing,Dims{D}}=nothing,
 ) where {D}
     heavy_idx = findfirst(==(heavy_axis), Symbol.(axis_names))
-    heavy_idx === nothing && throw(
-        ArgumentError("heavy_axis=$heavy_axis not found in axis_names=$axis_names")
-    )
+    heavy_idx === nothing &&
+        throw(ArgumentError("heavy_axis=$heavy_axis not found in axis_names=$axis_names"))
     infos = [_device_topology_info(d) for d in devices]
     ordered_ids = _order_devices_by_topology(
         infos, mesh_shape; heavy_axis=heavy_idx, dcn_mesh_shape=dcn_mesh_shape

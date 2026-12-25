@@ -72,12 +72,30 @@ function XLA.process_index(device::Device)
     end
 end
 
-function XLA.device_attributes(device::Device)
-    count = Ref{Int64}(0)
-    ptr = GC.@preserve device count begin
-        MLIR.API.ifrt_DeviceGetAttributes(device.device, count)
+function XLA._num_device_attributes(device::Device)
+    GC.@preserve device begin
+        return Int(MLIR.API.ifrt_DeviceGetAttributesSize(device.device))
     end
-    return XLA._unpack_device_attributes(ptr, count[])
+end
+
+function XLA._get_device_attributes!(
+    device::Device, attributes::Vector{XLA.CAPI.PJRT_NamedValue}
+)
+    GC.@preserve device attributes begin
+        return Int(
+            MLIR.API.ifrt_DeviceGetAttributes(
+                device.device, pointer(attributes), Csize_t(length(attributes))
+            ),
+        )
+    end
+end
+
+function XLA._get_device_attribute(device::Device, name::String, out::Ptr)
+    GC.@preserve device name begin
+        return MLIR.API.ifrt_DeviceGetAttribute(
+            device.device, pointer(name), Csize_t(ncodeunits(name)), out
+        )
+    end
 end
 
 function XLA.allocatorstats_internal(device::Device)
