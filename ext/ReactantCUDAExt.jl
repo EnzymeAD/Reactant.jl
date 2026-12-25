@@ -2346,14 +2346,17 @@ function __init__()
     # Required to unbreak with_profile
     delete!(ENV, "NVTX_INJECTION64_PATH")
     # Work around a Julia 1.12+ code-cache soundness bug in `add_codeinsts_to_jit!`
-    # (`jl_get_ci_equiv`): when an `@nospecialize` GPUCompiler wrapper is inferred without
-    # being JIT-compiled in the current world (for example under `--code-coverage`, where
-    # precompiled CodeInstances are discarded, during `@jit` on `NativeCompilerJob`), a
-    # subsequent `CUDACore.invoke_frozen` call in `CUDACore`'s older initialization world
-    # can attach native code compiled without `ReactantCUDAExt`'s methods onto the
-    # latest-world `CodeInstance`. Precompiling these wrappers ensures their current-world
+    # (`jl_get_ci_equiv` / `find_equivalent_cached_ci`, JuliaLang/julia#66101): when an
+    # `@nospecialize` GPUCompiler wrapper is inferred without being JIT-compiled in the
+    # current world (for example under `--code-coverage`, where precompiled CodeInstances
+    # are discarded, during `@jit` on `NativeCompilerJob`), a subsequent
+    # `CUDACore.invoke_frozen` call in `CUDACore`'s older initialization world can attach
+    # native code compiled without `ReactantCUDAExt`'s methods onto the latest-world
+    # `CodeInstance`. Precompiling these wrappers ensures their current-world
     # `CodeInstance`s already have native code before `CUDACore` compiles in its frozen
     # world.
+    # TODO(#4087): Restrict this guard to Julia versions without JuliaLang/julia#66101
+    # once the fix ships.
     @static if VERSION >= v"1.12-"
         precompile(GPUCompiler.get_interpreter, (GPUCompiler.CompilerJob,))
         precompile(GPUCompiler.method_table_view, (GPUCompiler.CompilerJob,))
