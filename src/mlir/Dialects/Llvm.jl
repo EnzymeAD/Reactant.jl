@@ -182,6 +182,7 @@ function mlir_alias(;
     tls_mode=nothing,
     unnamed_addr=nothing,
     visibility_=nothing,
+    dll_storage_class=nothing,
     sym_visibility=nothing,
     initializer::Region,
     location=Location(),
@@ -200,6 +201,8 @@ function mlir_alias(;
     !isnothing(unnamed_addr) &&
         push!(attributes, NamedAttribute("unnamed_addr", unnamed_addr))
     !isnothing(visibility_) && push!(attributes, NamedAttribute("visibility_", visibility_))
+    !isnothing(dll_storage_class) &&
+        push!(attributes, NamedAttribute("dll_storage_class", dll_storage_class))
     !isnothing(sym_visibility) &&
         push!(attributes, NamedAttribute("sym_visibility", sym_visibility))
 
@@ -1599,6 +1602,7 @@ function mlir_global(;
     comdat=nothing,
     dbg_exprs=nothing,
     visibility_=nothing,
+    dll_storage_class=nothing,
     target_specific_attrs=nothing,
     sym_visibility=nothing,
     partition=nothing,
@@ -1631,6 +1635,8 @@ function mlir_global(;
     !isnothing(comdat) && push!(attributes, NamedAttribute("comdat", comdat))
     !isnothing(dbg_exprs) && push!(attributes, NamedAttribute("dbg_exprs", dbg_exprs))
     !isnothing(visibility_) && push!(attributes, NamedAttribute("visibility_", visibility_))
+    !isnothing(dll_storage_class) &&
+        push!(attributes, NamedAttribute("dll_storage_class", dll_storage_class))
     !isnothing(target_specific_attrs) &&
         push!(attributes, NamedAttribute("target_specific_attrs", target_specific_attrs))
     !isnothing(sym_visibility) &&
@@ -2080,6 +2086,7 @@ function func(;
     function_entry_count=nothing,
     memory_effects=nothing,
     visibility_=nothing,
+    dll_storage_class=nothing,
     arm_streaming=nothing,
     arm_locally_streaming=nothing,
     arm_streaming_compatible=nothing,
@@ -2164,6 +2171,8 @@ function func(;
     !isnothing(memory_effects) &&
         push!(attributes, NamedAttribute("memory_effects", memory_effects))
     !isnothing(visibility_) && push!(attributes, NamedAttribute("visibility_", visibility_))
+    !isnothing(dll_storage_class) &&
+        push!(attributes, NamedAttribute("dll_storage_class", dll_storage_class))
     !isnothing(arm_streaming) &&
         push!(attributes, NamedAttribute("arm_streaming", arm_streaming))
     !isnothing(arm_locally_streaming) &&
