@@ -3,10 +3,6 @@ using NonuniformFFTs, Reactant, Test, CUDA, LinearAlgebra, KernelAbstractions
 const RunningOnCPU = Reactant.XLA.platform_name(Reactant.XLA.default_backend()) == "cpu"
 const RunningOnCUDA = Reactant.XLA.platform_name(Reactant.XLA.default_backend()) == "cuda"
 
-# platforms that support cfunction with closures
-# (requires LLVM back-end support for trampoline intrinsics)
-const cfunction_closure = Sys.ARCH === :x86_64 || Sys.ARCH === :i686
-
 function nfft!(
     out::AbstractVector{<:Complex}, x::AbstractVector{<:Real}, v::AbstractVector{<:Real}
 )
@@ -31,7 +27,7 @@ function traced_nfft(x, v)
     return out
 end
 
-if (RunningOnCPU || RunningOnCUDA) && cfunction_closure
+if RunningOnCPU || RunningOnCUDA
     @testset "NonuniformFFTs callback" begin
         Np = 100  # number of non-uniform points
 
