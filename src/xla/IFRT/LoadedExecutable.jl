@@ -43,11 +43,11 @@ for (jlop, xlaop, field) in (
             return XLA.OpSharding[]
         end
 
-        op_shardings = Ref{NTuple{exec.$(field),Ptr{Cvoid}}}()
-        GC.@preserve exec begin
+        op_shardings = Vector{Ptr{Cvoid}}(undef, Int(exec.$(field)))
+        GC.@preserve exec op_shardings begin
             MLIR.API.$(xlaop)(exec.exec, op_shardings, exec.$(field))
         end
-        return [XLA.OpSharding(op_sharding) for op_sharding in op_shardings[]]
+        return [XLA.OpSharding(op_sharding) for op_sharding in op_shardings]
     end
 end
 
@@ -55,12 +55,12 @@ function XLA.get_hlo_modules(exec::LoadedExecutable)
     # If we had compiled with MPMD then we would need all the partitions to get hlo_modules
     # but if we used SPMD we get only 1 module. To be safe we allocate for all the modules
     # and use the ones assigned to by XLA
-    hlo_modules = Ref{NTuple{Int64(XLA.num_partitions(exec)),Ptr{Cvoid}}}()
+    hlo_modules = Vector{Ptr{Cvoid}}(undef, Int(XLA.num_partitions(exec)))
     nmodules = Ref{Int32}(0)
-    GC.@preserve exec hlo_modules begin
+    GC.@preserve exec hlo_modules nmodules begin
         MLIR.API.ifrt_loaded_executable_get_hlo_modules(exec.exec, hlo_modules, nmodules)
     end
-    return map(XLA.HloModule, hlo_modules[][1:Int(nmodules[])])
+    return [XLA.HloModule(hlo_modules[i]) for i in 1:Int(nmodules[])]
 end
 
 function XLA.compile(
