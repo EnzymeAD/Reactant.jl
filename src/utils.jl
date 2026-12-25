@@ -455,10 +455,10 @@ function rewrite_inst(inst, ir, interp, RT)
         # Even if type unstable we do not want (or need) to replace intrinsic
         # calls or builtins with our version.
         ft = Core.Compiler.widenconst(maybe_argextype(inst.args[1], ir))
-        if ft == typeof(Core.kwcall)
+        if ft === typeof(Core.kwcall)
             ft = Core.Compiler.widenconst(maybe_argextype(inst.args[3], ir))
         end
-        if ft == typeof(Core._apply_iterate)
+        if ft === typeof(Core._apply_iterate)
             ft = Core.Compiler.widenconst(maybe_argextype(inst.args[3], ir))
             if Core._call_in_world_total(interp.world, should_rewrite_call, ft)
                 rep = Expr(
@@ -484,7 +484,7 @@ function rewrite_inst(inst, ir, interp, RT)
         params = (Base.unwrap_unionall(sig)::DataType).parameters::Core.SimpleVector
         ft = params[1]
         argsig = params[2:end]
-        if ft == typeof(Core.kwcall)
+        if ft === typeof(Core.kwcall)
             ft = params[3]
             argsig = params[4:end]
         end
@@ -832,12 +832,13 @@ end
         # Keep them symbolic, so that no addresses get baked into the IR.
         llvm_module, meta = GPUCompiler.emit_llvm(job; resolve_relocations=false)
         gmap = Dict{String,Ptr{Cvoid}}()
-        for (rec, word) in GPUCompiler.resolved_relocations(meta.relocations)
+        relocs = meta.relocations::GPUCompiler.Relocations
+        for (rec, word) in GPUCompiler.resolved_relocations(relocs)
             if rec.kind === GPUCompiler.SlotSite
                 gmap[rec.name] = reinterpret(Ptr{Cvoid}, word)
             end
         end
-        return llvm_module, meta, gmap
+        return llvm_module::LLVM.Module, meta, gmap
     end
 else
     function emit_native_llvm(@nospecialize(job))

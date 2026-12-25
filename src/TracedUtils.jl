@@ -461,6 +461,32 @@ Base.@nospecializeinfer function make_mlir_fn(
     )
 end
 
+function _format_path_key(x)
+    x isa Symbol && return String(x)
+    x isa Int && return string(x)
+    return Base.invokelatest(string, x)::String
+end
+
+function _format_path_tuple(path::Tuple)
+    io = IOBuffer()
+    print(io, '(')
+    n = length(path)
+    for j in 1:n
+        j > 1 && print(io, ", ")
+        p = path[j]
+        if p isa Symbol
+            show(io, p)
+        elseif p isa Int
+            print(io, p)
+        else
+            Base.invokelatest(show, io, p)
+        end
+    end
+    n == 1 && print(io, ',')
+    print(io, ')')
+    return String(take!(io))
+end
+
 # Reuse MLIR setup across argument types; make_tracer handles each argument.
 Base.@nospecializeinfer function prepare_mlir_fn_args(
     @nospecialize(args),
@@ -474,7 +500,7 @@ Base.@nospecializeinfer function prepare_mlir_fn_args(
     @nospecialize(input_shardings),
     @nospecialize(verify_arg_names),
 )
-    N = length(args)
+    N = length(args)::Int
     traced_args = Vector{Any}(undef, N)
     inmode = if concretein
         @assert !toscalar
@@ -566,22 +592,28 @@ Base.@nospecializeinfer function prepare_mlir_fn_args(
     end
 
     for (i, arg) in enumerate(linear_args)
-        path = get_idx(arg, argprefix)
+        path = get_idx(arg, argprefix)::Tuple
+        idx2 = path[2]
         stridx = if verify_arg_names isa Nothing
-            "arg" * string(path[2])
+            "arg" * _format_path_key(idx2)
         else
-            string(verify_arg_names[path[2]])
+            _format_path_key(verify_arg_names[idx2])
         end
-        aval = args[path[2]]
-        for idx in path[3:end]
+        aval = args[idx2]
+        for j in 3:length(path)
+            idx = path[j]
             if aval isa Array || aval isa Dict
                 aval = getindex(aval, idx)
-                stridx = stridx * "[" * string(idx) * "]"
+                stridx = stridx * "[" * _format_path_key(idx) * "]"
             else
                 fldname = if idx isa Integer
-                    string(fieldname(Core.Typeof(aval), idx))
+                    if aval isa Tuple
+                        string(Int(idx))
+                    else
+                        String(fieldnames(typeof(aval))[Int(idx)]::Symbol)
+                    end
                 else
-                    string(idx)
+                    _format_path_key(idx)
                 end
                 stridx *= "." * fldname
                 aval = Reactant.Compiler.traced_getfield(aval, idx)
@@ -590,7 +622,9 @@ Base.@nospecializeinfer function prepare_mlir_fn_args(
         MLIR.IR.push_argument!(
             fnbody,
             in_tys[i];
-            location=MLIR.IR.Location(stridx * " (path=$path)", MLIR.IR.Location()),
+            location=MLIR.IR.Location(
+                stridx * " (path=" * _format_path_tuple(path) * ")", MLIR.IR.Location()
+            ),
         )
     end
     push!(MLIR.IR.region(func, 1), fnbody)
@@ -632,6 +666,107 @@ function process_linear_args!(linear_args, fnbody, do_transpose, optimize_then_p
     end
 end
 
+@noinline function _throw_arg_result_mismatch_error(
+    linear_args,
+    linear_results,
+    argprefix,
+    resprefix,
+    resargprefix,
+    verify_arg_names,
+    args,
+    traced_result,
+)
+    argis = []
+    for arg in linear_args
+        for path in get_paths(arg)
+            path = path::Tuple
+            if length(path) == 0
+                continue
+            end
+            if path[1] != argprefix
+                continue
+            end
+            push!(argis, path[2:end])
+        end
+    end
+    resis = []
+    for arg in linear_results
+        for path in get_paths(arg)
+            path = path::Tuple
+            if length(path) == 0
+                continue
+            end
+            if path[1] != resargprefix
+                continue
+            end
+            push!(resis, path[2:end])
+        end
+    end
+
+    # this can be more efficient
+
+    err1 = []
+
+    err2 = []
+    for (errs, prev, post) in ((err1, resis, argis), (err2, argis, resis))
+        conflicts = setdiff(prev, post)
+        for conflict in conflicts
+            stridx = string(verify_arg_names[conflict[1]])
+            aval = args[conflict[1]]
+            for (cidx, idx) in enumerate(Base.tail(conflict))
+                if aval isa Array || aval isa Dict
+                    aval = Reactant.@allowscalar getindex(aval, idx)
+                    stridx = stridx * "[" * string(idx) * "]"
+                else
+                    fldname = if idx isa Integer
+                        string(fieldname(Core.Typeof(aval), idx))
+                    else
+                        string(idx)
+                    end
+                    if cidx == 1
+                        # Don't include the ref
+                        if idx != 1
+                            throw(
+                                AssertionError(
+                                    "expected first path to be a ref lookup, found idx=$idx conflict=$conflict, cidx=$cidx",
+                                ),
+                            )
+                        end
+                    else
+                        stridx *= "." * fldname
+                    end
+                    aval = getfield(aval, idx)
+                end
+            end
+            push!(errs, stridx * " (path=$conflict, type=$(typeof(aval)))")
+        end
+    end
+
+    arg_info = sort([
+        (Base.pointer_from_objref(arg), get_paths(arg)) for arg in linear_args
+    ])
+    res_info = sort([
+        (Base.pointer_from_objref(arg), get_paths(arg)) for arg in linear_results
+    ])
+
+    arg_info_ni = [ai for ai in arg_info if !(ai in res_info)]
+    res_info_ni = [ai for ai in res_info if !(ai in arg_info)]
+
+    return error("""Types do not match between function arguments and results.
+        The following arguments should be traced but were not: $(join(err1, ", "))
+        The following arguments should be returned but were not: $(join(err2, ", "))
+        argprefix = $argprefix
+        resprefix = $resprefix
+        verify_arg_names = $verify_arg_names
+        argtys = $(Core.Typeof.(args))
+        Traced Arg Paths: \n$(join(arg_info, "\n"))\n
+        Traced Res Paths: \n$(join(res_info, "\n"))\n
+        Traced Arg NI Paths: \n$(join(arg_info_ni, "\n"))\n
+        Traced Res NI Paths: \n$(join(res_info_ni, "\n"))\n
+        traced_result : $(Core.Typeof.(traced_result))
+        """)
+end
+
 # Return bookkeeping is shared across traced functions and their result types.
 Base.@nospecializeinfer function finalize_mlir_fn(
     @nospecialize(result),
@@ -660,7 +795,7 @@ Base.@nospecializeinfer function finalize_mlir_fn(
     @nospecialize(runtime),
     construct_function_without_args,
     @nospecialize(args),
-    N,
+    N::Int,
     concretein,
     toscalar,
 )
@@ -717,6 +852,7 @@ Base.@nospecializeinfer function finalize_mlir_fn(
 
             newpaths = Tuple[]
             for path in get_paths(v)
+                path = path::Tuple
                 if length(path) == 0
                     continue
                 end
@@ -725,8 +861,10 @@ Base.@nospecializeinfer function finalize_mlir_fn(
                 end
                 if path[1] == resargprefix
                     original_arg = args[path[2]]
-                    for p in path[3:end]
-                        original_arg = Reactant.Compiler.traced_getfield(original_arg, p)
+                    for j in 3:length(path)
+                        original_arg = Reactant.Compiler.traced_getfield(
+                            original_arg, path[j]
+                        )
                     end
                     if !(
                         original_arg isa Union{
@@ -764,95 +902,17 @@ Base.@nospecializeinfer function finalize_mlir_fn(
         append!(linear_results, linear_args[mutated_args])
     end
     if !isnothing(verify_arg_names) && typeof.(linear_args) != typeof.(linear_results)
-        argis = []
-        for arg in linear_args
-            for path in get_paths(arg)
-                path = path::Tuple
-                if length(path) == 0
-                    continue
-                end
-                if path[1] != argprefix
-                    continue
-                end
-                push!(argis, path[2:end])
-            end
-        end
-        resis = []
-        for arg in linear_results
-            for path in get_paths(arg)
-                path = path::Tuple
-                if length(path) == 0
-                    continue
-                end
-                if path[1] != resargprefix
-                    continue
-                end
-                push!(resis, path[2:end])
-            end
-        end
-
-        # this can be more efficient
-
-        err1 = []
-
-        err2 = []
-        for (errs, prev, post) in ((err1, resis, argis), (err2, argis, resis))
-            conflicts = setdiff(prev, post)
-            for conflict in conflicts
-                stridx = string(verify_arg_names[conflict[1]])
-                aval = args[conflict[1]]
-                for (cidx, idx) in enumerate(Base.tail(conflict))
-                    if aval isa Array || aval isa Dict
-                        aval = Reactant.@allowscalar getindex(aval, idx)
-                        stridx = stridx * "[" * string(idx) * "]"
-                    else
-                        fldname = if idx isa Integer
-                            string(fieldname(Core.Typeof(aval), idx))
-                        else
-                            string(idx)
-                        end
-                        if cidx == 1
-                            # Don't include the ref
-                            if idx != 1
-                                throw(
-                                    AssertionError(
-                                        "expected first path to be a ref lookup, found idx=$idx conflict=$conflict, cidx=$cidx",
-                                    ),
-                                )
-                            end
-                        else
-                            stridx *= "." * fldname
-                        end
-                        aval = getfield(aval, idx)
-                    end
-                end
-                push!(errs, stridx * " (path=$conflict, type=$(typeof(aval)))")
-            end
-        end
-
-        arg_info = sort([
-            (Base.pointer_from_objref(arg), get_paths(arg)) for arg in linear_args
-        ])
-        res_info = sort([
-            (Base.pointer_from_objref(arg), get_paths(arg)) for arg in linear_results
-        ])
-
-        arg_info_ni = [ai for ai in arg_info if !(ai in res_info)]
-        res_info_ni = [ai for ai in res_info if !(ai in arg_info)]
-
-        error("""Types do not match between function arguments and results.
-        The following arguments should be traced but were not: $(join(err1, ", "))
-        The following arguments should be returned but were not: $(join(err2, ", "))
-        argprefix = $argprefix
-        resprefix = $resprefix
-        verify_arg_names = $verify_arg_names
-        argtys = $(Core.Typeof.(args))
-        Traced Arg Paths: \n$(join(arg_info, "\n"))\n
-        Traced Res Paths: \n$(join(res_info, "\n"))\n
-        Traced Arg NI Paths: \n$(join(arg_info_ni, "\n"))\n
-        Traced Res NI Paths: \n$(join(res_info_ni, "\n"))\n
-        traced_result : $(Core.Typeof.(traced_result))
-        """)
+        Base.invokelatest(
+            _throw_arg_result_mismatch_error,
+            linear_args,
+            linear_results,
+            argprefix,
+            resprefix,
+            resargprefix,
+            verify_arg_names,
+            args,
+            traced_result,
+        )
     end
 
     out_tys = Vector{MLIR.IR.Type}(undef, length(linear_results))
@@ -930,9 +990,14 @@ Base.@nospecializeinfer function finalize_mlir_fn(
             undef, length(linear_args)
         )
 
+        # Only the top-level function gets shardings on its mutated arguments. Nested functions
+        # (batch bodies, loop bodies, callees) are left to sharding propagation: they may not
+        # return their mutated arguments, and batching changes their argument ranks.
+        sharded_mutated_args = concretein ? mutated_args : Int[]
+
         # If an argument is mutated but is not sharded (aka sharding is NoSharding), we
         # need to force a replicated sharding.
-        for i in mutated_args
+        for i in sharded_mutated_args
             arg = linear_args[i]
             if !haskey(traced_args_to_shardings, arg) && !isempty(mesh_cache)
                 # Force a replicated sharding (it doesn't matter with mesh we use)
@@ -967,7 +1032,7 @@ Base.@nospecializeinfer function finalize_mlir_fn(
         end
 
         # Ensure the sharding of the mutated arguments is propagated to the results
-        for i in mutated_args
+        for i in sharded_mutated_args
             arg = linear_args[i]
 
             if haskey(traced_args_to_shardings, arg) &&
@@ -1057,6 +1122,7 @@ Base.@nospecializeinfer function finalize_mlir_fn(
 end
 
 function __lookup_unique_name_in_module(mod, name)
+    name = String(name)::String
     new_name = name
     MLIR.IR.@dispose tab = MLIR.IR.SymbolTable(MLIR.IR.Operation(mod)) begin
         for i in 0:10000
@@ -1065,8 +1131,7 @@ function __lookup_unique_name_in_module(mod, name)
                 return new_name
         end
     end
-    modstr = string(mod)
-    return error("Mod\n$modstr\nCould not find unique name for $name")
+    return error(lazy"Mod\n$(mod)\nCould not find unique name for $(name)")
 end
 
 function __take_region(compiled_fn)
@@ -1112,7 +1177,7 @@ function get_idx(x, prefix::Symbol)
 end
 
 function get_argidx(x, prefix::Symbol)
-    path = get_idx(x, prefix)
+    path = get_idx(x, prefix)::Tuple
     return path[2]::Int, path
 end
 
@@ -1238,11 +1303,17 @@ function elem_apply(f, args::Vararg{Any,Nargs}) where {Nargs}
     resprefix::Symbol = gensym("broadcastresult")
     resargprefix::Symbol = gensym("broadcastresarg")
 
+    u = Base.unwrap_unionall(f)
+    fname = if u isa Union{Function,DataType}
+        String(nameof(u))
+    else
+        String(nameof(typeof(f)))
+    end
     mlir_fn_res = make_mlir_fn(
         f,
         args,
         (),
-        string(f) * "_broadcast_scalar",
+        fname * "_broadcast_scalar",
         false;
         toscalar=true,
         argprefix,
@@ -1251,7 +1322,8 @@ function elem_apply(f, args::Vararg{Any,Nargs}) where {Nargs}
     )
     fnwrap = mlir_fn_res.fnwrapped
     func2 = mlir_fn_res.f
-    (; result, seen_args, linear_args, linear_results) = mlir_fn_res
+    (; result, linear_args, linear_results) = mlir_fn_res
+    seen_args = mlir_fn_res.seen_args::OrderedIdDict
 
     invmap = IdDict()
     for (k, v) in seen_args
@@ -1283,7 +1355,7 @@ function elem_apply(f, args::Vararg{Any,Nargs}) where {Nargs}
     @assert length(input_shapes) > 0
 
     # by the time we reach here all args must have same size
-    @assert allequal(input_shapes) "input shapes are $(input_shapes)"
+    @assert allequal(input_shapes) lazy"input shapes are $(input_shapes)"
 
     fname = get_attribute_by_name(func2, "sym_name")
     fname = MLIR.IR.FlatSymbolRefAttribute(Base.String(fname))
@@ -1302,7 +1374,7 @@ function elem_apply(f, args::Vararg{Any,Nargs}) where {Nargs}
             args[idx]
         end
 
-        push_val!(batch_inputs, ogarg, path[3:end])
+        push_val!(batch_inputs, ogarg, Base.tail(Base.tail(path)))
 
         if ogarg isa Base.RefValue
             batch_inputs[end] = get_mlir_data(

@@ -3751,13 +3751,14 @@ struct PJRT_MultiSlice_Config_FunctionTable
     instance_struct_size::Csize_t
     inc_ref::Ptr{Cvoid}
     dec_ref::Ptr{Cvoid}
+    is_unique::Ptr{Cvoid}
 end
 
 struct PJRT_MultiSlice_Config
     vtable::Ptr{PJRT_MultiSlice_Config_FunctionTable}
 end
 
-csizeof(::Type{PJRT_MultiSlice_Config_FunctionTable}) = Csize_t(40)
+csizeof(::Type{PJRT_MultiSlice_Config_FunctionTable}) = Csize_t(48)
 
 csizeof(::Type{PJRT_MultiSlice_Config}) = Csize_t(8)
 
@@ -12750,7 +12751,7 @@ csizeof(::Type{PJRT_Xla_Transform_Extension}) = Csize_t(56)
 
 const PJRT_API_MAJOR = 0
 
-const PJRT_API_MINOR = 122
+const PJRT_API_MINOR = 123
 
 const PJRT_API_ABI_VERSION_EXTENSION_VERSION = 1
 

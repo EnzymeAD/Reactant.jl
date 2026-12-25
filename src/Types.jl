@@ -181,8 +181,9 @@ function ConcretePJRTNumber{T}(data::T2; kwargs...) where {T<:Number,T2<:Number}
     if !Sharding.is_sharded(carray.sharding)
         return ConcretePJRTNumber{T,1}((carray.data[1],), carray.sharding)
     end
-    @assert all(isnothing, carray.sharding.partition_spec) "ConcretePJRTNumber cannot be \
-                                                            sharded"
+    for p in carray.sharding.partition_spec
+        @assert isnothing(p) "ConcretePJRTNumber cannot be sharded"
+    end
     return ConcretePJRTNumber{T,length(carray.data)}(carray.data, carray.sharding)
 end
 function ConcretePJRTNumber{T}(
@@ -364,7 +365,7 @@ mutable struct ConcreteIFRTArray{T,N,P<:Union{Nothing,NTuple{N,Int}}} <:
 end
 
 has_padding(::ConcreteIFRTArray{T,N,Nothing}) where {T,N} = false
-has_padding(x::ConcreteIFRTArray{T,N,P}) where {T,N,P} = !all(iszero, x.padding)
+has_padding(x::ConcreteIFRTArray{T,N,NTuple{N,Int}}) where {T,N} = !all(iszero, x.padding)
 
 @leaf ConcreteIFRTArray
 

@@ -13451,6 +13451,10 @@ struct MlirDynamicAttrDefinition
     ptr::Ptr{Cvoid}
 end
 
+struct MlirDynamicOpDefinition
+    ptr::Ptr{Cvoid}
+end
+
 """
     mlirDynamicOpTraitAttach(dynamicOpTrait, opName, context)
 
@@ -13459,6 +13463,8 @@ Attach a trait to the operation with the given fully qualified name. The operati
 Returns true if the trait was attached and false if a trait with the same TypeID was already attached.
 
 Takes ownership of the trait regardless of the return value.
+
+Deprecated, please use [`mlirDynamicOpDefinitionLookup`](@ref) followed by [`mlirDynamicOpDefinitionAddTrait`](@ref).
 """
 function mlirDynamicOpTraitAttach(dynamicOpTrait, opName, context)
     @ccall Reactant_jll.libReactantExtra.mlirDynamicOpTraitAttach(
@@ -13782,6 +13788,67 @@ function mlirDynamicAttrDefinitionGetDialect(attrDef)
     @ccall Reactant_jll.libReactantExtra.mlirDynamicAttrDefinitionGetDialect(
         attrDef::MlirDynamicAttrDefinition
     )::MlirDialect
+end
+
+"""
+    mlirDynamicOpDefinitionLookup(opName, context)
+
+Look up a dynamic operation definition by its fully qualified name. Returns a null handle for an unregistered or statically defined operation. The definition is owned by the context.
+"""
+function mlirDynamicOpDefinitionLookup(opName, context)
+    @ccall Reactant_jll.libReactantExtra.mlirDynamicOpDefinitionLookup(
+        opName::MlirStringRef, context::MlirContext
+    )::MlirDynamicOpDefinition
+end
+
+"""
+    mlirDynamicOpDefinitionIsNull(opDef)
+
+Returns true if the dynamic operation definition is null.
+"""
+function mlirDynamicOpDefinitionIsNull(opDef)
+    @ccall Reactant_jll.libReactantExtra.mlirDynamicOpDefinitionIsNull(
+        opDef::MlirDynamicOpDefinition
+    )::Bool
+end
+
+"""
+    mlirDynamicOpDefinitionAddTrait(opDef, dynamicOpTrait)
+
+Add a trait to a non-null dynamic operation definition. Returns true if the trait was added and false if a trait with the same TypeID was already present. Takes ownership of the trait in either case.
+"""
+function mlirDynamicOpDefinitionAddTrait(opDef, dynamicOpTrait)
+    @ccall Reactant_jll.libReactantExtra.mlirDynamicOpDefinitionAddTrait(
+        opDef::MlirDynamicOpDefinition, dynamicOpTrait::MlirDynamicOpTrait
+    )::Bool
+end
+
+# typedef void ( * MlirDynamicOpDefinitionGetCanonicalizationPatternsFn ) ( MlirRewritePatternSet patterns , MlirContext context , void * userData )
+"""
+Populate the canonicalization patterns for a dynamic operation. The pattern set is borrowed and may only be used during the callback.
+"""
+const MlirDynamicOpDefinitionGetCanonicalizationPatternsFn = Ptr{Cvoid}
+
+# typedef void ( * MlirDynamicOpDefinitionDestructUserDataFn ) ( void * userData )
+"""
+Destroy the user data associated with a dynamic operation hook.
+"""
+const MlirDynamicOpDefinitionDestructUserDataFn = Ptr{Cvoid}
+
+"""
+    mlirDynamicOpDefinitionSetGetCanonicalizationPatternsFn(opDef, fn, destructFn, userData)
+
+Set the canonicalization hook for a non-null dynamic operation definition. The hook takes ownership of userData. If provided, destructFn is called on non-null userData when the hook is replaced or the context is destroyed. Passing a null fn clears the hook and disposes of any supplied userData immediately.
+"""
+function mlirDynamicOpDefinitionSetGetCanonicalizationPatternsFn(
+    opDef, fn, destructFn, userData
+)
+    @ccall Reactant_jll.libReactantExtra.mlirDynamicOpDefinitionSetGetCanonicalizationPatternsFn(
+        opDef::MlirDynamicOpDefinition,
+        fn::MlirDynamicOpDefinitionGetCanonicalizationPatternsFn,
+        destructFn::MlirDynamicOpDefinitionDestructUserDataFn,
+        userData::Ptr{Cvoid},
+    )::Cvoid
 end
 
 struct MlirPass
@@ -22318,6 +22385,43 @@ function LLVMBuildStructGEP2(B, Ty, Pointer, Idx, Name)
     )::LLVMValueRef
 end
 
+"""
+    LLVMBuildPtrAdd(B, Pointer, Offset, Name, NoWrapFlags)
+
+Create an unscaled ptradd instruction, currently represented as getelementptr i8.
+
+# See also
+llvm::IRBuilderBase::CreatePtrAdd()
+"""
+function LLVMBuildPtrAdd(B, Pointer, Offset, Name, NoWrapFlags)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildPtrAdd(
+        B::LLVMBuilderRef,
+        Pointer::LLVMValueRef,
+        Offset::LLVMValueRef,
+        Name::Cstring,
+        NoWrapFlags::LLVMGEPNoWrapFlags,
+    )::LLVMValueRef
+end
+
+"""
+    LLVMBuildScaledPtrAdd(B, Pointer, Scale, Offset, Name, NoWrapFlags)
+
+Create a scaled ptradd instruction, currently represented as getelementptr [Scale x i8].
+
+# See also
+llvm::IRBuilderBase::CreateScaledPtrAdd()
+"""
+function LLVMBuildScaledPtrAdd(B, Pointer, Scale, Offset, Name, NoWrapFlags)
+    @ccall Reactant_jll.libReactantExtra.LLVMBuildScaledPtrAdd(
+        B::LLVMBuilderRef,
+        Pointer::LLVMValueRef,
+        Scale::UInt64,
+        Offset::LLVMValueRef,
+        Name::Cstring,
+        NoWrapFlags::LLVMGEPNoWrapFlags,
+    )::LLVMValueRef
+end
+
 function LLVMBuildGlobalString(B, Str, Name)
     @ccall Reactant_jll.libReactantExtra.LLVMBuildGlobalString(
         B::LLVMBuilderRef, Str::Cstring, Name::Cstring
@@ -26037,6 +26141,12 @@ function enzymeSymbolAttrGet(ctx, ptr)
     )::MlirAttribute
 end
 
+struct FindIfrtDeviceAttribute
+    target::Cint
+    out_attribute::Ptr{Cint}
+    found::Bool
+end
+
 struct CachedExec
     exec::Ptr{Cint}
     written::Ptr{UInt8}
@@ -26094,6 +26204,12 @@ struct AllocationInfo
     size::Csize_t
 end
 
+struct FillIfrtDeviceAttributes
+    attributes::Ptr{Cint}
+    max_attributes::Csize_t
+    count::Csize_t
+end
+
 struct JLEstimateRunTimeData
     flops::Int64
     bytes_read::Int64
@@ -26141,75 +26257,77 @@ struct DistributedRuntimeServiceOptions
     shutdown_timeout_in_minutes::Int32
 end
 
-const HeldPjRtClient = Cvoid
-
 const HeldIfrtConstSharding = Cvoid
-
-const LinkableRuntime = Cvoid
-
-const Operation = Cvoid
 
 const DeviceDescription = Cvoid
 
-const Client = Cvoid
-
-const Memory = Cvoid
-
 const PjRtBuffer = Cvoid
-
-const IfRtFutureType = Cvoid
-
-const PjRtClient = Cvoid
-
-const HloComputation = Cvoid
-
-const HloModule = Cvoid
 
 const FutureType = Cvoid
 
 const Device = Cvoid
 
-const HeldIfrtLoadedExecutable = Cvoid
-
 const HeldHloModule = Cvoid
 
-const PjRtLoadedExecutable = Cvoid
+const PJRT_NamedValue = Cvoid
 
 const HloSharding = Cvoid
 
+const HeldPjRtBuffer = Cvoid
+
+const ProfilerSession = Cvoid
+
+const PJRT_Api = Cvoid
+
+const LinkableRuntime = Cvoid
+
+const Client = Cvoid
+
+const IfRtFutureType = Cvoid
+
+const PjRtClient = Cvoid
+
+const HloModule = Cvoid
+
+const HeldIfrtLoadedExecutable = Cvoid
+
+const PjRtLoadedExecutable = Cvoid
+
 const HeldDistributedRuntimeClient = Cvoid
+
+const GrpcServer = Cvoid
+
+const LocalExecutable = Cvoid
 
 const DistributedRuntimeService = Cvoid
 
 const Module = Cvoid
 
-const LLVMContext = Cvoid
-
-const GrpcServer = Cvoid
-
 const HloInstruction = Cvoid
 
-const GPUPerformanceModel = Cvoid
-
 const ProfilerServer = Cvoid
-
-const HeldPjRtBuffer = Cvoid
-
-const HeldIfrtSharding = Cvoid
 
 const MemoryKind = Cvoid
 
 const PjRtDevice = Cvoid
 
-const ProfilerSession = Cvoid
-
-const LocalExecutable = Cvoid
-
 const OpSharding = Cvoid
 
-const PJRT_Api = Cvoid
-
 const HeldIfrtArray = Cvoid
+
+const HeldPjRtClient = Cvoid
+
+const Operation = Cvoid
+
+const Memory = Cvoid
+
+const HloComputation = Cvoid
+
+const LLVMContext = Cvoid
+
+const GPUPerformanceModel = Cvoid
+
+const HeldIfrtSharding = Cvoid
 
 function ReactantHandleCuResult(curesult)
     @ccall Reactant_jll.libReactantExtra.ReactantHandleCuResult(curesult::UInt32)::Cvoid
@@ -26456,6 +26574,33 @@ function ClientGetAddressableDevices(client, out_devices)
     @ccall Reactant_jll.libReactantExtra.ClientGetAddressableDevices(
         client::Ptr{PjRtClient}, out_devices::Ptr{Ptr{PjRtDevice}}
     )::Cvoid
+end
+
+function pjrt_device_process_index(device)
+    @ccall Reactant_jll.libReactantExtra.pjrt_device_process_index(
+        device::Ptr{PjRtDevice}
+    )::Cint
+end
+
+function pjrt_device_get_attributes_size(device)
+    @ccall Reactant_jll.libReactantExtra.pjrt_device_get_attributes_size(
+        device::Ptr{PjRtDevice}
+    )::Csize_t
+end
+
+function pjrt_device_get_attributes(device, attributes, max_attributes)
+    @ccall Reactant_jll.libReactantExtra.pjrt_device_get_attributes(
+        device::Ptr{PjRtDevice}, attributes::Ptr{PJRT_NamedValue}, max_attributes::Csize_t
+    )::Csize_t
+end
+
+function pjrt_device_get_attribute(device, name, name_size, out_attribute)
+    @ccall Reactant_jll.libReactantExtra.pjrt_device_get_attribute(
+        device::Ptr{PjRtDevice},
+        name::Cstring,
+        name_size::Csize_t,
+        out_attribute::Ptr{PJRT_NamedValue},
+    )::Bool
 end
 
 function PjRtDeviceGetAllocatorStats(device, jlstats)
@@ -27304,6 +27449,33 @@ end
 
 function ifrt_DeviceIsAddressable(device)
     @ccall Reactant_jll.libReactantExtra.ifrt_DeviceIsAddressable(device::Ptr{Device})::Bool
+end
+
+function ifrt_DeviceGetProcessIndex(device)
+    @ccall Reactant_jll.libReactantExtra.ifrt_DeviceGetProcessIndex(
+        device::Ptr{Device}
+    )::Cint
+end
+
+function ifrt_DeviceGetAttributesSize(device)
+    @ccall Reactant_jll.libReactantExtra.ifrt_DeviceGetAttributesSize(
+        device::Ptr{Device}
+    )::Csize_t
+end
+
+function ifrt_DeviceGetAttributes(device, attributes, max_attributes)
+    @ccall Reactant_jll.libReactantExtra.ifrt_DeviceGetAttributes(
+        device::Ptr{Device}, attributes::Ptr{PJRT_NamedValue}, max_attributes::Csize_t
+    )::Csize_t
+end
+
+function ifrt_DeviceGetAttribute(device, name, name_size, out_attribute)
+    @ccall Reactant_jll.libReactantExtra.ifrt_DeviceGetAttribute(
+        device::Ptr{Device},
+        name::Cstring,
+        name_size::Csize_t,
+        out_attribute::Ptr{PJRT_NamedValue},
+    )::Bool
 end
 
 function ifrt_DeviceGetLocalHardwareId(device)
