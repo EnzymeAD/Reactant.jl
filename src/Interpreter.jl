@@ -167,7 +167,7 @@ end
     else
         Core.Typeof(f)
     end
-    if !should_rewrite_call(ft)
+    if !Core._call_in_world_total(interp.world, should_rewrite_call, ft)
         ninterp = Core.Compiler.NativeInterpreter(interp.world)
         # Note: mildly sus, but gabe said this was fine?
         @static if VERSION >= v"1.12"

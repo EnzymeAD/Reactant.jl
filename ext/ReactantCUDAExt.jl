@@ -964,7 +964,13 @@ end
 const KERNEL_BITCODE_CACHE = Dict{Any,KernelBitcode}()
 
 # compile to LLVM bitcode
-function compile(job)
+@static if isdefined(GPUCompiler, :invoke_compiler)
+    compile(job) = GPUCompiler.invoke_compiler(_compile, job)
+else
+    compile(job) = _compile(job)
+end
+
+function _compile(job)
     # lower to PTX
     # TODO(#2240): on 1.9, this actually creates a context. cache those.
     return GPUCompiler.JuliaContext() do ctx
@@ -2000,6 +2006,11 @@ const ReactantCUDAJob = GPUCompiler.CompilerJob{
 }
 GPUCompiler.can_vectorize(job::ReactantCUDAJob) = !job.config.params.raising
 
+@static if isdefined(GPUCompiler, :FrozenWorld)
+    const initialization_world = GPUCompiler.FrozenWorld()
+    GPUCompiler.compiler_world(@nospecialize(job::ReactantCUDAJob)) = initialization_world
+end
+
 # GPUCompiler 2 describes the references to Julia values in the IR with relocation records,
 # which the runtime library and the IR validation take too. GPUCompiler 1 resolved them into
 # the IR right away.
@@ -2037,12 +2048,30 @@ end
 function GPUCompiler.method_table(@nospecialize(job::ReactantCUDAJob))
     return job.config.params.raising ? REACTANT_CUDA_METHOD_TABLE : CUDACore.method_table
 end
-function GPUCompiler.method_table_view(@nospecialize(job::ReactantCUDAJob))
-    pview = GPUCompiler.get_method_table_view(job.world, CUDACore.method_table)
-    return if job.config.params.raising
-        GPUCompiler.StackedMethodTable(job.world, REACTANT_CUDA_METHOD_TABLE, pview)
-    else
-        pview
+@static if isdefined(GPUCompiler, :method_tables)
+    function _cuda_parent_method_tables(@nospecialize(job::ReactantCUDAJob))
+        parent_config = GPUCompiler.CompilerConfig(
+            job.config; params=job.config.params.parent
+        )
+        parent_job = GPUCompiler.CompilerJob(job; config=parent_config)
+        return GPUCompiler.method_tables(parent_job)
+    end
+    function GPUCompiler.method_tables(@nospecialize(job::ReactantCUDAJob))
+        parent_tables = _cuda_parent_method_tables(job)
+        return if job.config.params.raising
+            (REACTANT_CUDA_METHOD_TABLE, parent_tables...)
+        else
+            parent_tables
+        end
+    end
+else
+    function GPUCompiler.method_table_view(@nospecialize(job::ReactantCUDAJob))
+        pview = GPUCompiler.get_method_table_view(job.world, CUDACore.method_table)
+        return if job.config.params.raising
+            GPUCompiler.StackedMethodTable(job.world, REACTANT_CUDA_METHOD_TABLE, pview)
+        else
+            pview
+        end
     end
 end
 
@@ -2330,6 +2359,9 @@ end
 function __init__()
     # Required to unbreak with_profile
     delete!(ENV, "NVTX_INJECTION64_PATH")
+    @static if isdefined(GPUCompiler, :FrozenWorld)
+        GPUCompiler.freeze!(initialization_world)
+    end
     return nothing
 end
 
