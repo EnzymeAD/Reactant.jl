@@ -957,11 +957,12 @@ end
 # The annotations are meant for GPUCompiler's LLVM pipeline only, which optimizes each
 # kernel on its own. They must not reach the MLIR module: there, `sroa-wrappers` runs LLVM's
 # whole-module `AttributorPass` over all linked kernels, and on large kernels with many math
-# calls (e.g. Breeze's P3 microphysics) `nounwind` on the `@__nv_*` declarations keeps the
-# Attributor from finishing within an hour, where it otherwise takes a second. The calls are
-# raised by `libdevice-funcs-raise` right after `sroa-wrappers`, so the declarations'
-# attributes are not needed downstream. Call-site attributes that the pipeline derived from
-# the annotations are kept.
+# calls (e.g. Breeze's P3 microphysics) `nounwind` on the `@__nv_*` declarations, combined
+# with `willreturn` or the `mustprogress nofree nosync` that the pipeline derives, keeps the
+# Attributor from finishing (stopped after 10 minutes), where it otherwise takes a second.
+# The calls are raised by `libdevice-funcs-raise` right after `sroa-wrappers`, so the
+# declarations' attributes are not needed downstream. Call-site attributes that the pipeline
+# derived from the annotations are kept.
 function unmark_libdevice_attributes!(mod::LLVM.Module, marked::Vector{String})
     mem_attrs = if LLVM.version().major <= 15
         ("readnone", "readonly", "writeonly", "argmemonly")
