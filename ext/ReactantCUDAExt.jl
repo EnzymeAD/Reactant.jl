@@ -521,23 +521,68 @@ end
 
 Base.IndexStyle(::Type{<:CuTracedArray}) = Base.IndexLinear()
 
-Base.@propagate_inbounds Base.getindex(A::CuTracedArray{T}, i1::Integer) where {T} =
-    arrayref(A, i1)
-Base.@propagate_inbounds Base.setindex!(A::CuTracedArray{T}, x, i1::Integer) where {T} =
-    arrayset(A, convert(T, x)::T, i1)
-
 # preserve the specific integer type when indexing device arrays,
 # to avoid extending 32-bit hardware indices to 64-bit.
 Base.to_index(::CuTracedArray, i::Integer) = i
+Base.to_index(::CuTracedArray, i::Bool) = Base.to_index(i)
+
+# Emit per-dimension `llvm.assume` bounds implied by `Base.checkbounds` (using
+# linear tail bounds when fewer indices than dimensions are supplied) so LLVM
+# and MLIR raising retain the `@inbounds` contract after flattening
+# multi-dimensional indexing into a linear offset.
+@inline _assume_inbounds_axes(::Tuple, ::Tuple{}) = nothing
+@inline function _assume_inbounds_axes(::Tuple{}, I::Tuple{Integer,Vararg{Integer}})
+    LLVM.Interop.assume(Base.checkindex(Bool, Base.OneTo(1), first(I)))
+    return _assume_inbounds_axes((), Base.tail(I))
+end
+@inline function _assume_inbounds_axes(
+    axs::Tuple{Base.OneTo,Vararg{Base.OneTo}}, I::Tuple{Integer}
+)
+    len = prod(map(length, axs))
+    LLVM.Interop.assume(Base.checkindex(Bool, Base.OneTo(len), first(I)))
+    return nothing
+end
+@inline function _assume_inbounds_axes(
+    axs::Tuple{Base.OneTo,Vararg{Base.OneTo}}, I::Tuple{Integer,Integer,Vararg{Integer}}
+)
+    LLVM.Interop.assume(Base.checkindex(Bool, first(axs), first(I)))
+    return _assume_inbounds_axes(Base.tail(axs), Base.tail(I))
+end
+
+Base.@propagate_inbounds function _checked_linear_index(
+    A, I::Union{Integer,CartesianIndex}...
+)
+    J = to_indices(A, I)
+    @boundscheck checkbounds(A, J...)
+    _assume_inbounds_axes(axes(A), J)
+    return Base._to_linear_index(A, J...)
+end
+
+Base.@propagate_inbounds function Base.getindex(A::CuTracedArray{T}, i1::Integer) where {T}
+    idx = _checked_linear_index(A, i1)
+    return @inbounds arrayref(A, idx)
+end
+Base.@propagate_inbounds function Base.setindex!(
+    A::CuTracedArray{T}, x, i1::Integer
+) where {T}
+    idx = _checked_linear_index(A, i1)
+    return @inbounds arrayset(A, convert(T, x)::T, idx)
+end
 
 # Base doesn't like Integer indices, so we need our own ND get and setindex! routines.
 # See also: https://github.com/JuliaLang/julia/pull/42289
-Base.@propagate_inbounds Base.getindex(
-    A::CuTracedArray, I::Union{Integer,CartesianIndex}...
-) = A[Base._to_linear_index(A, to_indices(A, I)...)]
-Base.@propagate_inbounds Base.setindex!(
-    A::CuTracedArray, x, I::Union{Integer,CartesianIndex}...
-) = A[Base._to_linear_index(A, to_indices(A, I)...)] = x
+Base.@propagate_inbounds function Base.getindex(
+    A::CuTracedArray{T}, I::Union{Integer,CartesianIndex}...
+) where {T}
+    idx = _checked_linear_index(A, I...)
+    return @inbounds arrayref(A, idx)
+end
+Base.@propagate_inbounds function Base.setindex!(
+    A::CuTracedArray{T}, x, I::Union{Integer,CartesianIndex}...
+) where {T}
+    idx = _checked_linear_index(A, I...)
+    return @inbounds arrayset(A, convert(T, x)::T, idx)
+end
 
 ## const indexing
 
@@ -552,15 +597,26 @@ This API can only be used on devices with compute capability 3.5 or higher.
 !!! warning
     Experimental API. Subject to change without deprecation.
 """
-struct Const{T,N,AS} <: DenseArray{T,N}
-    a::CuTracedArray{T,N,AS}
+struct Const{T,N,AS,Size} <: DenseArray{T,N}
+    a::CuTracedArray{T,N,AS,Size}
 end
 Base.Experimental.Const(A::CuTracedArray) = Const(A)
 
 Base.IndexStyle(::Type{<:Const}) = IndexLinear()
 Base.size(C::Const) = size(C.a)
 Base.axes(C::Const) = axes(C.a)
-Base.@propagate_inbounds Base.getindex(A::Const, i1::Integer) = const_arrayref(A.a, i1)
+Base.to_index(::Const, i::Integer) = i
+Base.to_index(::Const, i::Bool) = Base.to_index(i)
+Base.@propagate_inbounds function Base.getindex(A::Const, i1::Integer)
+    idx = _checked_linear_index(A, i1)
+    return @inbounds const_arrayref(A.a, idx)
+end
+Base.@propagate_inbounds function Base.getindex(
+    A::Const, I::Union{Integer,CartesianIndex}...
+)
+    idx = _checked_linear_index(A, I...)
+    return @inbounds const_arrayref(A.a, idx)
+end
 
 # deprecated
 Base.@propagate_inbounds ldg(A::CuTracedArray, i1::Integer) = const_arrayref(A, i1)
