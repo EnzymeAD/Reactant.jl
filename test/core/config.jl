@@ -40,6 +40,35 @@ using Reactant, Test, FileCheck
             @check "precision = [HIGH, DEFAULT]"
             repr(hlo)
         end
+
+        a_ra = Reactant.to_rarray(ones(Float32, 16))
+        b_ra = Reactant.to_rarray(ones(Float32, 16))
+        reduce_mul(a, b) = sum(a .* b)
+
+        hlo = @code_hlo reduce_mul(a_ra, b_ra)
+        @test @filecheck begin
+            @check "stablehlo.dot_general"
+            @check_not "HIGHEST"
+            repr(hlo)
+        end
+
+        hlo = with_config(; dot_general_precision=PrecisionConfig.HIGH) do
+            @code_hlo reduce_mul(a_ra, b_ra)
+        end
+        @test @filecheck begin
+            @check "stablehlo.dot_general"
+            @check "precision = [HIGH, HIGH]"
+            repr(hlo)
+        end
+
+        hlo = with_config(; dot_general_precision=PrecisionConfig.HIGHEST) do
+            @code_hlo reduce_mul(a_ra, b_ra)
+        end
+        @test @filecheck begin
+            @check "stablehlo.dot_general"
+            @check "precision = [HIGHEST, HIGHEST]"
+            repr(hlo)
+        end
     end
 
     @testset "Algorithm" begin
