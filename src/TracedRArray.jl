@@ -1021,8 +1021,12 @@ function overloaded_map(f, x::AbstractArray, xs::AbstractArray...)
     @assert allequal(needs_unrolling) "All inputs to `overloaded_map` must be \
                                        unrolled or none of them. Open an issue."
     if needs_unrolling[1]
-        length(inputs) == 1 && return unrolled_map(f, only(inputs))
-        return unrolled_map(splat(f), zip(inputs...))
+        res = if length(inputs) == 1
+            unrolled_map(f, only(inputs))
+        else
+            unrolled_map(splat(f), zip(inputs...))
+        end
+        return _maybe_reshape(res, first(inputs))
     end
     return TracedUtils.elem_apply(f, inputs...)
 end
@@ -1399,25 +1403,29 @@ function unwrapped_broadcast(f::F, xs, original_dims) where {F}
     return _maybe_reshape(unrolled_map(f, xs), xs), original_dims, __Identity()
 end
 
-# Note: once traced_call supports internal mutations, we can use traced_call here
-function unrolled_map(f::F, itr) where {F}
-    y = Reactant.call_with_reactant(iterate, itr)
-    y === nothing && return []
-
-    first, state = y
-    res_first = Reactant.call_with_reactant(f, first)
-    result = [res_first]
-
+function _unrolled_map_grow!(dest::Vector{T}, f::F, itr, state) where {T,F}
     while true
         y = Reactant.call_with_reactant(iterate, itr, state)
-        y === nothing && break
+        y === nothing && return dest
 
         val, state = y
         res = Reactant.call_with_reactant(f, val)
-        push!(result, res)
+        if res isa T
+            push!(dest, res)
+        else
+            return _unrolled_map_grow!(Base.push_widen(dest, res), f, itr, state)
+        end
     end
+end
 
-    return result
+# Note: once traced_call supports internal mutations, we can use traced_call here
+function unrolled_map(f::F, itr) where {F}
+    y = Reactant.call_with_reactant(iterate, itr)
+    y === nothing && return Any[]
+
+    first, state = y
+    res_first = Reactant.call_with_reactant(f, first)
+    return _unrolled_map_grow!([res_first], f, itr, state)
 end
 
 # permutedims for TracedRArrays and wrappers

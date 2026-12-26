@@ -154,11 +154,12 @@ Base.@nospecializeinfer function traced_type_inner(
     if T.lb === Union{} && T.ub === Any
         return T
     else
-        return TypeVar(
-            T.name,
-            traced_type_inner(T.lb, seen, mode, track_numbers, ndevices, runtime),
-            traced_type_inner(T.ub, seen, mode, track_numbers, ndevices, runtime),
-        )
+        lb = traced_type_inner(T.lb, seen, mode, track_numbers, ndevices, runtime)
+        ub = traced_type_inner(T.ub, seen, mode, track_numbers, ndevices, runtime)
+        if lb === T.lb && ub === T.ub
+            return T
+        end
+        return TypeVar(T.name, lb, ub)
     end
 end
 
@@ -170,6 +171,16 @@ Base.@nospecializeinfer function traced_type_inner(
     @nospecialize(ndevices),
     @nospecialize(runtime)
 )
+    if T isa UnionAll
+        v = traced_type_inner(T.var, seen, mode, track_numbers, ndevices, runtime)
+        if v === T.var
+            body = traced_type_inner(T.body, seen, mode, track_numbers, ndevices, runtime)
+            return body === T.body ? T : UnionAll(T.var, body)
+        elseif T.body isa DataType && T.body.parameters[2] === T.var
+            return UnionAll(v, NamedTuple{T.body.parameters[1],v})
+        end
+        return T
+    end
     N = T.parameters[1]
     V = T.parameters[2]
     return NamedTuple{N,traced_type_inner(V, seen, mode, track_numbers, ndevices, runtime)}
@@ -403,16 +414,20 @@ Base.@nospecializeinfer function traced_type_inner(
     if mode == ConcreteToTraced
         throw("TracedRArray cannot be traced")
     elseif mode == TracedToConcrete
+        T´ = Base.unwrap_unionall(T)
+        ElT, N = T´.parameters
         if runtime isa Val{:PJRT}
-            return ConcretePJRTArray{T.parameters[1],T.parameters[2],_unwrap_val(ndevices)}
+            A = ConcretePJRTArray{ElT,N,_unwrap_val(ndevices)}
         elseif runtime isa Val{:IFRT}
-            return ConcreteIFRTArray{
-                T.parameters[1],
-                T.parameters[2],
+            A = ConcreteIFRTArray{
+                ElT,
+                N,
                 Nothing, # TODO(#2251): check if we can ensure no padding??
             }
+        else
+            error("Unsupported runtime $runtime")
         end
-        error("Unsupported runtime $runtime")
+        return Base.rewrap_unionall(A, T)
     elseif mode == TracedToJAX
         return jax_dtype_struct_type(T)
     elseif mode == TracedTrack || mode == NoStopTracedTrack || mode == TracedSetPath
@@ -477,6 +492,13 @@ Base.@nospecializeinfer function traced_type_inner(
         return AbstractArray{
             traced_type_inner(eltype(A), seen, mode, track_numbers, ndevices, runtime)
         }
+    elseif mode == TracedToConcrete
+        if T !== Union{} && T <: TracedRNumber
+            return AbstractArray
+        end
+        return AbstractArray{
+            traced_type_inner(eltype(A), seen, mode, track_numbers, ndevices, runtime)
+        }
     else
         return A
     end
@@ -505,6 +527,13 @@ Base.@nospecializeinfer function traced_type_inner(
         return AbstractArray{
             traced_type_inner(eltype(A), seen, mode, track_numbers, ndevices, runtime),
             ndims(A),
+        }
+    elseif mode == TracedToConcrete
+        if T !== Union{} && T <: TracedRNumber
+            return AbstractArray{S,N} where {S}
+        end
+        return AbstractArray{
+            traced_type_inner(T, seen, mode, track_numbers, ndevices, runtime),N
         }
     else
         return A
