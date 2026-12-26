@@ -372,6 +372,20 @@ end
     @test floor.(x) ≈ @jit Ops.floor(x)
 end
 
+@testset "fma" begin
+    for T in (Float32, Float64)
+        a = Reactant.to_rarray(T[1.0, -2.5, 3.25, 4.0])
+        b = Reactant.to_rarray(T[2.0, 3.0, -4.5, 5.0])
+        c = Reactant.to_rarray(T[0.5, -1.5, 0.25, -20.0])
+        @test fma.(Array(a), Array(b), Array(c)) ≈ @jit Ops.fma(a, b, c)
+    end
+
+    a = Reactant.to_rarray(1.5f0; track_numbers=true)
+    b = Reactant.to_rarray(-2.25f0; track_numbers=true)
+    c = Reactant.to_rarray(0.75f0; track_numbers=true)
+    @test fma(1.5f0, -2.25f0, 0.75f0) ≈ @jit Ops.fma(a, b, c)
+end
+
 @testset "get_dimension_size" begin
     x = Reactant.to_rarray(fill(0, (1, 2, 3, 4)))
     for i in 1:4
