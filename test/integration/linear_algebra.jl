@@ -621,3 +621,39 @@ end
     @test Array(@jit(((m, v) -> LowerTriangular(m) \ v)(M_ra, b_ra))) ≈
         LowerTriangular(M) \ b
 end
+
+@testset "pinv" begin
+    # FIXME(#2314): SVD TPU lowering
+    if !RunningOnTPU
+        @testset "Square nonsingular: $T" for T in (Float32, Float64, ComplexF64)
+            A = T == ComplexF64 ? T[2+im 1-im; 0 3+2im] : T[2 1; 1 3]
+            @test Array(@jit(pinv(Reactant.to_rarray(A)))) ≈ pinv(A) atol = 1e-4 rtol = 1e-3
+        end
+
+        @testset "Singular and zero matrices" begin
+            A_sing = Float64[1 2; 2 4]
+            @test Array(@jit(pinv(Reactant.to_rarray(A_sing)))) ≈ pinv(A_sing) atol = 1e-10
+            A_zero = zeros(Float32, 3, 3)
+            res_zero = Array(@jit(pinv(Reactant.to_rarray(A_zero))))
+            @test all(iszero, res_zero)
+            @test !any(isnan, res_zero)
+        end
+
+        @testset "Rectangular matrices" begin
+            A_tall = Float64[1 0; 0 2; 1 1; 0 1]
+            A_wide = Float64[1 0 1 0; 0 2 1 1]
+            @test Array(@jit(pinv(Reactant.to_rarray(A_tall)))) ≈ pinv(A_tall) atol = 1e-10
+            @test Array(@jit(pinv(Reactant.to_rarray(A_wide)))) ≈ pinv(A_wide) atol = 1e-10
+        end
+
+        @testset "Custom atol / rtol" begin
+            A = Float64[10 0; 0 1e-3]
+            fn_atol = X -> pinv(X; atol=1e-2)
+            fn_rtol = X -> pinv(X; rtol=1e-2)
+            @test Array(@jit(fn_atol(Reactant.to_rarray(A)))) ≈ pinv(A; atol=1e-2) atol =
+                1e-10
+            @test Array(@jit(fn_rtol(Reactant.to_rarray(A)))) ≈ pinv(A; rtol=1e-2) atol =
+                1e-10
+        end
+    end
+end
