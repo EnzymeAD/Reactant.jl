@@ -355,7 +355,10 @@ function should_rewrite_call(@nospecialize(ft))
     if ft === typeof(Base.string)
         return false
     end
-    if ft === typeof(call_with_reactant) || ft === typeof(applyiterate_with_reactant)
+    if ft === typeof(call_with_reactant) ||
+        ft === typeof(applyiterate_with_reactant) ||
+        ft === typeof(push_debug_stack!) ||
+        ft === typeof(pop_debug_stack!)
         return false
     end
     if ft === typeof(Core.Intrinsics.llvmcall)
@@ -1425,6 +1428,12 @@ function call_llvm_generator(
     if VERSION >= v"1.12-"
         code_info.isva = true
     end
+
+    # Never inline the generated llvmcall/debug-stack wrapper into native callers
+    # (e.g. `TracedUtils.elem_apply`), which would duplicate the embedded LLVM IR
+    # module and expose `overdubbed_code` internals to `rewrite_insts!` if the
+    # native caller is subsequently inlined into traced code.
+    code_info.inlining = 0x02
 
     code_info.min_world = min_world[]
     code_info.max_world = max_world[]

@@ -802,6 +802,26 @@ _issue4083_outer(x, t) = foldl((y, _) -> _issue4083_inner_add(y, x, t), 1:200; i
     alloc_long = @allocated @code_hlo optimize = false _issue4083_outer(x, t_long)
     @test abs(alloc_long - alloc_short) < 1_000_000
 
+    # Debug stack helpers must never be rewritten/traced, and `call_with_reactant` must not
+    # inline its llvmcall/debug-stack wrapper into native callers like `TracedUtils.elem_apply`
+    # (which on Julia 1.11 can be inlined into traced `_copyto!` and rewritten).
+    @test !Reactant.should_rewrite_call(typeof(Reactant.push_debug_stack!))
+    @test !Reactant.should_rewrite_call(typeof(Reactant.pop_debug_stack!))
+    elem_apply_ci = only(
+        code_typed(
+            Reactant.TracedUtils.elem_apply,
+            (typeof(abs2), Reactant.TracedRNumber{Float64});
+            optimize=true,
+        ),
+    )[1]
+    elem_apply_ir = string(elem_apply_ci)
+    @test !occursin("push_debug_stack!", elem_apply_ir)
+    @test !occursin("pop_debug_stack!", elem_apply_ir)
+    @test !occursin("llvmcall", elem_apply_ir)
+    @test Reactant.to_number(@jit((a -> abs2.(a))(ConcreteRNumber(3.0)))) ≈ 9.0
+    @test Array(@jit((v -> sort(v; by=abs2))(Reactant.to_rarray([3.0, -1.0, 2.0])))) ≈
+        [-1.0, 2.0, 3.0]
+
     # Verify DebugCache prefix/frame caching and foreign-context isolation
     Reactant.MLIR.IR.@dispose ctx1 = Reactant.ReactantContext() begin
         Reactant.MLIR.IR.@with_context ctx1 begin
