@@ -425,6 +425,29 @@ end
     return ta
 end
 
+# An array with undefined contents. `Reactant.initialize_ptrs` makes it work on XLA's CPU backend.
+@noinline function uninitialized(
+    ::Type{T},
+    dims::Dims{N};
+    location=mlir_stacktrace("uninitialized", @__FILE__, @__LINE__),
+) where {T,N}
+    # Without its own label, equal buffers in a module are merged, and XLA copies the merged
+    # buffer for each kernel that writes to it.
+    cache = Reactant.Compiler.llvm_compiler_cache(MLIR.IR.current_module())
+    label = "uninitialized_$(length(cache))"
+    cache[(:uninitialized, label)] = label
+    op = stablehlo.custom_call(
+        MLIR.IR.Value[];
+        result_0=[MLIR.IR.TensorType(collect(Int, dims), MLIR.IR.Type(T))],
+        call_target_name="AllocateBuffer",
+        has_side_effect=false,
+        api_version=Int32(1),
+        backend_config=MLIR.IR.Attribute(label),
+        location,
+    )
+    return TracedRArray{T,N}((), MLIR.IR.result(op, 1), dims)
+end
+
 # unary elementwise ops
 for (dialect, op) in [
     (:stablehlo, :abs),

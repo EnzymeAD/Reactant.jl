@@ -70,13 +70,11 @@ function Base.copy(A::TracedRArray{T,N}) where {T,N}
 end
 
 function Base.similar(::TracedRArray, ::Type{T}, dims::Dims{N}) where {T,N}
-    return (@opcall fill(
-        zero(unwrapped_eltype(T)), dims
-    ))::TracedRArray{unwrapped_eltype(T),N}
+    return similar(TracedRArray{unwrapped_eltype(T),N}, dims)
 end
 
 function Base.similar(::Type{<:TracedRArray{T}}, dims::Dims{N}) where {T,N}
-    return (@opcall fill(zero(T), dims))::TracedRArray{T,N}
+    return (@opcall uninitialized(T, dims))::TracedRArray{T,N}
 end
 
 function Base.show(io::IOty, X::AnyTracedRArray) where {IOty<:Union{IO,IOContext}}

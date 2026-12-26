@@ -69,6 +69,13 @@ end
 
 handle(::Val{Symbol("stablehlo.constant")}, _, attributes, _) = attributes.value
 
+function handle(::Val{Symbol("stablehlo.custom_call")}, _, attributes, (result,))
+    target = attributes.call_target_name
+    target == "AllocateBuffer" ||
+        throw(unimplemented("custom call `$target` is not supported by `JuliaClient`"))
+    return Array{result.eltype}(undef, result.size)
+end
+
 # each element is its 0-based index along `iota_dimension`, an MLIR dimension, which is Julia dimension `N - d`
 function handle(::Val{Symbol("stablehlo.iota")}, _, attributes, (result,))
     j = length(result.size) - attributes.iota_dimension
