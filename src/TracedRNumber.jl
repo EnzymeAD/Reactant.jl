@@ -970,6 +970,17 @@ end
 
 using Reactant: ReactantFloat, ReactantInt
 
+function Base.fma(
+    x::TracedRNumber{T}, y::TracedRNumber{T}, z::TracedRNumber{T}
+) where {T<:ReactantFloat}
+    return @opcall fma(x, y, z)
+end
+function Base.fma(
+    x::TracedRNumber{T}, y::TracedRNumber{T}, z::TracedRNumber{T}
+) where {T<:Union{Bool,ReactantInt}}
+    return x * y + z
+end
+
 Base.round(A::TracedRNumber{<:ReactantFloat}) = @opcall round_nearest_even(A)
 Base.round(A::TracedRNumber{<:ReactantInt}) = A
 function Base.round(A::TracedRNumber{<:ReactantFloat}, ::typeof(RoundNearest))

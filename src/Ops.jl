@@ -663,6 +663,42 @@ end
     return TracedRNumber{T}((), res)
 end
 
+@noinline function fma(
+    a::TracedRArray{T,N},
+    b::TracedRArray{T,N},
+    c::TracedRArray{T,N};
+    location=mlir_stacktrace("fma", @__FILE__, @__LINE__),
+) where {T<:Reactant.ReactantFloat,N}
+    res = MLIR.IR.result(
+        stablehlo.fma(
+            Reactant.TracedUtils.get_mlir_data(a),
+            Reactant.TracedUtils.get_mlir_data(b),
+            Reactant.TracedUtils.get_mlir_data(c);
+            result=mlir_type(TracedRArray{T,N}, size(a)),
+            location,
+        ),
+    )
+    return TracedRArray{T,N}((), res, size(a))
+end
+
+@noinline function fma(
+    a::TracedRNumber{T},
+    b::TracedRNumber{T},
+    c::TracedRNumber{T};
+    location=mlir_stacktrace("fma", @__FILE__, @__LINE__),
+) where {T<:Reactant.ReactantFloat}
+    res = MLIR.IR.result(
+        stablehlo.fma(
+            Reactant.TracedUtils.get_mlir_data(a),
+            Reactant.TracedUtils.get_mlir_data(b),
+            Reactant.TracedUtils.get_mlir_data(c);
+            result=mlir_type(TracedRArray{T,0}, ()),
+            location,
+        ),
+    )
+    return TracedRNumber{T}((), res)
+end
+
 # is* checks
 for (dialect, op) in
     [(:stablehlo, :is_finite), (:chlo, :is_inf), (:chlo, :is_neg_inf), (:chlo, :is_pos_inf)]
