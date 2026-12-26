@@ -799,6 +799,7 @@ function blas_gemm(
     output::IR.Type,
     transa=nothing,
     transb=nothing,
+    precision_config=nothing,
     location=Location(),
 )
     op_ty_results = IR.Type[output,]
@@ -808,6 +809,8 @@ function blas_gemm(
     attributes = NamedAttribute[]
     !isnothing(transa) && push!(attributes, NamedAttribute("transa", transa))
     !isnothing(transb) && push!(attributes, NamedAttribute("transb", transb))
+    !isnothing(precision_config) &&
+        push!(attributes, NamedAttribute("precision_config", precision_config))
 
     return create_operation(
         "enzymexla.blas.gemm",
@@ -2498,6 +2501,7 @@ function blas_symm(
     output::IR.Type,
     side,
     uplo,
+    precision_config=nothing,
     location=Location(),
 )
     op_ty_results = IR.Type[output,]
@@ -2505,6 +2509,8 @@ function blas_symm(
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[NamedAttribute("side", side), NamedAttribute("uplo", uplo)]
+    !isnothing(precision_config) &&
+        push!(attributes, NamedAttribute("precision_config", precision_config))
 
     return create_operation(
         "enzymexla.blas.symm",
@@ -2544,6 +2550,7 @@ function blas_syrk(
     uplo,
     output_uplo,
     transpose=nothing,
+    precision_config=nothing,
     location=Location(),
 )
     op_ty_results = IR.Type[output,]
@@ -2554,6 +2561,8 @@ function blas_syrk(
         NamedAttribute("uplo", uplo), NamedAttribute("output_uplo", output_uplo)
     ]
     !isnothing(transpose) && push!(attributes, NamedAttribute("transpose", transpose))
+    !isnothing(precision_config) &&
+        push!(attributes, NamedAttribute("precision_config", precision_config))
 
     return create_operation(
         "enzymexla.blas.syrk",
