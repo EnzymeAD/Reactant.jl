@@ -111,6 +111,142 @@ end
     @test Array(@jit(untraced_randn(r4))) == untraced_randn(zeros(4))
 end
 
+@testset "ArrayPartition fill!, copyto! and broadcasts with traced numbers" begin
+    a, b = randn(Xoshiro(1), 6), randn(Xoshiro(2), 3, 2, 2)
+    for (x, y) in zip(partitioned(a, b), partitioned(-a, 2 .* b))
+        rx, ry = Reactant.to_rarray(x), Reactant.to_rarray(y)
+        c = Reactant.to_rarray(true; track_numbers=Number)
+        s = Reactant.to_rarray(2.5; track_numbers=Number)
+        @test all(z -> all(==(3.0), Array(z)), parts(@jit(fill!(similar(rx), 3.0))))
+        @test map(Array, parts(@jit(copyto!(similar(rx), ry)))) == parts(y)
+        @test map(Array, parts(@jit(ifelse.(c, rx, ry)))) == parts(x)
+        @test all(map(≈, map(Array, parts(@jit(broadcast(*, s, rx)))), parts(2.5 .* x)))
+    end
+end
+
+@testset "ArrayPartition fill!, copyto! and broadcasts with traced arrays" begin
+    a, b = randn(Xoshiro(1), 6), randn(Xoshiro(2), 3, 2, 2)
+    for (x, y) in zip(partitioned(a, b), partitioned(-a, 2 .* b))
+        rx, ry = Reactant.to_rarray(x), Reactant.to_rarray(y)
+        s = Reactant.to_rarray(2.5; track_numbers=Number)
+        v = Reactant.to_rarray(collect(1.0:18.0))
+        w = copyto!(similar(x), 1.0:18.0)
+        @test all(z -> all(==(2.5), Array(z)), parts(@jit(fill!(similar(rx), s))))
+        @test all(
+            z -> all(==(2.5), Array(z)), parts(@jit(((p, q) -> p .= q)(similar(rx), s)))
+        )
+        @test map(Array, parts(@jit(((p, q) -> p .= q)(similar(rx), ry)))) == parts(y)
+        @test map(Array, parts(@jit(copyto!(similar(rx), v)))) == parts(w)
+        @test map(Array, parts(@jit(((p, q) -> p .= q)(similar(rx), v)))) == parts(w)
+        @test Array(@jit(copyto!(similar(v), rx))) == collect(x)
+        @test @jit(broadcast(+, rx, v)) isa Reactant.ConcreteRArray{Float64,1}
+        @test Array(@jit(broadcast(+, rx, v))) == collect(x) .+ (1:18)
+        @test map(Array, parts(@jit((p -> p .+ x)(rx)))) == parts(2 .* x)
+    end
+    x, z = NamedArrayPartition(; a, b), NamedArrayPartition(; c=randn(10), d=randn(8))
+    rx, rz = Reactant.to_rarray(x), Reactant.to_rarray(z)
+    @test map(Array, parts(@jit(copyto!(similar(rx), rz)))) == parts(copyto!(similar(x), z))
+    @test map(Array, parts(@jit(copyto!(similar(rx), ArrayPartition(rx))))) == parts(x)
+    @test map(Array, parts(@jit(copyto!(similar(ArrayPartition(rx)), rx)))) == parts(x)
+end
+
+@testset "ArrayPartition indexing, comparison and maps" begin
+    a, b = randn(Xoshiro(1), 6), randn(Xoshiro(2), 3, 2, 2)
+    for (x, y) in zip(partitioned(a, b), partitioned(-a, 2 .* b))
+        rx, ry = Reactant.to_rarray(x), Reactant.to_rarray(y)
+        i = Reactant.to_rarray(8; track_numbers=Number)
+        @test Array(@jit(getindex(rx, 4:9))) == x[4:9]
+        @test Array(@jit(getindex(rx, [1, 18]))) == x[[1, 18]]
+        @test Array(@jit(getindex(rx, :))) == x[:]
+        @test @jit((p -> @allowscalar(p[7]))(rx)) == x[7]
+        @test @jit(((p, j) -> @allowscalar(p[j]))(rx, i)) == x[8]
+        @test Array(@jit(collect(rx))) == collect(x)
+        @test @jit(sum(view(rx, 4:9))) ≈ sum(x[4:9])
+        @test Bool(@jit(rx == copy(rx)))
+        @test !Bool(@jit(rx == ry))
+        @test Array(@jit(map(+, rx, ry))) ≈ collect(x .+ y)
+        lo, hi = @jit(extrema(rx))
+        @test (lo, hi) == extrema(x)
+    end
+end
+
+@testset "Nested and mixed-eltype ArrayPartitions" begin
+    a, b = randn(Xoshiro(1), 4), randn(Xoshiro(2), 2, 3)
+    flat(x::ArrayPartition) = reduce(vcat, map(flat, x.x))
+    flat(x) = vec(Array(x))
+    for x in (
+        ArrayPartition(ArrayPartition(a, b), a),
+        ArrayPartition(Float32[1, 2], [3, 4], [5.0]),
+    )
+        rx = Reactant.to_rarray(x)
+        v = Reactant.to_rarray(collect(1.0:length(x)))
+        @test typeof(@jit(broadcast(*, rx, 2))) == typeof(rx)
+        @test flat(@jit(broadcast(*, rx, 2))) == collect(2 .* x)
+        @test @jit(sum(rx)) ≈ sum(x)
+        @test Array(@jit(collect(rx))) == collect(x)
+        @test flat(@jit(copyto!(similar(rx), v))) == 1:length(x)
+        @test flat(@jit(copyto!(similar(rx), rx))) == collect(x)
+        s = Reactant.to_rarray(3.0; track_numbers=Number)
+        @test all(==(3), flat(@jit(fill!(similar(rx), s))))
+    end
+end
+
+struct PartitionHolder
+    x::ArrayPartition
+end
+
+@testset "Tracing partitions" begin
+    a, b = randn(Xoshiro(1), 4), randn(Xoshiro(2), 2, 3)
+    h = Reactant.to_rarray(PartitionHolder(ArrayPartition(a, b)))
+    @test h.x isa
+        ArrayPartition{Float64,<:Tuple{Reactant.ConcreteRArray,Reactant.ConcreteRArray}}
+    @test @jit((p -> sum(p.x))(h)) ≈ sum(a) + sum(b)
+    @test Reactant.to_rarray(ArrayPartition[ArrayPartition(a, b)]) isa
+        Vector{ArrayPartition}
+
+    function doubled(x)
+        y = copy(x)
+        @trace for _ in 1:3
+            y = y .* 2
+        end
+        return y
+    end
+    for x in partitioned(a, b)
+        @test map(Array, parts(@jit(doubled(Reactant.to_rarray(x))))) ==
+            map(p -> 8 .* p, parts(x))
+    end
+
+    x = NamedArrayPartition(; a, b)
+    rx = Reactant.to_rarray(x; track_numbers=Number)
+    @test getfield(rx, :names_to_indices) === (a=1, b=2)
+    @test Array(rx.a) == a
+    @test @jit((p -> sum(p.a))(rx)) ≈ sum(a)
+    @test Array(
+        @jit((t -> t[2] .* t[1].b)(Reactant.to_rarray((x, 2.0); track_numbers=Number)))
+    ) ≈ 2 .* b
+
+    function shifted(x)
+        y = copy(x)
+        @trace for _ in 1:3
+            y = y .* 2
+            y.a .+= 1
+        end
+        return y
+    end
+    @test map(Array, parts(@jit(shifted(rx)))) == parts(shifted(x))
+    @test map(Array, parts(@jit(shifted(Reactant.to_rarray(x))))) == parts(shifted(x))
+
+    double!(p) = (p .*= 2; nothing)
+    rx = Reactant.to_rarray(x)
+    @jit double!(rx)
+    @test map(Array, parts(rx)) == parts(2 .* x)
+end
+
+@testset "Method ambiguities" begin
+    ext = Base.get_extension(Reactant, :ReactantRecursiveArrayToolsExt)
+    @test isempty(Test.detect_ambiguities(ext))
+end
+
 noisy(rng, x) = x .+ randn!(rng, similar(x))
 
 if length(addressable_devices) ≥ 4

@@ -2,11 +2,15 @@ module ReactantRecursiveArrayToolsExt
 
 using LinearAlgebra: LinearAlgebra
 using Random: Random, AbstractRNG
-using RecursiveArrayTools: ArrayPartition, NamedArrayPartition, recursive_bottom_eltype
+using RecursiveArrayTools:
+    RecursiveArrayTools, ArrayPartition, NamedArrayPartition, recursive_bottom_eltype
 using Reactant: Reactant, @reactant_overlay, TracedLinearAlgebra, TracedRArrayOverrides
 using ReactantCore: ReactantCore
 
 const Partitioned = Union{ArrayPartition,NamedArrayPartition}
+const TracedPartition{T} = Union{
+    ArrayPartition{Reactant.TracedRNumber{T}},NamedArrayPartition{Reactant.TracedRNumber{T}}
+}
 
 partitions(x::ArrayPartition) = x.x
 partitions(x::NamedArrayPartition) = ArrayPartition(x).x
@@ -49,8 +53,34 @@ Base.@nospecializeinfer function Reactant.traced_type_inner(
     @nospecialize(runtime),
 ) where {T,A,NT}
     A2 = Reactant.traced_type_inner(A, seen, mode, track_numbers, ndevices, runtime)
-    NT2 = Reactant.traced_type_inner(NT, seen, mode, track_numbers, ndevices, runtime)
-    return NamedArrayPartition{eltype(A2),A2,NT2}
+    return NamedArrayPartition{eltype(A2),A2,NT}
+end
+
+# `names_to_indices` maps names to partition indices, so it is never traced.
+Base.@nospecializeinfer function Reactant.make_tracer(
+    seen,
+    @nospecialize(prev::NamedArrayPartition),
+    @nospecialize(path),
+    mode;
+    @nospecialize(sharding = Reactant.Sharding.NoSharding()),
+    kwargs...,
+)
+    names_to_indices = getfield(prev, :names_to_indices)
+    if mode == Reactant.TracedToTypes
+        push!(path, Core.Typeof(prev), names_to_indices)
+        Reactant.make_tracer(seen, ArrayPartition(prev), path, mode; sharding, kwargs...)
+        return nothing
+    end
+    array_partition = Reactant.make_tracer(
+        seen,
+        ArrayPartition(prev),
+        Reactant.append_path(path, 1),
+        mode;
+        sharding=getproperty(sharding, 1),
+        kwargs...,
+    )
+    array_partition === ArrayPartition(prev) && return prev
+    return NamedArrayPartition(array_partition, names_to_indices)
 end
 
 # Fallback when `eltype(x)` is wider than `TracedRNumber` (e.g. heterogeneous `Any`).
@@ -67,6 +97,94 @@ function ReactantCore.materialize_traced_array(x::Partitioned)
     parts = map(_materialize_partition, partitions(x))
     isempty(parts) && return Reactant.Ops.fill(zero(Reactant.unwrapped_eltype(x)), (0,))
     return length(parts) == 1 ? only(parts) : vcat(parts...)
+end
+
+function Reactant.TracedUtils.set_mlir_data!(
+    x::ArrayPartition{Reactant.TracedRNumber{T}}, data
+) where {T}
+    v = Reactant.TracedRArray{T}(data)
+    offset = 0
+    for a in x.x
+        copyto!(a, reshape(v[(offset + 1):(offset + length(a))], size(a)))
+        offset += length(a)
+    end
+    return x
+end
+
+function Reactant.TracedUtils.set_mlir_data!(
+    x::NamedArrayPartition{Reactant.TracedRNumber{T}}, data
+) where {T}
+    Reactant.TracedUtils.set_mlir_data!(ArrayPartition(x), data)
+    return x
+end
+
+for I in (AbstractArray, Reactant.TracedRNumber{Int}, Colon)
+    @eval function Base.getindex(x::TracedPartition, i::$I)
+        return ReactantCore.materialize_traced_array(x)[i]
+    end
+end
+
+Base.collect(x::TracedPartition) = copy(ReactantCore.materialize_traced_array(x))
+
+Base.extrema(x::TracedPartition) = (minimum(x), maximum(x))
+
+# Tuple `==`, which RecursiveArrayTools uses on the parts, takes a traced `Bool` as `true`.
+function Base.:(==)(x::TracedPartition, y::TracedPartition)
+    px, py = partitions(x), partitions(y)
+    return length(px) == length(py) && reduce(&, map(==, px, py))
+end
+
+# Part by part, as RecursiveArrayTools fills an `ArrayPartition`. Reactant's `fill!` for
+# traced arrays is ambiguous with RecursiveArrayTools' for a traced number, and fills a
+# `NamedArrayPartition` element by element.
+function Base.fill!(A::TracedPartition, x)
+    foreach(a -> fill!(a, x), partitions(A))
+    return A
+end
+
+function Base.fill!(A::TracedPartition, x::Reactant.TracedRNumber)
+    foreach(a -> fill!(a, x), partitions(A))
+    return A
+end
+
+function Base.copyto!(dest::TracedPartition, src::TracedPartition)
+    pd, ps = partitions(dest), partitions(src)
+    if map(size, pd) == map(size, ps)
+        foreach(copyto!, pd, ps)
+    else
+        copyto!(dest, ReactantCore.materialize_traced_array(src))
+    end
+    return dest
+end
+
+function Base.copyto!(dest::Reactant.TracedRArray, src::TracedPartition)
+    return copyto!(dest, ReactantCore.materialize_traced_array(src))
+end
+
+const PartitionStyle = Union{
+    RecursiveArrayTools.ArrayPartitionStyle,Broadcast.ArrayStyle{NamedArrayPartition}
+}
+
+# A traced number is a scalar of a partition's broadcast; any other traced array makes the
+# broadcast dense, as a host array does in RecursiveArrayTools.
+function Base.BroadcastStyle(
+    s::PartitionStyle, ::TracedRArrayOverrides.AbstractReactantArrayStyle{0}
+)
+    return s
+end
+function Base.BroadcastStyle(
+    ::PartitionStyle, s::TracedRArrayOverrides.AbstractReactantArrayStyle
+)
+    return s
+end
+
+# RecursiveArrayTools combines part styles in one order only, which conflicts for a traced
+# partition broadcast with a host one.
+function Base.BroadcastStyle(
+    ::RecursiveArrayTools.ArrayPartitionStyle{A},
+    ::RecursiveArrayTools.ArrayPartitionStyle{B},
+) where {A,B<:TracedRArrayOverrides.AbstractReactantArrayStyle}
+    return RecursiveArrayTools.ArrayPartitionStyle(Broadcast.result_style(A(), B()))
 end
 
 function TracedRArrayOverrides.overloaded_map(f, A::ArrayPartition)
