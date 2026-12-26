@@ -26,11 +26,11 @@ struct TiledMemoryLayout <: MemoryLayout
         # XLA can't handle such layouts, and aborts on some of them
         isperm(minor_to_major) || throw(
             ArgumentError(
-                "minor_to_major must be a permutation of 1:$(length(minor_to_major)), got $minor_to_major",
+                lazy"minor_to_major must be a permutation of 1:$(length(minor_to_major)), got $minor_to_major",
             ),
         )
         all(tile -> all(>(0), tile), tiles) ||
-            throw(ArgumentError("tile sizes must be positive, got $tiles"))
+            throw(ArgumentError(lazy"tile sizes must be positive, got $tiles"))
         return new(minor_to_major, tiles)
     end
 end

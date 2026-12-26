@@ -1241,7 +1241,7 @@ end
 function _find_unadapted_traced(
     @nospecialize(T::Type), seen::Set{Any}=Set{Any}(), path::String=""
 )
-    T isa UnionAll && return nothing
+    T isa DataType || return nothing
     # A type passed as an argument (`Type{Float32}`) is a constant: GPUCompiler drops it
     # from the kernel
     Core.Compiler.isconstType(T) && return nothing
@@ -1279,10 +1279,7 @@ function _explain_nonbitstype(@nospecialize(dt), depth=1; maxdepth=10)
     return msg
 end
 
-function _check_no_traced_in_kernel_arg(@nospecialize(T::Type))
-    bad = _find_unadapted_traced(T)
-    bad === nothing && return nothing
-
+@noinline function _throw_unadapted_traced_error(@nospecialize(T::Type), bad)
     if bad isa Tuple  # (path, non-concrete-type)
         path, FT = bad
         explanation = _explain_nonbitstype(T)
@@ -1315,6 +1312,12 @@ contain no references to other values, can be used in GPU kernels.
       field at the path above.
   """
     )
+end
+
+function _check_no_traced_in_kernel_arg(@nospecialize(T::Type))
+    bad = _find_unadapted_traced(T)
+    bad === nothing && return nothing
+    return invokelatest(_throw_unadapted_traced_error, T, bad)
 end
 
 # Emit the `ptx_kernelcc` function which takes the buffers as arguments, builds the kernel

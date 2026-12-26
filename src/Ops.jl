@@ -3706,12 +3706,17 @@ end
 function _construct_reduce_function(f::F, Ts::Type...) where {F}
     inputs_1 = [Reactant.promote_to(TracedRNumber{T}, 0) for T in Ts]
     inputs_2 = [Reactant.promote_to(TracedRNumber{T}, 0) for T in Ts]
+    fname = if f isa Union{Function,DataType}
+        String(nameof(f))
+    else
+        String(nameof(typeof(f)))
+    end
     func =
         Reactant.TracedUtils.make_mlir_fn(
             f,
             (inputs_1..., inputs_2...),
             (),
-            "reduce_fn" * string(f),
+            "reduce_fn" * fname,
             false;
             args_in_result=:none,
             return_dialect=:stablehlo,
@@ -3724,8 +3729,9 @@ function _construct_reduce_function(f::F, Ts::Type...) where {F}
     @assert MLIR.IR.nresults(ftype) == length(Ts)
     for i in 1:MLIR.IR.nresults(ftype)
         tType = MLIR.IR.TensorType(Int[], MLIR.IR.Type(Ts[i]))
-        @assert MLIR.IR.result(ftype, i) == tType "$(f) return type $(i) is not of \
-                                                   tensor<$(Ts[i])>"
+        if MLIR.IR.result(ftype, i) != tType
+            throw(AssertionError(lazy"$(f) return type $(i) is not of tensor<$(Ts[i])>"))
+        end
     end
 
     fn = MLIR.IR.Region()

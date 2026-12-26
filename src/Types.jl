@@ -7,7 +7,7 @@ abstract type RArray{T,N} <: DenseArray{T,N} end
 abstract type AbstractConcreteArray{T,N} <: RArray{T,N} end
 
 function Base.getproperty(x::Union{AbstractConcreteArray,AbstractConcreteNumber}, f::Symbol)
-    f === :data && x.donated && error("$(typeof(x)) has already been donated!")
+    f === :data && x.donated && error(lazy"$(typeof(x)) has already been donated!")
     return getfield(x, f)
 end
 
