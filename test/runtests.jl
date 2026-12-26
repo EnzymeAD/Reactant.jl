@@ -215,7 +215,7 @@ end
     end
 
     if (
-        BACKEND in ("auto", "cpu", "cuda", "gpu") && (
+        BACKEND in ("auto", "cpu", "cuda", "rocm", "gpu") && (
             isempty(parsed_args.positionals) ||
             "integration" ∈ parsed_args.positionals ||
             "integration/mpi" ∈ parsed_args.positionals
@@ -228,10 +228,10 @@ end
             mpi_backend = lowercase(
                 Reactant.XLA.platform_name(Reactant.XLA.default_backend())
             )
-            if mpi_backend in ("cpu", "cuda")
+            if mpi_backend in ("cpu", "cuda", "rocm")
                 using MPI
                 nranks = 2
-                if mpi_backend == "cuda"
+                if mpi_backend in ["cuda", "rocm"]
                     # NCCL pins exactly one GPU per MPI rank (see
                     # `Reactant.initialize_nccl_comm!`), so we can't launch more ranks
                     # than there are GPUs on this host.
