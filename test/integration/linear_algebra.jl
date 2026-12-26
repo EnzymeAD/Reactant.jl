@@ -156,7 +156,7 @@ end
     @test Array(@jit(mul_const_vec(tall_ra))) ≈ tall * v rtol = 1e-3
 
     # one `dot_general`, not one op per output element
-    hlo = repr(@code_hlo(optimize=false, mul_const_rhs(W_ra)))
+    hlo = repr(@code_hlo(optimize = false, mul_const_rhs(W_ra)))
     @test count("stablehlo.dot_general", hlo) == 1
     @test count("stablehlo.concatenate", hlo) == 0
 
@@ -626,7 +626,7 @@ end
     # FIXME(#2314): SVD TPU lowering
     if !RunningOnTPU
         @testset "Square nonsingular: $T" for T in (Float32, Float64, ComplexF64)
-            A = T == ComplexF64 ? T[2 + im 1 - im; 0 3 + 2im] : T[2 1; 1 3]
+            A = T == ComplexF64 ? T[2+im 1-im; 0 3+2im] : T[2 1; 1 3]
             @test Array(@jit(pinv(Reactant.to_rarray(A)))) ≈ pinv(A) atol = 1e-4 rtol = 1e-3
         end
 
