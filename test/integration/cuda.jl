@@ -3,6 +3,7 @@ using Adapt: Adapt
 using BFloat16s: BFloat16
 const ReactantCUDAExt = Base.get_extension(Reactant, :ReactantCUDAExt)
 
+const RunningOnCPU = Reactant.XLA.platform_name(Reactant.XLA.default_backend()) == "cpu"
 const RunningOnTPU = Reactant.XLA.platform_name(Reactant.XLA.default_backend()) == "tpu"
 const RunningOnCUDA = Reactant.XLA.platform_name(Reactant.XLA.default_backend()) == "cuda"
 
@@ -28,6 +29,144 @@ const BF16IselBroken =
     FT = Float64
     @test Reactant.promote_traced_type(TFT, FT) == TFT
     @test Base.promote_type(TFT, FT) == FT
+end
+
+function cb_double_kernel!(y, x)
+    i = threadIdx().x
+    y[i] = 2 * x[i]
+    return nothing
+end
+
+function cb_double!(y, x)
+    if RunningOnCUDA
+        @cuda threads = length(x) cb_double_kernel!(y, x)
+    else
+        GPUCompiler = Reactant.GPUCompiler
+        CUDACore = ReactantCUDAExt.CUDACore
+        target = GPUCompiler.PTXCompilerTarget(; cap=v"7.5", ptx=v"7.0", debuginfo=true)
+        params = CUDACore.CUDACompilerParams(; sm=CUDACore.SMVersion(7, 5), ptx=v"7.0")
+        config = GPUCompiler.CompilerConfig(
+            target,
+            params;
+            kernel=true,
+            name=nothing,
+            always_inline=false,
+            libraries=false,
+            validate=false,
+        )
+        tt = Tuple{
+            CUDA.CuDeviceVector{Float32,CUDA.AS.Global},
+            CUDA.CuDeviceVector{Float32,CUDA.AS.Global},
+        }
+        source = GPUCompiler.methodinstance(typeof(cb_double_kernel!), tt)
+        job = GPUCompiler.CompilerJob(source, config)
+        GPUCompiler.JuliaContext() do _
+            ir, _ = CUDACore.invoke_frozen(GPUCompiler.compile, :llvm, job)
+            Reactant.LLVM.dispose(ir)
+        end
+        y .= 2 .* x
+    end
+    return nothing
+end
+
+function cb_double(x)
+    return Reactant.Ops.julia_callback(cb_double!, ((Float32, size(x)),), x)
+end
+
+function raised_square_sqrt_kernel!(x)
+    i = threadIdx().x
+    x[i] = sqrt(x[i] * x[i]) * x[i]
+    return nothing
+end
+
+function raised_square_sqrt!(x)
+    @cuda threads = length(x) raised_square_sqrt_kernel!(x)
+    return nothing
+end
+
+# Must run before any earlier `@cuda` test compiles a `ReactantCUDAJob`: when
+# `CUDACore.invoke_frozen` compiles a kernel in its initialization world before
+# `GPUCompiler.get_interpreter(::CompilerJob)` has native code (e.g. under
+# `--code-coverage`), Julia 1.12+ can attach that older-world code onto the latest-world
+# `CodeInstance` and drop `ReactantCUDAExt`'s method-table overrides (#4072).
+@testset "raise=true kernel after julia_callback CUDA compilation (#4072)" begin
+    GPUCompiler = Reactant.GPUCompiler
+    CUDACore = ReactantCUDAExt.CUDACore
+    has_invoke_frozen =
+        isdefined(CUDACore, :invoke_frozen) && isdefined(CUDACore, :_initialization_world)
+
+    prev_init_world = has_invoke_frozen ? CUDACore._initialization_world[] : typemax(UInt)
+    try
+        if has_invoke_frozen && !RunningOnCUDA && prev_init_world == typemax(UInt)
+            ext_world =
+                which(
+                    GPUCompiler.can_vectorize, Tuple{ReactantCUDAExt.ReactantCUDAJob}
+                ).primary_world
+            CUDACore._initialization_world[] = ext_world - 1
+        end
+
+        if RunningOnCUDA || (RunningOnCPU && has_invoke_frozen)
+            x = Float32[1, 2, 3, 4]
+            @test Array(@jit cb_double(Reactant.to_rarray(x))) == Float32[2, 4, 6, 8]
+        end
+
+        cuda_cap = v"5.0"
+        cuda_ptx = v"6.3"
+        base_params = if ReactantCUDAExt.CUVERSION == 6
+            CUDACore.CUDACompilerParams(;
+                sm=CUDACore.SMVersion(cuda_cap.major, cuda_cap.minor), ptx=cuda_ptx
+            )
+        else
+            CUDACore.CUDACompilerParams(; cap=cuda_cap, ptx=cuda_ptx)
+        end
+        tt_k = Tuple{ReactantCUDAExt.CuTracedArray{Float32,1,1,(4,)}}
+        src_k = GPUCompiler.methodinstance(typeof(raised_square_sqrt_kernel!), tt_k)
+        for raising_flag in (false, true)
+            cfg = GPUCompiler.CompilerConfig(
+                GPUCompiler.PTXCompilerTarget(;
+                    cap=cuda_cap, ptx=cuda_ptx, debuginfo=false
+                ),
+                ReactantCUDAExt.ReactantCUDACompilerParams(base_params, raising_flag);
+                kernel=true,
+                name=nothing,
+                always_inline=false,
+                optimize=false,
+                cleanup=false,
+                validate=false,
+                libraries=false,
+            )
+            job = GPUCompiler.CompilerJob(src_k, cfg)
+            if Reactant.GPUCOMPILER_2
+                @test GPUCompiler.method_table(job) === CUDACore.method_table
+            end
+            if isdefined(GPUCompiler, :method_tables)
+                mts = GPUCompiler.method_tables(job)
+                @test CUDACore.method_table in mts
+                if raising_flag
+                    @test first(mts) === ReactantCUDAExt.REACTANT_CUDA_METHOD_TABLE
+                else
+                    @test !(ReactantCUDAExt.REACTANT_CUDA_METHOD_TABLE in mts)
+                end
+            end
+        end
+
+        a = Reactant.to_rarray(Float32[1, 2, 3, 4])
+        ir = repr(@code_hlo optimize = false raise = true raised_square_sqrt!(a))
+        @test occursin("read.ptx.sreg.tid", ir)
+        @test occursin("__nv_sqrtf", ir)
+        @test !occursin("julia_error", ir)
+        @test !occursin("throw_complex_domainerror", ir)
+        @jit raise = true raised_square_sqrt!(a)
+        @test Array(a) ≈ Float32[1, 4, 9, 16]
+
+        b = Reactant.to_rarray(Float32[1, 2, 3, 4])
+        @jit raised_square_sqrt!(b)
+        @test Array(b) ≈ Float32[1, 4, 9, 16]
+    finally
+        if has_invoke_frozen
+            CUDACore._initialization_world[] = prev_init_world
+        end
+    end
 end
 
 function clamp_kernel!(out, val, lo, hi)
@@ -454,9 +593,11 @@ function libdevice_load_cse_kernel!(x, y)
     @inbounds begin
         a = x[i]
         s = sin(y[i])
-        # Distinct index expression so Julia's SSA optimizer does not CSE before LLVM,
-        # while LLVM GVN/EarlyCSE eliminates the second load once @__nv_sin is memory(none).
-        b = x[(i + 1) - 1]
+        # Distinct same-width index expression so Julia's SSA optimizer does not CSE before
+        # LLVM, while InstSimplify + GVN/EarlyCSE eliminates the second load once @__nv_sin
+        # is memory(none) (including under raising/TPU where InstCombine is disabled and
+        # LLVM.jl 9 preserves Int32 GEP indices instead of widening to Int).
+        b = x[(i + one(i)) - one(i)]
         x[i] = a + b + s
     end
     return nothing
@@ -472,7 +613,7 @@ function libdevice_sincos_load_cse_kernel!(out_s, out_c, x, y)
     @inbounds begin
         a = x[i]
         s, c = sincos(y[i])
-        b = x[(i + 1) - 1]
+        b = x[(i + one(i)) - one(i)]
         out_s[i] = a + s
         out_c[i] = b + c
     end
@@ -629,6 +770,65 @@ end
             )
         finally
             Reactant.MLIR.IR.dispose(mod_opt)
+        end
+    end
+end
+
+function setmaxnreg_copy_kernel!(y, x)
+    i = threadIdx().x
+    if x[i] == 12345.0f0
+        Reactant.LLVM.Interop.@asmcall(
+            "setmaxnreg.dec.sync.aligned.u32 24;", "", true, Cvoid, Tuple{}
+        )
+    end
+    y[i] = x[i]
+    return nothing
+end
+
+function setmaxnreg_copy(x)
+    y = similar(x)
+    @cuda threads = length(x) setmaxnreg_copy_kernel!(y, x)
+    return y
+end
+
+@testset "CUDA architecture-accelerated chip target (#4073)" begin
+    @test Reactant.Compiler.cubinChip(8, 0, "+ptx87") == "sm_80"
+    @test Reactant.Compiler.cubinChip(8, 9, "+ptx87") == "sm_89"
+    # sm_90a requires PTX >= 8.0 (CUDA >= 12.0); CUDA 11.8 (PTX 7.8) only supports sm_90
+    @test Reactant.Compiler.cubinChip(9, 0, "+ptx78") == "sm_90"
+    @test Reactant.Compiler.cubinChip(9, 0, "+ptx80") == "sm_90a"
+    @test Reactant.Compiler.cubinChip(10, 0, "+ptx87") == "sm_100a"
+    @test Reactant.Compiler.cubinChip(12, 1, "+ptx90") == "sm_121a"
+
+    ox = collect(1.0f0:64.0f0)
+    x = Reactant.to_rarray(ox)
+
+    for (major, minor, features) in ((9, 0, "+ptx80"), (12, 1, "+ptx90"))
+        chip = Reactant.Compiler.cubinChip(major, minor, features)
+        Reactant.MLIR.IR.@dispose ctx = Reactant.ReactantContext() begin
+            mod, _ = Reactant.Compiler.compile_mlir(
+                ctx, setmaxnreg_copy, (x,); optimize=:before_kernel, raise=false
+            )
+            Reactant.MLIR.IR.activate(ctx)
+            try
+                pipe = "lower-kernel,canonicalize,strip-gpu-info,deduplicate-gpu-modules,convert-polygeist-to-llvm{backend=cuda preserve-xla-funcs=true cuda-get-kernel=false},nvvm-attach-target{chip=$(chip) features=$(features) O=2},enzymexla-gpu-module-to-binary{format=assembly parallel=true}"
+                Reactant.Compiler.run_pass_pipeline!(mod, pipe, "test_ptx_$(chip)")
+                ir = repr(Reactant.Compiler.TextualModule(mod))
+                @test occursin(".target $(chip)", ir)
+                @test occursin("setmaxnreg.dec.sync.aligned.u32 24;", ir)
+            finally
+                Reactant.MLIR.IR.deactivate(ctx)
+                Reactant.MLIR.IR.dispose(mod)
+            end
+        end
+    end
+
+    if RunningOnCUDA
+        props = Reactant.XLA.device_properties(
+            Reactant.XLA.default_device(Reactant.XLA.default_backend())
+        )
+        if props.major >= 9
+            @test Array(@jit setmaxnreg_copy(x)) == ox
         end
     end
 end

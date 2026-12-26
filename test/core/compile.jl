@@ -780,3 +780,105 @@ end
         end
     end
 end
+
+@noinline _issue4083_inner_add(y, x, t) = Reactant.Ops.add(y, x)
+_issue4083_outer(x, t) = foldl((y, _) -> _issue4083_inner_add(y, x, t), 1:200; init=x)
+
+@testset "Debug stack location caching (#4083)" begin
+    x = Reactant.to_rarray(ones(4))
+    t_short = Val(:a)
+    t_long = Val(Symbol("a"^100_000))
+
+    # Debug locations preserve the full callsite stack including argument types
+    hlo = String(@code_hlo optimize = false debug = true _issue4083_outer(x, Val(:hello)))
+    @test occursin("_issue4083_outer", hlo)
+    @test occursin("_issue4083_inner_add", hlo)
+    @test occursin("Val{:hello}", hlo)
+
+    # Repeated calls with a large type parameter do not re-allocate the frame name per call
+    @code_hlo optimize = false _issue4083_outer(x, t_short)
+    @code_hlo optimize = false _issue4083_outer(x, t_long)
+    alloc_short = @allocated @code_hlo optimize = false _issue4083_outer(x, t_short)
+    alloc_long = @allocated @code_hlo optimize = false _issue4083_outer(x, t_long)
+    @test abs(alloc_long - alloc_short) < 1_000_000
+
+    # Debug stack helpers must never be rewritten/traced, and `call_with_reactant` must not
+    # inline its llvmcall/debug-stack wrapper into native callers like `TracedUtils.elem_apply`
+    # (which on Julia 1.11 can be inlined into traced `_copyto!` and rewritten).
+    @test !Reactant.should_rewrite_call(typeof(Reactant.push_debug_stack!))
+    @test !Reactant.should_rewrite_call(typeof(Reactant.pop_debug_stack!))
+    elem_apply_ci = only(
+        code_typed(
+            Reactant.TracedUtils.elem_apply,
+            (typeof(abs2), Reactant.TracedRNumber{Float64});
+            optimize=true,
+        ),
+    )[1]
+    elem_apply_ir = string(elem_apply_ci)
+    @test !occursin("push_debug_stack!", elem_apply_ir)
+    @test !occursin("pop_debug_stack!", elem_apply_ir)
+    @test !occursin("llvmcall", elem_apply_ir)
+    @test Reactant.to_number(@jit((a -> abs2.(a))(ConcreteRNumber(3.0)))) ≈ 9.0
+    @test Array(@jit((v -> sort(v; by=abs2))(Reactant.to_rarray([3.0, -1.0, 2.0])))) ≈
+        [-1.0, 2.0, 3.0]
+
+    # Verify DebugCache prefix/frame caching and foreign-context isolation
+    Reactant.MLIR.IR.@dispose ctx1 = Reactant.ReactantContext() begin
+        Reactant.MLIR.IR.@with_context ctx1 begin
+            dc = Reactant.Compiler.default_debugcache()
+            Reactant.Compiler.activate_debugcache!(dc)
+            try
+                f1 = Reactant.DebugFrame("outer_fn", "outer.jl", Int64(10))
+                f2 = Reactant.DebugFrame("inner_fn", "inner.jl", Int64(20))
+                f3 = Reactant.DebugFrame("other_fn", "other.jl", Int64(30))
+
+                Reactant.push_debug_stack!(f1)
+                loc1 = Reactant.Ops.mlir_stacktrace("op1", "op.jl", 1)
+                @test occursin("outer_fn", string(loc1))
+                @test length(dc.locs) == 1
+                @test length(dc.frame_locs) == 1
+
+                Reactant.push_debug_stack!(f2)
+                loc2 = Reactant.Ops.mlir_stacktrace("op2", "op.jl", 2)
+                @test occursin("inner_fn", string(loc2))
+                @test occursin("outer_fn", string(loc2))
+                @test length(dc.locs) == 2
+                @test length(dc.frame_locs) == 2
+
+                # Temporary foreign context must not corrupt ctx1's cached locations
+                Reactant.MLIR.IR.@dispose ctx2 = Reactant.ReactantContext() begin
+                    Reactant.MLIR.IR.@with_context ctx2 begin
+                        loc_foreign = Reactant.Ops.mlir_stacktrace("op_foreign", "f.jl", 99)
+                        @test Reactant.MLIR.IR.context(loc_foreign) == ctx2
+                        @test occursin("inner_fn", string(loc_foreign))
+                        @test occursin("outer_fn", string(loc_foreign))
+                    end
+                end
+                @test Reactant.Ops.mlir_stacktrace("op2", "op.jl", 2) == loc2
+
+                # Popping f2 truncates prefix cache while retaining f1 and frame_locs[f2]
+                Reactant.pop_debug_stack!()
+                @test length(dc.locs) == 1
+                Reactant.push_debug_stack!(f3)
+                loc3 = Reactant.Ops.mlir_stacktrace("op3", "op.jl", 3)
+                @test occursin("other_fn", string(loc3))
+                @test occursin("outer_fn", string(loc3))
+                @test !occursin("inner_fn", string(loc3))
+
+                # Re-pushing f2 hits frame_locs and reproduces the exact location
+                Reactant.pop_debug_stack!()
+                Reactant.push_debug_stack!(f2)
+                @test Reactant.Ops.mlir_stacktrace("op2", "op.jl", 2) == loc2
+
+                Reactant.pop_debug_stack!()
+                Reactant.pop_debug_stack!()
+                @test isempty(dc)
+                @test isempty(dc.locs)
+                loc_empty = Reactant.Ops.mlir_stacktrace("op0", "op.jl", 0)
+                @test !occursin("outer_fn", string(loc_empty))
+            finally
+                Reactant.Compiler.deactivate_debugcache!(dc)
+            end
+        end
+    end
+end

@@ -249,7 +249,7 @@ Base.@nospecializeinfer function create_result(
     resultgen_code,
 )
     if !isstructtype(typeof(tocopy))
-        error("cannot copy $tocopy of type $(Core.Typeof(tocopy))")
+        error(lazy"cannot copy $tocopy of type $(Core.Typeof(tocopy))")
     end
 
     T = Core.Typeof(tocopy)
@@ -533,7 +533,7 @@ function generate_unresharded_ifrt_array(
 
     ifrt_sharding = Reactant.XLA.sharding(res_arr)
     if !Reactant.XLA.IFRT.is_single_device_sharding(ifrt_sharding)
-        error("Unexpected sharding of result array: $(string(ifrt_sharding))")
+        error(lazy"Unexpected sharding of result array: $(ifrt_sharding)")
     end
 
     return res_arr
@@ -891,7 +891,7 @@ function codegen_flatten!(
                     )
 
                     push!(flatten_code, :($usbuf = $carg_sym.data))
-                    for j in 1:length(carg.sharding.mesh)
+                    for j in 1:(length(carg.sharding.mesh)::Int)
                         logical_id = carg.sharding.mesh.logical_device_ids[j]
                         sbuf = Symbol(:sbuf_, i, "_", logical_id)
                         push!(flatten_names, sbuf)
@@ -902,10 +902,20 @@ function codegen_flatten!(
                     end
                 else
                     if DEBUG_DISABLE_RESHARDING[]
-                        error(lazy"Resharding is disabled. Problematic input:\ntypeof: \
-                               $(typeof(carg))\nsize: $(size(carg))\nsharding: \
-                               $(carg.sharding)\nInput Index: $(i)\nInput Path: \
-                               $(Base.tail(Base.tail(path)))")
+                        error(
+                            LazyString(
+                                "Resharding is disabled. Problematic input:\ntypeof: ",
+                                typeof(carg),
+                                "\nsize: ",
+                                size(carg),
+                                "\nsharding: ",
+                                carg.sharding,
+                                "\nInput Index: ",
+                                i,
+                                "\nInput Path: ",
+                                Base.tail(Base.tail(path)),
+                            ),
+                        )
                     end
 
                     push!(flatten_code, :($usbuf = $carg_sym))
@@ -1009,10 +1019,20 @@ function codegen_flatten!(
                     push!(flatten_code, :($sbuf = XLA.unsynced_buffer($usbuf)))
                 else
                     if DEBUG_DISABLE_RESHARDING[]
-                        error(lazy"Resharding is disabled. Problematic input:\ntypeof: \
-                               $(typeof(carg))\nsize: $(size(carg))\nsharding: \
-                               $(carg.sharding)\nInput Index: $(i)\nInput Path: \
-                               $(Base.tail(Base.tail(path)))")
+                        error(
+                            LazyString(
+                                "Resharding is disabled. Problematic input:\ntypeof: ",
+                                typeof(carg),
+                                "\nsize: ",
+                                size(carg),
+                                "\nsharding: ",
+                                carg.sharding,
+                                "\nInput Index: ",
+                                i,
+                                "\nInput Path: ",
+                                Base.tail(Base.tail(path)),
+                            ),
+                        )
                     end
 
                     device_sym = gensym(:device)
@@ -1060,7 +1080,7 @@ function codegen_flatten!(
                 )),
             )
         else
-            error("Unsupported runtime $runtime")
+            error(lazy"Unsupported runtime $runtime")
         end
     end
 
@@ -1194,7 +1214,7 @@ function codegen_unflatten!(
         numtype = ConcreteIFRTNumber
         arrtype = ConcreteIFRTArray
     else
-        error("Unsupported runtime $runtime")
+        error(lazy"Unsupported runtime $runtime")
     end
     ctypes = Union{arrtype,numtype}
 
@@ -1525,7 +1545,7 @@ function codegen_unflatten_aliased_args!(
                     elseif runtime isa Val{:IFRT}
                         argres_data = :(copy($argres_data))
                     else
-                        error("unknown runtime $runtime")
+                        error(lazy"unknown runtime $runtime")
                     end
                 end
                 # Capture the source buffer into a temporary so the actual write can be
@@ -1599,7 +1619,12 @@ end
 # generate the shard info code. we cannot embed any mesh information into the code here,
 # else serialization will be incorrect.
 function codegen_shard_info(
-    is_sharded, nresults::Int, linear_results, output_reactant_shardings, exec, ndevices
+    is_sharded,
+    nresults::Int,
+    linear_results,
+    output_reactant_shardings,
+    exec,
+    ndevices::Int,
 )
     !is_sharded && return Expr[], Expr[], [nothing for _ in 1:nresults]
 

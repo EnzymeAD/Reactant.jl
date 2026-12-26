@@ -355,7 +355,10 @@ function should_rewrite_call(@nospecialize(ft))
     if ft === typeof(Base.string)
         return false
     end
-    if ft === typeof(call_with_reactant) || ft === typeof(applyiterate_with_reactant)
+    if ft === typeof(call_with_reactant) ||
+        ft === typeof(applyiterate_with_reactant) ||
+        ft === typeof(push_debug_stack!) ||
+        ft === typeof(pop_debug_stack!)
         return false
     end
     if ft === typeof(Core.Intrinsics.llvmcall)
@@ -740,8 +743,92 @@ function rewrite_argnumbers_by_one!(ir)
     return nothing
 end
 
+# Mutable (with const fields) so IdDict hashes/compares frames by object identity in O(1)
+# without re-hashing potentially huge method signature strings.
+mutable struct DebugFrame
+    const f_name::String
+    const file::String
+    const line::Int64
+end
+
+mutable struct DebugCache
+    const frames::Vector{DebugFrame}
+    const locs::Vector{MLIR.IR.Location}
+    const frame_locs::IdDict{DebugFrame,MLIR.IR.Location}
+    ctx::Union{Nothing,MLIR.IR.Context}
+end
+
+function DebugCache(ctx::Union{Nothing,MLIR.IR.Context}=nothing)
+    return DebugCache(
+        DebugFrame[], MLIR.IR.Location[], IdDict{DebugFrame,MLIR.IR.Location}(), ctx
+    )
+end
+
+Base.length(cache::DebugCache) = length(cache.frames)
+Base.isempty(cache::DebugCache) = isempty(cache.frames)
+Base.iterate(cache::DebugCache, args...) = iterate(cache.frames, args...)
+
+function Base.push!(cache::DebugCache, frame::DebugFrame)
+    push!(cache.frames, frame)
+    return cache
+end
+
+function Base.pop!(cache::DebugCache)
+    frame = pop!(cache.frames)
+    if length(cache.locs) > length(cache.frames)
+        pop!(cache.locs)
+    end
+    return frame
+end
+
+function debug_stack_location(
+    cache::DebugCache, ctx::MLIR.IR.Context
+)::Union{Nothing,MLIR.IR.Location}
+    n = length(cache.frames)
+    n == 0 && return nothing
+    cache_ctx = cache.ctx
+    if cache_ctx === nothing
+        cache_ctx = ctx
+        cache.ctx = ctx
+    end
+    if cache_ctx.ref == ctx.ref
+        m = length(cache.locs)
+        if m < n
+            for i in (m + 1):n
+                frame = cache.frames[i]
+                cur = get(cache.frame_locs, frame, nothing)
+                if cur === nothing
+                    cur = MLIR.IR.Location(
+                        frame.f_name,
+                        MLIR.IR.Location(frame.file, frame.line, 0; context=ctx);
+                        context=ctx,
+                    )
+                    cache.frame_locs[frame] = cur
+                end
+                loc = i == 1 ? cur : MLIR.IR.Location(cur, cache.locs[i - 1]; context=ctx)
+                push!(cache.locs, loc)
+            end
+        end
+        return cache.locs[n]
+    end
+    f1 = cache.frames[1]
+    res = MLIR.IR.Location(
+        f1.f_name, MLIR.IR.Location(f1.file, f1.line, 0; context=ctx); context=ctx
+    )
+    for i in 2:n
+        frame = cache.frames[i]
+        cur = MLIR.IR.Location(
+            frame.f_name,
+            MLIR.IR.Location(frame.file, frame.line, 0; context=ctx);
+            context=ctx,
+        )
+        res = MLIR.IR.Location(cur, res; context=ctx)
+    end
+    return res
+end
+
 const call_with_reactant_lock = ReentrantLock()
-const call_with_reactant_cache = Dict{UInt,Tuple{String,Type,Vector{Any}}}()
+const call_with_reactant_cache = Dict{UInt,Tuple{String,Type,Vector{Any},DebugFrame}}()
 
 @inline function push_inst!(overdubbed_code::Vector{Any}, @nospecialize(inst::Any))
     push!(overdubbed_code, inst)
@@ -806,13 +893,18 @@ function traced_mi(mi)
     end
 end
 
-function push_debug_stack!(fname::String, file::String, line::Int64)
-    push!(Compiler.debugcache(), (; f_name=fname, file=file, line=line))
+@noinline function push_debug_stack!(frame::DebugFrame)
+    push!(Compiler.debugcache()::DebugCache, frame)
     return nothing
 end
 
-function pop_debug_stack!()
-    pop!(Compiler.debugcache())
+@noinline function push_debug_stack!(fname::String, file::String, line::Int64)
+    push!(Compiler.debugcache()::DebugCache, DebugFrame(fname, file, line))
+    return nothing
+end
+
+@noinline function pop_debug_stack!()
+    pop!(Compiler.debugcache()::DebugCache)
     return nothing
 end
 
@@ -1208,56 +1300,8 @@ function call_llvm_generator(
                         )
                     end
 
-                    profile_julia_fns = Any[push_debug_stack!, pop_debug_stack!]
-
-                    profile_llvm_fns = LLVM.Value[]
-                    for f in profile_julia_fns
-                        gval = LLVM.load!(
-                            builder,
-                            jlvaluet,
-                            LLVM.gep!(
-                                builder,
-                                jlvaluet,
-                                args[4],
-                                LLVM.Value[LLVM.ConstantInt(length(globals))],
-                            ),
-                        )
-                        push!(globals, f)
-                        push!(profile_llvm_fns, gval)
-                    end
-
-                    stringv = Core._call_in_world_total(world, traced_mi, mi)
-
-                    fname = LLVM.globalstring_ptr!(builder, stringv, "mi_name")
-
-                    m = mi.def
-
-                    file, line = Core._call_in_world_total(world, Base.updated_methodloc, m)
-                    file = LLVM.globalstring_ptr!(builder, file, "mi_file")
-
-                    jl_cstr_to_string, FT = Enzyme.Compiler.get_function!(
-                        llvm_module,
-                        "ijl_cstr_to_string",
-                        LLVM.FunctionType(jlvaluet, [LLVM.PointerType(LLVM.IntType(8))]),
-                    )
-                    fname = LLVM.call!(builder, FT, jl_cstr_to_string, [fname])
-
-                    file = LLVM.call!(builder, FT, jl_cstr_to_string, [file])
-
-                    line = Enzyme.Compiler.emit_box_int64!(
-                        builder, LLVM.ConstantInt(Int64(line))
-                    )
-
-                    Enzyme.Compiler.emit_apply_generic!(
-                        builder, LLVM.Value[profile_llvm_fns[1], fname, file, line]
-                    )
-
                     res = LLVM.call!(
                         builder, LLVM.function_type(p.entry), p.entry, args[1:3]
-                    )
-
-                    Enzyme.Compiler.emit_apply_generic!(
-                        builder, LLVM.Value[profile_llvm_fns[2]]
                     )
 
                     LLVM.ret!(builder, res)
@@ -1294,7 +1338,12 @@ function call_llvm_generator(
                 if VERSION < v"1.11" && occursin("inttoptr", mod) && precompiling()
                     throw(ReactantPrecompilationException("Baked in global"))
                 end
-                mod, p.compiled[mi].ci.rettype, globals
+                stringv = Core._call_in_world_total(world, traced_mi, mi)::String
+                file, line = Core._call_in_world_total(
+                    world, Base.updated_methodloc, mi.def
+                )
+                frame = DebugFrame(stringv, file::String, Int64(line::Integer))
+                mod, p.compiled[mi].ci.rettype, globals, frame
             finally
                 # GPUCompiler 2's LLVM.jl 10 port hands ownership of the module to the caller
                 @static if GPUCOMPILER_2 && LLVM_10
@@ -1310,7 +1359,7 @@ function call_llvm_generator(
         unlock(call_with_reactant_lock)
     end
 
-    mod, rt, globals = cached_compilation::Tuple{String,Type,Vector{Any}}
+    mod, rt, globals, frame = cached_compilation::Tuple{String,Type,Vector{Any},DebugFrame}
 
     args_vec = push_inst!(overdubbed_code, Expr(:call, Vector{Any}, undef, length(fn_args)))
 
@@ -1319,6 +1368,8 @@ function call_llvm_generator(
             overdubbed_code, Expr(:call, GlobalRef(Base, :setindex!), args_vec, v, i)
         )
     end
+
+    push_inst!(overdubbed_code, Expr(:call, GlobalRef(Reactant, :push_debug_stack!), frame))
 
     preserve = push_inst!(overdubbed_code, Expr(:gc_preserve_begin, args_vec))
     preserve2 = push_inst!(overdubbed_code, Expr(:gc_preserve_begin, globals))
@@ -1354,6 +1405,7 @@ function call_llvm_generator(
 
     push_inst!(overdubbed_code, Expr(:gc_preserve_end, preserve))
     push_inst!(overdubbed_code, Expr(:gc_preserve_end, preserve2))
+    push_inst!(overdubbed_code, Expr(:call, GlobalRef(Reactant, :pop_debug_stack!)))
     if RT !== nothing
         if !(rt <: RT)
             push_inst!(overdubbed_code, Expr(:call, Core.typeassert, result, RT))
@@ -1376,6 +1428,12 @@ function call_llvm_generator(
     if VERSION >= v"1.12-"
         code_info.isva = true
     end
+
+    # Never inline the generated llvmcall/debug-stack wrapper into native callers
+    # (e.g. `TracedUtils.elem_apply`), which would duplicate the embedded LLVM IR
+    # module and expose `overdubbed_code` internals to `rewrite_insts!` if the
+    # native caller is subsequently inlined into traced code.
+    code_info.inlining = 0x02
 
     code_info.min_world = min_world[]
     code_info.max_world = max_world[]
