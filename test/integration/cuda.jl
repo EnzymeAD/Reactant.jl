@@ -245,6 +245,31 @@ end
     end
 end
 
+function scale_kernel!(x, s)
+    i = threadIdx().x
+    x[i] *= s[]
+    return nothing
+end
+
+function scale_sum(x, s)
+    @cuda blocks = 1 threads = length(x) scale_kernel!(x, s)
+    return sum(x)
+end
+
+# Every thread accumulates into the shadow of `s`: d/ds sum(x .* s) = sum(x)
+@testset "Shared scalar Kernel AD" begin
+    if !RunningOnTPU
+        ox = collect(Float64, 1:1:64)
+        x = Reactant.to_rarray(ox)
+        s = Reactant.to_rarray(fill(3.0))
+        dx, ds = @jit optimize = :kernelad Enzyme.gradient(Reverse, scale_sum, x, s)
+        @test Array(dx) ≈ fill(3.0, 64)
+        @test only(Array(ds)) ≈ sum(ox)
+    else
+        @warn "Skipping Shared scalar Kernel AD test on TPU"
+    end
+end
+
 @static if VERSION >= v"1.12"
     if BF16IselBroken
         @warn "Skipping BF16 kernel tests: this host advertises avx512_bf16 and Julia's \
