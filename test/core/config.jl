@@ -35,9 +35,12 @@ using Reactant, Test, FileCheck
         ) do
             @code_hlo *(x_ra, y_ra)
         end
+        # Column-major transpose folding swaps operands to (%arg1, %arg0), so
+        # precision_config swaps accordingly to keep HIGH on %arg0 and DEFAULT on %arg1.
         @test @filecheck begin
             @check_not "algorithm"
-            @check "precision = [HIGH, DEFAULT]"
+            @check "stablehlo.dot_general %arg1, %arg0"
+            @check_same "precision = [DEFAULT, HIGH]"
             repr(hlo)
         end
 
@@ -107,5 +110,55 @@ using Reactant, Test, FileCheck
             @check "algorithm = <lhs_precision_type = f16, rhs_precision_type = f16, accumulation_type = f32, lhs_component_count = 1, rhs_component_count = 1, num_primitive_operations = 1, allow_imprecise_accumulation = false>"
             repr(hlo)
         end
+    end
+end
+
+@testset "Convolution Config" begin
+    opts = Reactant.CompileOptions()
+    default_passes = Reactant.Compiler.optimization_passes(opts; self_to_convolution=true)
+    @test occursin("self_subtract_to_convolution_like(0)", default_passes)
+
+    high_passes = with_config(; convolution_precision=PrecisionConfig.HIGH) do
+        Reactant.Compiler.optimization_passes(opts; self_to_convolution=true)
+    end
+    @test occursin("self_subtract_to_convolution_like(0,1)", high_passes)
+
+    highest_passes = with_config(; convolution_precision=PrecisionConfig.HIGHEST) do
+        Reactant.Compiler.optimization_passes(opts; self_to_convolution=true)
+    end
+    @test occursin("self_subtract_to_convolution_like(0,2)", highest_passes)
+
+    prev_sum_to_conv = Reactant.Compiler.SUM_TO_CONV[]
+    try
+        Reactant.Compiler.SUM_TO_CONV[] = true
+        c_ra = Reactant.to_rarray(ones(Float32, 1095))
+        sum_slices(x) = @views (x[1:1092] .+ x[2:1093]) .- x[3:1094]
+
+        hlo = @code_hlo sum_slices(c_ra)
+        @test @filecheck begin
+            @check "stablehlo.convolution"
+            @check_not "precision_config"
+            repr(hlo)
+        end
+
+        hlo = with_config(; convolution_precision=PrecisionConfig.HIGH) do
+            @code_hlo sum_slices(c_ra)
+        end
+        @test @filecheck begin
+            @check "stablehlo.convolution"
+            @check_same "precision_config = [#stablehlo<precision HIGH>, #stablehlo<precision HIGH>]"
+            repr(hlo)
+        end
+
+        hlo = with_config(; convolution_precision=PrecisionConfig.HIGHEST) do
+            @code_hlo sum_slices(c_ra)
+        end
+        @test @filecheck begin
+            @check "stablehlo.convolution"
+            @check_same "precision_config = [#stablehlo<precision HIGHEST>, #stablehlo<precision HIGHEST>]"
+            repr(hlo)
+        end
+    finally
+        Reactant.Compiler.SUM_TO_CONV[] = prev_sum_to_conv
     end
 end

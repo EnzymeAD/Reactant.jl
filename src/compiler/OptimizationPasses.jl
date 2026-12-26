@@ -95,6 +95,7 @@ function optimization_passes(
         SUM_TO_REDUCEWINDOW[],                           # sum_to_reducewindow
         SUM_TO_CONV[],                                   # sum_to_conv
         AGGRESSIVE_SUM_TO_CONV[],                        # aggressive_sum_to_conv
+        _precision_config(Reactant.CONVOLUTION_PRECISION[]), # convolution_precision
         WHILE_CONCAT[],                                  # while_concat
         AGGRESSIVE_PROPAGATION[],                        # aggressive_propagation
         is_sharded,                                      # is_sharded
