@@ -113,6 +113,180 @@ end
         @test @jit(NNlib.upsample_trilinear(x_ra, (2, 2, 2); align_corners=false)) ≈
             NNlib.upsample_trilinear(x, (2, 2, 2); align_corners=false)
     end
+
+    if pkgversion(NNlib) ≥ v"0.9.55"
+        @testset "Bicubic and antialiased resizing" begin
+            @testset for (insize, outsize) in (
+                    ((4, 4), (8, 8)),
+                    ((6, 5), (3, 7)),
+                    ((7, 6), (2, 3)),
+                    ((1, 1), (3, 2)),
+                    ((3, 2), (1, 1)),
+                    ((4, 4), (4, 4)),
+                ),
+                align_corners in (false, true),
+                antialias in (false, true)
+
+                x = Reactant.TestUtils.construct_test_array(Float32, insize..., 3, 2)
+                x_ra = Reactant.to_rarray(x)
+
+                @test @jit(
+                    NNlib.upsample_bicubic(x_ra; size=outsize, align_corners, antialias)
+                ) ≈ NNlib.upsample_bicubic(x; size=outsize, align_corners, antialias)
+
+                Δ = Reactant.TestUtils.construct_test_array(Float32, outsize..., 3, 2)
+                Δ_ra = Reactant.to_rarray(Δ)
+                @test @jit(
+                    NNlib.∇upsample_bicubic(Δ_ra; size=insize, align_corners, antialias)
+                ) ≈ NNlib.∇upsample_bicubic(Δ; size=insize, align_corners, antialias)
+
+                if antialias
+                    @test @jit(
+                        NNlib.upsample_bilinear(
+                            x_ra; size=outsize, align_corners, antialias=true
+                        )
+                    ) ≈ NNlib.upsample_bilinear(
+                        x; size=outsize, align_corners, antialias=true
+                    )
+                    @test @jit(
+                        NNlib.∇upsample_bilinear(
+                            Δ_ra; size=insize, align_corners, antialias=true
+                        )
+                    ) ≈ NNlib.∇upsample_bilinear(
+                        Δ; size=insize, align_corners, antialias=true
+                    )
+                end
+            end
+
+            @testset "Element types" begin
+                @testset for T in (Float16, Float32, Float64, ComplexF32)
+                    x = if T <: Complex
+                        ComplexF32.(
+                            Reactant.TestUtils.construct_test_array(Float32, 5, 4, 2, 1),
+                            Reactant.TestUtils.construct_test_array(Float32, 5, 4, 2, 1),
+                        )
+                    else
+                        T.(Reactant.TestUtils.construct_test_array(Float32, 5, 4, 2, 1))
+                    end
+                    x_ra = Reactant.to_rarray(x)
+                    rtol = T == Float16 ? 1e-2 : 1e-5
+
+                    y_bic = @jit NNlib.upsample_bicubic(x_ra; size=(8, 6))
+                    @test eltype(y_bic) == T
+                    @test Array(y_bic) ≈ NNlib.upsample_bicubic(x; size=(8, 6)) rtol = rtol
+
+                    y_aa = @jit NNlib.upsample_bicubic(x_ra; size=(3, 2), antialias=true)
+                    @test eltype(y_aa) == T
+                    @test Array(y_aa) ≈
+                        NNlib.upsample_bicubic(x; size=(3, 2), antialias=true) rtol = rtol
+                end
+
+                # Convert Float32 <-> BFloat16 inside @jit to avoid host AVX-512 BF16
+                # codegen crashes (JuliaLang/julia#62666).
+                to_bf16(a) = Reactant.BFloat16.(a)
+                to_f32(a) = Float32.(a)
+                x_f32 = Reactant.TestUtils.construct_test_array(Float32, 5, 4, 2, 1)
+                x_bf16_ra = @jit to_bf16(Reactant.to_rarray(x_f32))
+
+                y_bf16_bic = @jit NNlib.upsample_bicubic(x_bf16_ra; size=(8, 6))
+                @test eltype(y_bf16_bic) == Reactant.BFloat16
+                @test Array(@jit to_f32(y_bf16_bic)) ≈
+                    NNlib.upsample_bicubic(x_f32; size=(8, 6)) rtol = 2e-2
+
+                y_bf16_aa = @jit NNlib.upsample_bicubic(
+                    x_bf16_ra; size=(3, 2), antialias=true
+                )
+                @test eltype(y_bf16_aa) == Reactant.BFloat16
+                @test Array(@jit to_f32(y_bf16_aa)) ≈
+                    NNlib.upsample_bicubic(x_f32; size=(3, 2), antialias=true) rtol = 2e-2
+            end
+
+            @testset "Views and empty arrays" begin
+                x = Reactant.TestUtils.construct_test_array(Float32, 6, 6, 2, 1)
+                x_ra = Reactant.to_rarray(x)
+                @test @jit(
+                    NNlib.upsample_bicubic(view(x_ra, 2:5, 1:4, :, :); size=(8, 6))
+                ) ≈ NNlib.upsample_bicubic(view(x, 2:5, 1:4, :, :); size=(8, 6))
+
+                x_empty = zeros(Float32, 4, 4, 0, 1)
+                y_empty = @jit NNlib.upsample_bicubic(
+                    Reactant.to_rarray(x_empty); size=(8, 8)
+                )
+                @test size(y_empty) == (8, 8, 0, 1)
+            end
+
+            @testset "Large-axis sparse paths" begin
+                # Exercises per-tap gather (m * n > 65_536, K <= 8)
+                x_up = Reactant.TestUtils.construct_test_array(Float32, 300, 3, 2, 1)
+                x_up_ra = Reactant.to_rarray(x_up)
+                @test @jit(NNlib.upsample_bicubic(x_up_ra; size=(350, 3))) ≈
+                    NNlib.upsample_bicubic(x_up; size=(350, 3))
+
+                # Exercises 2-D gather + reduce (m * n > 65_536, K > 8)
+                x_dn = Reactant.TestUtils.construct_test_array(Float32, 800, 3, 2, 1)
+                x_dn_ra = Reactant.to_rarray(x_dn)
+                @test @jit(NNlib.upsample_bicubic(x_dn_ra; size=(100, 3), antialias=true)) ≈
+                    NNlib.upsample_bicubic(x_dn; size=(100, 3), antialias=true)
+
+                # Exercises sparse path with zero-length stencils (`any(iszero, len)`)
+                Δ_dn = Reactant.TestUtils.construct_test_array(Float32, 100, 3, 2, 1)
+                Δ_dn_ra = Reactant.to_rarray(Δ_dn)
+                @test @jit(
+                    NNlib.∇upsample_bicubic(Δ_dn_ra; size=(800, 3), antialias=false)
+                ) ≈ NNlib.∇upsample_bicubic(Δ_dn; size=(800, 3), antialias=false)
+
+                # Long Float16 axis preserves Float32 weight precision
+                x16 = Float16.(x_up)
+                y16 = @jit NNlib.upsample_bicubic(Reactant.to_rarray(x16); size=(350, 3))
+                @test eltype(y16) == Float16
+                @test Float32.(Array(y16)) ≈
+                    Float32.(NNlib.upsample_bicubic(x16; size=(350, 3))) rtol = 1e-2
+            end
+
+            @testset "Enzyme AD" begin
+                x = Reactant.TestUtils.construct_test_array(Float32, 6, 5, 2, 2)
+                x_ra = Reactant.to_rarray(x)
+                for (name, f, ∇f) in (
+                    (
+                        "bicubic",
+                        a -> NNlib.upsample_bicubic(a; size=(9, 7)),
+                        Δ -> NNlib.∇upsample_bicubic(Δ; size=(6, 5)),
+                    ),
+                    (
+                        "bicubic aa",
+                        a -> NNlib.upsample_bicubic(a; size=(3, 2), antialias=true),
+                        Δ -> NNlib.∇upsample_bicubic(Δ; size=(6, 5), antialias=true),
+                    ),
+                    (
+                        "bilinear aa",
+                        a -> NNlib.upsample_bilinear(
+                            a; size=(3, 7), align_corners=false, antialias=true
+                        ),
+                        Δ -> NNlib.∇upsample_bilinear(
+                            Δ; size=(6, 5), align_corners=false, antialias=true
+                        ),
+                    ),
+                )
+                    loss(a) = sum(abs2, f(a))
+                    y = f(x)
+                    dx_ref = ∇f(2 .* y)
+                    dx_ra = @jit Enzyme.gradient(Reverse, loss, x_ra)
+                    @test Array(dx_ra[1]) ≈ dx_ref
+
+                    # Also verify sparse-path reverse AD
+                    if name == "bicubic"
+                        xs = Reactant.TestUtils.construct_test_array(Float32, 300, 3, 2, 1)
+                        xs_ra = Reactant.to_rarray(xs)
+                        loss_s(a) = sum(abs2, NNlib.upsample_bicubic(a; size=(350, 3)))
+                        ys = NNlib.upsample_bicubic(xs; size=(350, 3))
+                        dxs_ref = NNlib.∇upsample_bicubic(2 .* ys; size=(300, 3))
+                        dxs_ra = @jit Enzyme.gradient(Reverse, loss_s, xs_ra)
+                        @test Array(dxs_ra[1]) ≈ dxs_ref
+                    end
+                end
+            end
+        end
+    end
 end
 
 @testset "Pixel shuffle" begin
