@@ -11,6 +11,7 @@ makedocs(;
         Reactant.XLA,
         Reactant.XLA.PJRT.Plugin,
         Reactant.Accelerators.JuliaCPU,
+        Reactant.AutoCF,
         Reactant.MLIR,
         Reactant.MLIR.API,
         Reactant.MLIR.IR,
