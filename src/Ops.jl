@@ -4607,77 +4607,98 @@ function __construct_rocm_julia_buffer end
     return __construct_rocm_julia_buffer(T, shape, ptr)
 end
 
+struct _CallbackBufferSpec{T,Shape} end
+
+function _encode_callback_specs(specs::Tuple)
+    return Tuple{
+        (
+            _CallbackBufferSpec{unwrapped_eltype(T),map(Int, Tuple(shape))} for
+            (T, shape) in specs
+        )...,
+    }
+end
+
 # Backend Values:
 #   1: Host
 #   2: CUDA.jl
 #   3: AMDGPU.jl (ROCm)
-@inline function _wrap_buffers(
-    data_ptrs::Ptr{Ptr{Cvoid}},
-    specs::NTuple{N,Tuple{DataType,Tuple}},
-    ::Val{N},
-    backend::Int32,
-) where {N}
-    return ntuple(Val(N)) do i
-        T, shape = @inbounds specs[i]
-        ptr = unsafe_load(data_ptrs, i)
-        if backend == 1
-            return _construct_host_julia_buffer(T, shape, ptr)
-        elseif backend == 2
-            return _construct_cuda_julia_buffer(T, shape, ptr)
-        elseif backend == 3
-            return _construct_rocm_julia_buffer(T, shape, ptr)
-        else
-            error("Unsupported backend: $backend")
-        end
+@inline function _wrap_buffer(
+    ::Type{_CallbackBufferSpec{T,Shape}}, ptr::Ptr{Cvoid}, backend::Int32
+) where {T,Shape}
+    if backend == 1
+        return _construct_host_julia_buffer(T, Shape, ptr)
+    elseif backend == 2
+        return _construct_cuda_julia_buffer(T, Shape, ptr)
+    elseif backend == 3
+        return _construct_rocm_julia_buffer(T, Shape, ptr)
+    else
+        error("Unsupported backend: $backend")
     end
 end
 
-function _make_c_callback(f::F, output_specs::Tuple, input_specs::Tuple) where {F}
-    out_val = Val(length(output_specs))
-    in_val = Val(length(input_specs))
-
-    function trampoline(
-        inputs_ptr::Ptr{Ptr{Cvoid}},
-        outputs_ptr::Ptr{Ptr{Cvoid}},
-        backend::Int32,
-        stream::Ptr{Cvoid},
-    )
-        try
-            # Wrapping must happen inside the stream fork: scalar inputs are read
-            # eagerly from the device and need to be ordered after XLA's stream.
-            if backend == 2
-                function call_julia_callback()
-                    output_arrays = _wrap_buffers(
-                        outputs_ptr, output_specs, out_val, backend
-                    )
-                    input_arrays = _wrap_buffers(inputs_ptr, input_specs, in_val, backend)
-                    return f(output_arrays..., input_arrays...)
-                end
-                __with_cuda_stream_fork(call_julia_callback, stream)
-            else
-                output_arrays = _wrap_buffers(outputs_ptr, output_specs, out_val, backend)
-                input_arrays = _wrap_buffers(inputs_ptr, input_specs, in_val, backend)
-                f(output_arrays..., input_arrays...)
-            end
-            return true
-        catch e
-            @error "CustomCall callback failed" exception = (e, catch_backtrace())
-            return false
-        end
+@inline function _wrap_buffers(
+    data_ptrs::Ptr{Ptr{Cvoid}}, ::Type{Specs}, backend::Int32
+) where {Specs<:Tuple}
+    return ntuple(Val(fieldcount(Specs))) do i
+        ptr = unsafe_load(data_ptrs, i)
+        return _wrap_buffer(fieldtype(Specs, i), ptr, backend)
     end
+end
 
-    cfunc = @cfunction(
-        $trampoline, Bool, (
-            Ptr{Ptr{Cvoid}},  # inputs
-            Ptr{Ptr{Cvoid}},  # outputs
-            Int32,            # backend
-            Ptr{Cvoid},       # stream (XLA's cudaStream_t for CUDA, null for Host)
-        )
-    )
+struct _JuliaCallback{F,OutSpecs<:Tuple,InSpecs<:Tuple}
+    f::F
+end
+
+function (cb::_JuliaCallback{F,OutSpecs,InSpecs})(
+    inputs_ptr::Ptr{Ptr{Cvoid}},
+    outputs_ptr::Ptr{Ptr{Cvoid}},
+    backend::Int32,
+    stream::Ptr{Cvoid},
+)::Bool where {F,OutSpecs<:Tuple,InSpecs<:Tuple}
+    try
+        # Wrapping must happen inside the stream fork: scalar inputs are read
+        # eagerly from the device and need to be ordered after XLA's stream.
+        if backend == 2
+            function call_julia_callback()
+                output_arrays = _wrap_buffers(outputs_ptr, OutSpecs, backend)
+                input_arrays = _wrap_buffers(inputs_ptr, InSpecs, backend)
+                return cb.f(output_arrays..., input_arrays...)
+            end
+            __with_cuda_stream_fork(call_julia_callback, stream)
+        else
+            output_arrays = _wrap_buffers(outputs_ptr, OutSpecs, backend)
+            input_arrays = _wrap_buffers(inputs_ptr, InSpecs, backend)
+            cb.f(output_arrays..., input_arrays...)
+        end
+        return true
+    catch e
+        @error "CustomCall callback failed" exception = (e, catch_backtrace())
+        return false
+    end
+end
+
+# Keep `@cfunction` in a `@noinline` method parameterized on the concrete
+# callable type `CB` so that when `CB` is a singleton (non-capturing `f`),
+# Julia compiles a direct C entry point without an LLVM closure trampoline
+# (unsupported on AArch64, ARM, and PPC64).
+@noinline function _compile_callback_cfunction(cb::CB) where {CB}
+    return @cfunction($cb, Bool, (
+        Ptr{Ptr{Cvoid}},  # inputs
+        Ptr{Ptr{Cvoid}},  # outputs
+        Int32,            # backend
+        Ptr{Cvoid},       # stream (XLA's cudaStream_t for CUDA, null for Host)
+    ))
+end
+
+function _make_c_callback(f::F, output_specs::Tuple, input_specs::Tuple) where {F}
+    out_specs = _encode_callback_specs(output_specs)
+    in_specs = _encode_callback_specs(input_specs)
+    trampoline = _JuliaCallback{F,out_specs,in_specs}(f)
+    cfunc = _compile_callback_cfunction(trampoline)
 
     # Extract raw pointer from Base.CFunction
     ptr = Base.unsafe_convert(Ptr{Cvoid}, cfunc)
-    # Store the CFunction (and closure) in the registry to prevent GC
+    # Store the CFunction (and callback) in the registry to prevent GC
     _register_callback!(ptr, (f, trampoline, cfunc))
     return ptr
 end
