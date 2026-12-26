@@ -683,3 +683,55 @@ end
         traced_type(Vector{Float32}, Val(ArrayToConcrete), Number, nos, rt),
     }
 end
+
+@testset "UnionAll TracedToConcrete (#4095)" begin
+    nos = Reactant.Sharding.NoSharding()
+    @testset "runtime=$rt" for rt in (Val(:PJRT), Val(:IFRT))
+        C = rt isa Val{:PJRT} ? Reactant.ConcretePJRTArray : Reactant.ConcreteIFRTArray
+        P = rt isa Val{:PJRT} ? 1 : Nothing
+
+        @test traced_type(
+            TracedRArray{Float32}, Val(Reactant.TracedToConcrete), Union{}, nos, rt
+        ) == (C{Float32,N,P} where {N})
+        @test traced_type(
+            TracedRArray{T,1} where {T}, Val(Reactant.TracedToConcrete), Union{}, nos, rt
+        ) == (C{T,1,P} where {T})
+        @test traced_type(TracedRArray, Val(Reactant.TracedToConcrete), Union{}, nos, rt) ==
+            (C{T,N,P} where {T,N})
+        @test traced_type(
+            Union{Nothing,TracedRArray{T,2}} where {T},
+            Val(Reactant.TracedToConcrete),
+            Union{},
+            nos,
+            rt,
+        ) == (Union{Nothing,C{T,2,P}} where {T})
+
+        @test traced_type(NamedTuple, Val(Reactant.TracedToConcrete), Union{}, nos, rt) ==
+            NamedTuple
+        @test traced_type(
+            NamedTuple{(:w, :b)}, Val(Reactant.TracedToConcrete), Union{}, nos, rt
+        ) == NamedTuple{(:w, :b)}
+        @test traced_type(
+            NamedTuple{names,Tuple{TracedRArray{Float32,1}}} where {names},
+            Val(Reactant.TracedToConcrete),
+            Union{},
+            nos,
+            rt,
+        ) == (NamedTuple{names,Tuple{C{Float32,1,P}}} where {names})
+
+        @test traced_type(
+            AbstractArray{TracedRNumber{Float32}},
+            Val(Reactant.TracedToConcrete),
+            Union{},
+            nos,
+            rt,
+        ) == AbstractArray
+        @test traced_type(
+            AbstractArray{TracedRNumber{Float32},1},
+            Val(Reactant.TracedToConcrete),
+            Union{},
+            nos,
+            rt,
+        ) == AbstractVector
+    end
+end
