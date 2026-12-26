@@ -419,6 +419,21 @@ end
     return ta
 end
 
+# An array with undefined contents. Whatever is left of it after optimization is lowered by
+# `Reactant.Compiler.lower_uninitialized!`.
+@noinline function uninitialized(
+    ::Type{T},
+    dims::Dims{N};
+    location=mlir_stacktrace("uninitialized", @__FILE__, @__LINE__),
+) where {T,N}
+    op = MLIR.Dialects.tensor.empty(
+        MLIR.IR.Value[];
+        result=MLIR.IR.TensorType(collect(Int, dims), MLIR.IR.Type(T)),
+        location,
+    )
+    return TracedRArray{T,N}((), MLIR.IR.result(op, 1), dims)
+end
+
 # unary elementwise ops
 for (dialect, op) in [
     (:stablehlo, :abs),

@@ -842,6 +842,11 @@ Base.@nospecializeinfer function compile_mlir!(
         run_pass_pipeline!(mod, "lower-triton", "lower_triton")
     end
 
+    lower_uninitialized!(mod, backend)
+    if legalize_stablehlo_to_mhlo
+        run_pass_pipeline!(mod, "stablehlo-legalize-to-hlo", "legalize_uninitialized")
+    end
+
     # Now we resolve paddings if `optimize_then_pad`
     if compile_options.optimize_then_pad
         padded_inputs = IdDict()
