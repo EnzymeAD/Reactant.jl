@@ -409,6 +409,11 @@ function initialize_ptrs()
         MLIR.API.EnzymeJaXMapSymbol("__truncsfbf2", cglobal(:julia__truncsfbf2))
         MLIR.API.EnzymeJaXMapSymbol("__truncdfbf2", cglobal(:julia__truncdfbf2))
     end
+    # XLA's CPU backend has no `AllocateBuffer`. XLA allocates the output of a custom call
+    # itself, so this only needs a C function that does nothing. A Julia function could
+    # deadlock with garbage collection, because XLA calls it from its own threads.
+    MLIR.API.RegisterCustomCallTarget("AllocateBuffer", cglobal(:jl_cpu_pause), "Host")
+    return nothing
 end
 
 function __init__()

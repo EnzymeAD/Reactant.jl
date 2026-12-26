@@ -832,3 +832,80 @@ end
         end
     end
 end
+
+function add_one_kernel!(y, x)
+    i = threadIdx().x
+    @inbounds y[i] = x[i] + 1
+    return nothing
+end
+
+function add_one_first_half_kernel!(y, x)
+    i = threadIdx().x
+    if i <= length(y) ÷ 2
+        @inbounds y[i] = x[i] + 1
+    end
+    return nothing
+end
+
+function add_one_twice(x)
+    y = similar(x)
+    @cuda threads = length(x) add_one_kernel!(y, x)
+    z = similar(x)
+    @cuda threads = length(x) add_one_kernel!(z, y)
+    return z
+end
+
+function add_one_matrix(x)
+    y = similar(x)
+    @cuda threads = length(x) add_one_kernel!(y, x)
+    return y
+end
+
+function add_one_first_half(y, x)
+    @cuda threads = length(x) add_one_first_half_kernel!(y, x)
+    return y
+end
+
+add_one_loss(x) = sum(abs2, add_one_twice(x))
+
+@testset "Uninitialized kernel outputs" begin
+    x = collect(Float32, 1:64)
+    x_ra = Reactant.to_rarray(x)
+
+    ir = repr(@code_hlo optimize = false add_one_twice(x_ra))
+    @test count("@AllocateBuffer", ir) == 2
+    # Equal labels would let the buffers be merged
+    @test allunique(m.match for m in eachmatch(r"\"uninitialized_\d+\"", ir))
+
+    @test Array(@jit add_one_twice(x_ra)) == x .+ 2
+    @test Array(@jit raise = true add_one_twice(x_ra)) == x .+ 2
+
+    m = reshape(x, 16, 4)
+    @test Array(@jit add_one_matrix(Reactant.to_rarray(m))) == m .+ 1
+
+    # The kernel leaves the second half as it is
+    half = vcat(x[1:32] .+ 1, zeros(Float32, 32))
+    @testset "$name" for (name, zeroed) in (
+        ("zero", zero),
+        ("fill!", x -> fill!(similar(x), 0)),
+        ("broadcast", x -> similar(x) .= 0),
+    )
+        @test Array(@jit (x -> add_one_first_half(zeroed(x), x))(x_ra)) == half
+    end
+
+    @test size(Array(@jit similar(x_ra))) == size(x)
+
+    grad = 2 .* (x .+ 2)
+    @test Array(
+        only(
+            @jit raise = true raise_first = true Enzyme.gradient(
+                Reverse, add_one_loss, x_ra
+            )
+        ),
+    ) ≈ grad
+    if RunningOnCUDA
+        @test Array(
+            only(@jit optimize = :kernelad Enzyme.gradient(Reverse, add_one_loss, x_ra))
+        ) ≈ grad
+    end
+end
