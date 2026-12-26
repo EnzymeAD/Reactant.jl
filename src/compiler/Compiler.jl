@@ -259,6 +259,10 @@ function kernelad()
     return !Base.isempty(stack) && last(stack)
 end
 
+function compile_backend()
+    return get(task_local_storage(), :reactant_backend, nothing)::Union{Nothing,String}
+end
+
 # The pass pipeline is independent of the model's Julia function and argument types.
 Base.@nospecializeinfer function compile_mlir!(
     mod,
@@ -305,6 +309,8 @@ Base.@nospecializeinfer function compile_mlir!(
     activate_raising!(is_raising)
     is_kernelad = compile_options.optimization_passes === :kernelad
     activate_kernelad!(is_kernelad)
+    prev_backend = compile_backend()
+    task_local_storage(:reactant_backend, backend)
 
     fnname = string(f)
     mlir_fn_res = try
@@ -321,6 +327,11 @@ Base.@nospecializeinfer function compile_mlir!(
             )
         end
     finally
+        if prev_backend === nothing
+            delete!(task_local_storage(), :reactant_backend)
+        else
+            task_local_storage(:reactant_backend, prev_backend)
+        end
         deactivate_kernelad!(is_kernelad)
         deactivate_raising!(is_raising)
         deactivate_sdycache!(sdycache)

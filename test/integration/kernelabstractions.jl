@@ -417,3 +417,57 @@ end
         @test Array(c) ≈ expected
     end
 end
+
+@testset "KernelAbstractions CUDA launch_configuration backend guard" begin
+    @test Reactant.Compiler.compile_backend() === nothing
+
+    seen_backend = Ref{Union{Nothing,String}}(nothing)
+    function record_backend(x)
+        seen_backend[] = Reactant.Compiler.compile_backend()
+        return x
+    end
+
+    x = Reactant.to_rarray(zeros(Float32, 4))
+    Reactant.MLIR.IR.@dispose ctx = Reactant.ReactantContext() begin
+        for backend in ("cpu", "tpu")
+            seen_backend[] = nothing
+            mod, _ = Reactant.Compiler.compile_mlir(
+                ctx, record_backend, (x,); optimize=false, backend=backend
+            )
+            Reactant.MLIR.IR.dispose(mod)
+            @test seen_backend[] == backend
+        end
+    end
+    @test Reactant.Compiler.compile_backend() === nothing
+
+    # Compiling a dynamic-workgroupsize KA kernel for a non-CUDA backend must skip
+    # `CUDA.launch_configuration` even when `CUDA.functional()` is true, using the
+    # backend-neutral `min(1024, prod(ndrange))` workgroup size.
+    y1000 = Reactant.to_rarray(zeros(Float32, 1000))
+    x1000 = Reactant.to_rarray(ones(Float32, 1000))
+    Reactant.MLIR.IR.@dispose ctx = Reactant.ReactantContext() begin
+        mod, _ = Reactant.Compiler.compile_mlir(
+            ctx,
+            launch_elementwise!,
+            (double_kernel!, y1000, x1000);
+            optimize=false,
+            backend="cpu",
+        )
+        try
+            ir = repr(Reactant.Compiler.TextualModule(mod))
+            @test @filecheck begin
+                @check_label "func.func @main"
+                @check "%[[BX:[^ ]+]] = stablehlo.constant dense<1> : tensor<i64>"
+                @check "%[[BY:[^ ]+]] = stablehlo.constant dense<1> : tensor<i64>"
+                @check "%[[BZ:[^ ]+]] = stablehlo.constant dense<1> : tensor<i64>"
+                @check "%[[TX:[^ ]+]] = stablehlo.constant dense<1000> : tensor<i64>"
+                @check "%[[TY:[^ ]+]] = stablehlo.constant dense<1> : tensor<i64>"
+                @check "%[[TZ:[^ ]+]] = stablehlo.constant dense<1> : tensor<i64>"
+                @check "enzymexla.kernel_call {{.*}} blocks in(%[[BX]], %[[BY]], %[[BZ]]) threads in(%[[TX]], %[[TY]], %[[TZ]])"
+                ir
+            end
+        finally
+            Reactant.MLIR.IR.dispose(mod)
+        end
+    end
+end

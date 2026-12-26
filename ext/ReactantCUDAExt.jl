@@ -9,7 +9,7 @@ using Reactant:
     TracedRNumber,
     ReactantPrecompilationException,
     call_with_native
-using Reactant.Compiler: raising, kernelad, LLVMFunc, llvm_compiler_cache
+using Reactant.Compiler: raising, kernelad, compile_backend, LLVMFunc, llvm_compiler_cache
 using Reactant.TracedUtils: get_mlir_data, set_mlir_data!, get_paths
 using Reactant.Ops: @opcall
 
@@ -666,7 +666,10 @@ function Reactant.ka_with_reactant(ndrange, workgroupsize, obj, args...)
 
     # figure out the optimal workgroupsize automatically
     if KA.workgroupsize(obj) <: KA.DynamicSize && workgroupsize === nothing
-        if !Reactant.Compiler.PartitionKA[] || raising() || !CUDA.functional()
+        if !Reactant.Compiler.PartitionKA[] ||
+            raising() ||
+            compile_backend() != "cuda" ||
+            !CUDA.functional()
             # KA flattens local Cartesian indices into CUDA threadIdx().x.
             # Its NVVM intrinsic only represents 1024 distinct thread IDs.
             threads = min(1024, prod(ndrange))
