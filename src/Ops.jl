@@ -4654,26 +4654,26 @@ function _encode_callback_specs(specs::Tuple)
     }
 end
 
-# Backend Values:
-#   1: Host
-#   2: CUDA.jl
-#   3: AMDGPU.jl (ROCm)
 @inline function _wrap_buffer(
-    ::Type{_CallbackBufferSpec{T,Shape}}, ptr::Ptr{Cvoid}, backend::Int32
+    ::Type{_CallbackBufferSpec{T,Shape}}, ptr::Ptr{Cvoid}, ::Val{:cpu}
 ) where {T,Shape}
-    if backend == 1
-        return _construct_host_julia_buffer(T, Shape, ptr)
-    elseif backend == 2
-        return _construct_cuda_julia_buffer(T, Shape, ptr)
-    elseif backend == 3
-        return _construct_rocm_julia_buffer(T, Shape, ptr)
-    else
-        error("Unsupported backend: $backend")
-    end
+    return _construct_host_julia_buffer(T, Shape, ptr)
+end
+
+@inline function _wrap_buffer(
+    ::Type{_CallbackBufferSpec{T,Shape}}, ptr::Ptr{Cvoid}, ::Val{:cuda}
+) where {T,Shape}
+    return _construct_cuda_julia_buffer(T, Shape, ptr)
+end
+
+@inline function _wrap_buffer(
+    ::Type{_CallbackBufferSpec{T,Shape}}, ptr::Ptr{Cvoid}, ::Val{:rocm}
+) where {T,Shape}
+    return _construct_rocm_julia_buffer(T, Shape, ptr)
 end
 
 @inline function _wrap_buffers(
-    data_ptrs::Ptr{Ptr{Cvoid}}, ::Type{Specs}, backend::Int32
+    data_ptrs::Ptr{Ptr{Cvoid}}, ::Type{Specs}, backend::Val
 ) where {Specs<:Tuple}
     return ntuple(Val(fieldcount(Specs))) do i
         ptr = unsafe_load(data_ptrs, i)
@@ -4681,20 +4681,20 @@ end
     end
 end
 
-struct _JuliaCallback{F,OutSpecs<:Tuple,InSpecs<:Tuple}
+struct _JuliaCallback{F,OutSpecs<:Tuple,InSpecs<:Tuple,Backend}
     f::F
 end
 
-function (cb::_JuliaCallback{F,OutSpecs,InSpecs})(
-    inputs_ptr::Ptr{Ptr{Cvoid}},
-    outputs_ptr::Ptr{Ptr{Cvoid}},
-    backend::Int32,
-    stream::Ptr{Cvoid},
-)::Bool where {F,OutSpecs<:Tuple,InSpecs<:Tuple}
+# `stream` is XLA's `cudaStream_t` on CUDA and its `hipStream_t` on ROCm. The host backend
+# does not pass one.
+function (cb::_JuliaCallback{F,OutSpecs,InSpecs,Backend})(
+    inputs_ptr::Ptr{Ptr{Cvoid}}, outputs_ptr::Ptr{Ptr{Cvoid}}, stream::Ptr{Cvoid}=C_NULL
+)::Bool where {F,OutSpecs<:Tuple,InSpecs<:Tuple,Backend}
+    backend = Val(Backend)
     try
         # Wrapping must happen inside the stream fork: scalar inputs are read
         # eagerly from the device and need to be ordered after XLA's stream.
-        if backend == 2
+        if Backend === :cuda
             function call_julia_callback()
                 output_arrays = _wrap_buffers(outputs_ptr, OutSpecs, backend)
                 input_arrays = _wrap_buffers(inputs_ptr, InSpecs, backend)
@@ -4713,30 +4713,70 @@ function (cb::_JuliaCallback{F,OutSpecs,InSpecs})(
     end
 end
 
-# Keep `@cfunction` in a `@noinline` method parameterized on the concrete
+# Keep `@cfunction` in `@noinline` methods parameterized on the concrete
 # callable type `CB` so that when `CB` is a singleton (non-capturing `f`),
 # Julia compiles a direct C entry point without an LLVM closure trampoline
 # (unsupported on AArch64, ARM, and PPC64).
-@noinline function _compile_callback_cfunction(cb::CB) where {CB}
+@noinline function _compile_callback_cfunction(
+    cb::_JuliaCallback{F,OutSpecs,InSpecs,:cpu}
+) where {F,OutSpecs<:Tuple,InSpecs<:Tuple}
     return @cfunction($cb, Bool, (
         Ptr{Ptr{Cvoid}},  # inputs
         Ptr{Ptr{Cvoid}},  # outputs
-        Int32,            # backend
-        Ptr{Cvoid},       # stream (XLA's cudaStream_t for CUDA, null for Host)
     ))
 end
 
-function _make_c_callback(f::F, output_specs::Tuple, input_specs::Tuple) where {F}
+@noinline function _compile_callback_cfunction(cb::CB) where {CB<:_JuliaCallback}
+    return @cfunction($cb, Bool, (
+        Ptr{Ptr{Cvoid}},  # inputs
+        Ptr{Ptr{Cvoid}},  # outputs
+        Ptr{Cvoid},       # stream
+    ))
+end
+
+# The callable and buffer specs of a traced `@reactant_julia_callback`. It is mutable so
+# that the op can carry its address, and `_CALLBACK_REGISTRY` keeps it alive until the
+# `lower-julia-callback` pass has the `@cfunction` of the backend compiled.
+mutable struct _CallbackSpec{F,OutSpecs<:Tuple,InSpecs<:Tuple}
+    const f::F
+end
+
+function _CallbackSpec(f::F, output_specs::Tuple, input_specs::Tuple) where {F}
     out_specs = _encode_callback_specs(output_specs)
     in_specs = _encode_callback_specs(input_specs)
-    trampoline = _JuliaCallback{F,out_specs,in_specs}(f)
+    return _CallbackSpec{F,out_specs,in_specs}(f)
+end
+
+function _make_c_callback(
+    spec::_CallbackSpec{F,OutSpecs,InSpecs}, ::Val{B}
+) where {F,OutSpecs<:Tuple,InSpecs<:Tuple,B}
+    trampoline = _JuliaCallback{F,OutSpecs,InSpecs,B}(spec.f)
     cfunc = _compile_callback_cfunction(trampoline)
 
     # Extract raw pointer from Base.CFunction
     ptr = Base.unsafe_convert(Ptr{Cvoid}, cfunc)
     # Store the CFunction (and callback) in the registry to prevent GC
-    _register_callback!(ptr, (f, trampoline, cfunc))
+    _register_callback!(ptr, (spec.f, trampoline, cfunc))
     return ptr
+end
+
+# Called by the `lower-julia-callback` pass with the spec that a `@reactant_julia_callback`
+# carries. Returns the address of its `@cfunction` for `backend`, or 0 if compiling it
+# failed: an exception must not unwind through the pass.
+function _compile_julia_callback(spec, backend::Cstring)::Int64
+    try
+        callback_ptr = _make_c_callback(spec, Val(Symbol(unsafe_string(backend))))
+        return UInt(callback_ptr) % Int64
+    catch e
+        @error "Failed to compile julia_callback" exception = (e, catch_backtrace())
+        return 0
+    end
+end
+
+# The pass that rewrites each `@reactant_julia_callback` into the callback of `backend`.
+function lower_julia_callback_pass(backend::AbstractString)
+    compile_fn = @cfunction(_compile_julia_callback, Int64, (Any, Cstring))
+    return "lower-julia-callback{backend=$backend compile_fn=$(UInt(compile_fn))}"
 end
 
 function _col_major_layout(ndims::Integer)
@@ -4830,9 +4870,11 @@ function julia_callback(
     output_specs = Tuple((unwrapped_eltype(T), Tuple(shape)) for (T, shape) in result_specs)
     input_specs = Tuple((unwrapped_eltype(typeof(arg)), Tuple(size(arg))) for arg in args)
 
-    # Get the C function pointer for the callback
-    callback_ptr = _make_c_callback(f, output_specs, input_specs)
-    callback_ptr_int = Int64(UInt(callback_ptr))
+    # The backend is not known while tracing: the `lower-julia-callback` pass rewrites this
+    # op to the callback of the backend, and compiles its `@cfunction` from the spec.
+    spec = _CallbackSpec(f, output_specs, input_specs)
+    spec_ptr = pointer_from_objref(spec)
+    _register_callback!(spec_ptr, spec)
 
     # Build MLIR input values
     input_values = MLIR.IR.Value[Reactant.TracedUtils.get_mlir_data(arg) for arg in args]
@@ -4844,8 +4886,7 @@ function julia_callback(
         push!(result_types, MLIR.IR.TensorType(shape_vec, MLIR.IR.Type(T)))
     end
 
-    # Build backend_config as a dictionary with the callback pointer
-    backend_config = Dict("callback_ptr" => MLIR.IR.Attribute(callback_ptr_int))
+    backend_config = Dict("callback_ptr" => MLIR.IR.Attribute(UInt(spec_ptr) % Int64))
 
     # Emit the custom call op
     op = stablehlo.custom_call(
