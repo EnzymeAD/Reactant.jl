@@ -495,6 +495,18 @@ function NNlib.upsample_linear_kernel!(
     return y
 end
 
+if isdefined(NNlib, :_weight_type)
+    NNlib._weight_type(::Type{TracedRNumber{T}}) where {T} = NNlib._weight_type(T)
+end
+
+if isdefined(NNlib, :_resample)
+    function NNlib._resample(
+        x::AnyTracedRArray{T,N}, d::Int, index, len, weight
+    ) where {T,N}
+        return resample(x, d, index, len, weight)
+    end
+end
+
 # Scatter
 function NNlib.scatter(
     op::OP, src::AnyTracedRArray{T}, idx::AbstractArray; init=nothing, dstsize=nothing

@@ -129,3 +129,153 @@ end
     w0lambda = one(T) .- w1lambda
     return iw0 .+ 1, iw1, w0lambda, w1lambda
 end
+
+# Below `RESAMPLE_DENSE_THRESHOLD` elements in the `m × n` weight matrix, lowering
+# `NNlib._resample` to a single `dot_general` avoids `stablehlo.scatter` in reverse-mode AD
+# and runs on matrix units. Above the threshold, sparse `stablehlo.gather` keeps constants
+# and FLOPs linear in the number of taps instead of `O(m * n)`.
+const RESAMPLE_DENSE_THRESHOLD = 65_536
+const RESAMPLE_PERTAP_MAX_TAPS = 8
+
+function _resample_dense(
+    xm::TracedRArray{T,N}, d::Int, index, len, weight, ::Type{accT}
+) where {T,N,accT}
+    m = length(len)
+    Wmat = zeros(eltype(weight), m, size(xm, d))
+    @inbounds for i in 1:m, t in 1:len[i]
+        Wmat[i, index[t, i]] += weight[t, i]
+    end
+    if accT !== T
+        xm = @opcall convert(TracedRArray{accT,N}, xm)
+    end
+    W_traced = Reactant.promote_to(TracedRArray{accT,2}, Wmat)
+    res = @opcall dot_general(
+        xm,
+        W_traced;
+        contracting_dimensions=(Int64[d], Int64[2]),
+        precision_config=Reactant.PrecisionConfig.HIGHEST,
+        algorithm=nothing,
+    )
+    if d != N
+        res = @opcall transpose(res, Int64[1:(d - 1)..., N, d:(N - 1)...])
+    end
+    return res
+end
+
+function _sanitize_resample_weights(index, len, weight, K::Int, n::Int)
+    m = length(len)
+    idxT = n <= typemax(Int32) ? Int32 : Int64
+    idx = Matrix{idxT}(undef, K, m)
+    w = zeros(eltype(weight), K, m)
+    @inbounds for i in 1:m
+        li = len[i]
+        fallback = li > 0 ? index[1, i] : 1
+        for t in 1:K
+            if t <= li
+                idx[t, i] = index[t, i]
+                w[t, i] = weight[t, i]
+            else
+                idx[t, i] = fallback
+            end
+        end
+    end
+    return idx, w
+end
+
+function _resample_gather_pertap(
+    xm::TracedRArray{T,N}, d::Int, idx::Matrix{idxT}, w::Matrix, ::Type{accT}
+) where {T,N,idxT,accT}
+    sz = size(xm)
+    K, m = size(idx)
+    out_sz_vec = Int64[i == d ? m : sz[i] for i in 1:N]
+    offset_dims = Int64[1:(d - 1)..., (d + 1):N...]
+    slice_sizes = Int64[i == d ? 1 : sz[i] for i in 1:N]
+
+    acc = nothing
+    for t in 1:K
+        g = @opcall gather(
+            xm,
+            Reactant.promote_to(TracedRArray{idxT,1}, idx[t, :]);
+            offset_dims,
+            collapsed_slice_dims=Int64[d],
+            operand_batching_dims=Int64[],
+            start_indices_batching_dims=Int64[],
+            start_index_map=Int64[d],
+            index_vector_dim=Int64(2),
+            slice_sizes,
+        )
+        if accT !== T
+            g = @opcall convert(TracedRArray{accT,N}, g)
+        end
+        wt = @opcall broadcast_in_dim(
+            Reactant.promote_to(TracedRArray{accT,1}, w[t, :]), Int64[d], out_sz_vec
+        )
+        term = @opcall multiply(g, wt)
+        acc = acc === nothing ? term : @opcall add(acc, term)
+    end
+    return acc
+end
+
+function _resample_gather_2d(
+    xm::TracedRArray{T,N}, d::Int, idx::Matrix{idxT}, w::Matrix, ::Type{accT}
+) where {T,N,idxT,accT}
+    sz = size(xm)
+    offset_dims = Int64[1:(d - 1)..., (d + 2):(N + 1)...]
+    slice_sizes = Int64[i == d ? 1 : sz[i] for i in 1:N]
+    gathered = @opcall gather(
+        xm,
+        Reactant.promote_to(TracedRArray{idxT,2}, idx);
+        offset_dims,
+        collapsed_slice_dims=Int64[d],
+        operand_batching_dims=Int64[],
+        start_indices_batching_dims=Int64[],
+        start_index_map=Int64[d],
+        index_vector_dim=Int64(3),
+        slice_sizes,
+    )
+    if accT !== T
+        gathered = @opcall convert(TracedRArray{accT,N + 1}, gathered)
+    end
+    w_traced = Reactant.promote_to(TracedRArray{accT,2}, w)
+    w_bcast = @opcall broadcast_in_dim(
+        w_traced, Int64[d, d + 1], collect(Int64, size(gathered))
+    )
+    prod_arr = @opcall multiply(gathered, w_bcast)
+    return @opcall reduce(prod_arr, @opcall(constant(zero(accT))), Int64[d], +)
+end
+
+function resample(x::AnyTracedRArray{T,N}, d::Int, index, len, weight) where {T,N}
+    sz = size(x)
+    m = length(len)
+    out_sz = ntuple(i -> i == d ? m : sz[i], N)
+    K = maximum(len; init=0)
+    if any(iszero, out_sz) || K == 0
+        return @opcall fill(zero(T), out_sz)
+    end
+
+    accT = promote_type(T, eltype(weight))
+    xm = materialize_traced_array(x)
+    use_dense = Int64(m) * Int64(sz[d]) <= RESAMPLE_DENSE_THRESHOLD
+
+    res = if use_dense
+        _resample_dense(xm, d, index, len, weight, accT)
+    else
+        idx, w = _sanitize_resample_weights(index, len, weight, K, sz[d])
+        if K <= RESAMPLE_PERTAP_MAX_TAPS
+            _resample_gather_pertap(xm, d, idx, w, accT)
+        else
+            _resample_gather_2d(xm, d, idx, w, accT)
+        end
+    end
+
+    if !use_dense && any(iszero, len)
+        nonzero = Reactant.promote_to(TracedRArray{Bool,1}, len .> 0)
+        nonzero_bcast = @opcall broadcast_in_dim(nonzero, Int64[d], collect(Int64, out_sz))
+        res = @opcall select(nonzero_bcast, res, @opcall(fill(zero(accT), out_sz)))
+    end
+
+    if accT !== T
+        res = @opcall convert(TracedRArray{T,N}, res)
+    end
+    return res
+end
