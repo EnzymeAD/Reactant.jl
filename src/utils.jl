@@ -72,8 +72,8 @@ function Core.Compiler.optimize(
         )
         Core.Compiler.ipo_dataflow_analysis!(interp, ir, caller)
     elseif VERSION < v"1.13.0-rc1"
-        Core.Compiler.@timeit "optimizer" ir = Core.Compiler.run_passes_ipo_safe(
-            opt.src, opt
+        Core.Compiler.@timeit "optimizer" ir = auto_cf_optimize(
+            interp, opt
         )
         Core.Compiler.ipo_dataflow_analysis!(interp, opt, ir, caller)
     else
@@ -277,7 +277,7 @@ will need a `@reactant_overlay` method.
 
 !!! warning
     The macro call should be inside the `__init__` function. If you want to
-    mark it for precompilation, you must add the macro call in the global scope 
+    mark it for precompilation, you must add the macro call in the global scope
     too.
 
 See also: [`@skip_rewrite_type`](@ref)
@@ -326,7 +326,7 @@ abstract type, you should use then the `Type{<:MyStruct}` syntax.
 
 !!! warning
     The macro call should be inside the `__init__` function. If you want to
-    mark it for precompilation, you must add the macro call in the global scope 
+    mark it for precompilation, you must add the macro call in the global scope
     too.
 """
 macro skip_rewrite_type(typ)
@@ -340,6 +340,10 @@ macro skip_rewrite_type(typ)
             $(Reactant.__skip_rewrite_type_constructor_list), $(esc(typ))
         )
     end
+end
+
+@static if VERSION ≥ v"1.12-" && v"1.13.0-rc1" ≥ VERSION
+    include("auto_cf/AutoCF.jl")
 end
 
 const no_rewrite_ancestor_modules = Module[MLIR, XLA, ProtoUtils, Proto, Enzyme.Compiler]

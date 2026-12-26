@@ -59,6 +59,16 @@ if VERSION ≥ v"1.12-"
     delete!(testsuite, "integration/zygote")
 end
 
+@error testsuite
+auto_cf_enabled = VERSION ≥ v"1.12-" && v"1.13.0-rc1" ≥ VERSION
+filter!(((k, _),) ->
+    begin
+        if auto_cf_enabled && startswith(k, "auto_cf/auto_cf")
+            return true
+        end
+        !startswith(k, "auto_cf")
+    end, testsuite)
+
 # This is run in a special way
 delete!(testsuite, "integration/mpi")
 

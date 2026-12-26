@@ -1,0 +1,11 @@
+
+const AUTO_CF_LOG = Ref(false)
+
+include("code_info_normalization.jl")
+include("code_ir_utils.jl")
+include("structure_detection.jl")
+include("traced_utils.jl")
+include("type_inference.jl")
+include("optimizer.jl")
+
+#TODO: Set{Int} -> BitSet
