@@ -26,7 +26,6 @@ else
 end
 
 using GPUCompiler: GPUCompiler
-using GPUArraysCore: @allowscalar
 using KernelAbstractions: KernelAbstractions
 using LLVM: LLVM
 
@@ -2229,11 +2228,6 @@ end
 
 @inline function Reactant.Ops.__construct_cuda_julia_buffer(::Type{T}, shape, ptr) where {T}
     return unsafe_wrap(CUDA.CuArray, reinterpret(CUDA.CuPtr{T}, UInt(ptr)), shape)
-end
-@inline function Reactant.Ops.__construct_cuda_julia_buffer(
-    ::Type{T}, ::Tuple{}, ptr
-) where {T}
-    return @allowscalar Reactant.Ops.__construct_cuda_julia_buffer(T, (1,), ptr)[1]
 end
 
 const CUDA_SUPPORTS_BORROWED_STREAMS = hasmethod(

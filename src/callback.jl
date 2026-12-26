@@ -11,9 +11,6 @@ end
 @inline function _construct_host_julia_buffer(::Type{T}, shape, ptr) where {T}
     return unsafe_wrap(Array, Ptr{T}(ptr), shape)
 end
-@inline function _construct_host_julia_buffer(::Type{T}, ::Tuple{}, ptr) where {T}
-    return _construct_host_julia_buffer(T, (1,), ptr)[1] # convert to number
-end
 
 # Defined in CUDAExt.jl
 function __construct_cuda_julia_buffer end
@@ -73,6 +70,10 @@ end
     end
 end
 
+# Scalar inputs are passed as numbers. Outputs stay arrays, so that the callback can write to them.
+@inline _scalar_to_number(x::AbstractArray{<:Any,0}) = @allowscalar x[]
+@inline _scalar_to_number(x::AbstractArray) = x
+
 # Sizeless callables (singleton types such as top-level functions, non-capturing
 # closures, zero-field immutable structs, closures over singletons, and `Type`
 # callables) need no runtime `callback_data` pointer.
@@ -106,9 +107,9 @@ struct _JuliaCallback{F,OutSpecs<:Tuple,InSpecs<:Tuple,Backend} end
 ) where {F,OutSpecs<:Tuple,InSpecs<:Tuple,Backend}
     backend = Val(Backend)
     output_arrays = _wrap_buffers(outputs_ptr, OutSpecs, backend)
-    input_arrays = _wrap_buffers(inputs_ptr, InSpecs, backend)
+    inputs = map(_scalar_to_number, _wrap_buffers(inputs_ptr, InSpecs, backend))
     f = box === nothing ? _sizeless_callable(F) : box[]
-    return f(output_arrays..., input_arrays...)
+    return f(output_arrays..., inputs...)
 end
 
 @inline function _invoke_julia_callback(
@@ -275,6 +276,8 @@ execution time.
   - `f`: A Julia function with signature `f(output_arrays..., input_arrays...)`.
     The function receives N output arrays followed by M input arrays as positional
     arguments.
+    Scalar inputs are passed as numbers. Scalar outputs are zero-dimensional arrays, so
+    write to them with `out .= value`.
 
   - `result_specs`: A tuple of `(ElementType, shape)` pairs describing each output.
     - `ElementType` is a Julia type (e.g., `Float32`, `Int64`).

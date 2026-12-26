@@ -112,6 +112,32 @@ if RunningOnCPU || RunningOnCUDA
         @test Array(b) ≈ Float32[4.0, 5.0, 6.0]
     end
 
+    @testset "scalar outputs" begin
+        function my_scale_and_sum!(out, total, n, x, alpha::Number)
+            out .= alpha .* x
+            total .= sum(x)
+            n .= length(x)
+            return nothing
+        end
+
+        function traced_scale_and_sum(x, alpha)
+            return Reactant.Ops.julia_callback(
+                my_scale_and_sum!,
+                ((Float32, size(x)), (Float32, ()), (Int64, ())),
+                x,
+                alpha,
+            )
+        end
+
+        x = Float32[1.0, 2.0, 3.0, 4.0]
+        out, total, n = @jit traced_scale_and_sum(
+            Reactant.to_rarray(x), Reactant.to_rarray(3.0f0; track_numbers=true)
+        )
+        @test Array(out) ≈ 3 .* x
+        @test Float32(total) ≈ 10
+        @test Int64(n) == 4
+    end
+
     @testset "2D matrix transpose" begin
         function my_transpose!(out, x)
             @allowscalar for i in 1:2, j in 1:3
