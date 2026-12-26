@@ -660,7 +660,7 @@ end
             push!(LLVM.function_attributes(f_preattr), LLVM.EnumAttribute("memory", 1))
         end
 
-        ReactantCUDAExt.mark_libdevice_attributes!(mod)
+        marked = ReactantCUDAExt.mark_libdevice_attributes!(mod)
 
         function has_enum(fn, name, val=nothing)
             any(collect(LLVM.function_attributes(fn))) do attr
@@ -695,6 +695,19 @@ end
         @test !has_enum(f_unknown_void, "nounwind")
         @test !ReactantCUDAExt.has_memory_attr(f_other)
         @test !has_enum(f_other, "nounwind")
+
+        # The annotations are removed again after GPUCompiler's pipeline, so that they do
+        # not reach the MLIR module (see `unmark_libdevice_attributes!`). Attributes that
+        # were present before marking are kept.
+        marked_fns = (f_fabsf, f_sincosf, f_sincos_i64, f_nanf, f_nan_i64)
+        @test Set(marked) == Set(LLVM.name.(marked_fns))
+        ReactantCUDAExt.unmark_libdevice_attributes!(mod, marked)
+        for fn in marked_fns
+            @test !ReactantCUDAExt.has_memory_attr(fn)
+            @test !has_enum(fn, "nounwind")
+            @test !has_enum(fn, "willreturn")
+        end
+        @test ReactantCUDAExt.has_memory_attr(f_preattr)
         LLVM.dispose(mod)
     end
 
@@ -708,10 +721,13 @@ end
         l -> occursin("llvm.func", l) && occursin("@__nv_sin(", l), split(ir, "\n")
     )
     @test length(sin_decls) == 1
-    @test occursin("other = none, argMem = none, inaccessibleMem = none", sin_decls[1])
-    @test occursin("no_unwind", sin_decls[1])
-    @test occursin("will_return", sin_decls[1])
+    # GPUCompiler's pipeline used the annotations (the redundant load is gone), but they do
+    # not leak into the MLIR module, where they make LLVM's Attributor (run by
+    # `sroa-wrappers`) take practically forever on large kernels.
     @test count(r"llvm\.load .*!llvm\.ptr<1>", ir) == 2
+    @test !occursin("memory_effects", sin_decls[1])
+    @test !occursin("no_unwind", sin_decls[1])
+    @test !occursin("will_return", sin_decls[1])
 
     @jit libdevice_load_cse!(x, y)
     @test Array(x) ≈ 2 .* ox .+ sin.(oy)
@@ -724,21 +740,16 @@ end
         l -> occursin("llvm.func", l) && occursin("@__nv_sincos(", l), split(ir_sc, "\n")
     )
     @test length(sincos_decls) == 1
-    @test occursin("no_unwind", sincos_decls[1])
-    @test occursin("will_return", sincos_decls[1])
+    @test !occursin("memory_effects", sincos_decls[1])
+    @test !occursin("no_unwind", sincos_decls[1])
+    @test !occursin("will_return", sincos_decls[1])
     if occursin(r"@__nv_sincos\([^)]*!llvm\.ptr", sincos_decls[1])
         # Julia 1.12+ lowers Ptr{T} in `ccall(..., llvmcall)` to `!llvm.ptr`, so
-        # `mark_libdevice_attributes!` marks `@__nv_sincos` as `memory(argmem: write)`.
-        @test occursin(
-            "other = none, argMem = write, inaccessibleMem = none", sincos_decls[1]
-        )
+        # `mark_libdevice_attributes!` marks `@__nv_sincos` as `memory(argmem: write)`
+        # for GPUCompiler's pipeline: check that the out-pointer writes survive it.
         @jit libdevice_sincos_load_cse!(out_s, out_c, x2, y)
         @test Array(out_s) ≈ ox .+ sin.(oy)
         @test Array(out_c) ≈ ox .+ cos.(oy)
-    else
-        # Earlier Julia lowers Ptr{T} in `ccall(..., llvmcall)` to `i64`, where
-        # `memory(...)` must not be attached.
-        @test !occursin("memory_effects", sincos_decls[1])
     end
 
     # On TPU/Neuron/Trainium, top-level `:llvm` ops must only be stripped after kernel/JIT

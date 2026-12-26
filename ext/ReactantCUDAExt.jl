@@ -897,7 +897,13 @@ end
 # declarations as having arbitrary memory effects and refuses to CSE/hoist loads across
 # them during GPUCompiler's optimization pipeline. Annotate declarations with their
 # libdevice memory effects so LLVM can optimize across them.
+#
+# Returns the names of the declarations that were annotated, so that
+# `unmark_libdevice_attributes!` can remove the annotations again once GPUCompiler's
+# pipeline has run. Names rather than `LLVM.Function`s: the pipeline deletes unused
+# declarations.
 function mark_libdevice_attributes!(mod::LLVM.Module)
+    marked = String[]
     # LLVM >= 16 encodes MemoryEffects as 2 bits per IRMemLocation with ArgMem at bits 0..1
     # (NoModRef = 0, Ref = 1, Mod = 2) and all other locations 0 (NoModRef).
     legacy_mem = LLVM.version().major <= 15
@@ -941,6 +947,34 @@ function mark_libdevice_attributes!(mod::LLVM.Module)
         end
         push!(attrs, LLVM.EnumAttribute("nounwind"))
         push!(attrs, LLVM.EnumAttribute("willreturn"))
+        push!(marked, fname)
+    end
+    return marked
+end
+
+# Remove the attributes added by `mark_libdevice_attributes!`.
+#
+# The annotations are meant for GPUCompiler's LLVM pipeline only, which optimizes each
+# kernel on its own. They must not reach the MLIR module: there, `sroa-wrappers` runs LLVM's
+# whole-module `AttributorPass` over all linked kernels, and on large kernels with many math
+# calls (e.g. Breeze's P3 microphysics) `nounwind` on the `@__nv_*` declarations keeps the
+# Attributor from finishing within an hour, where it otherwise takes a second. The calls are
+# raised by `libdevice-funcs-raise` right after `sroa-wrappers`, so the declarations'
+# attributes are not needed downstream. Call-site attributes that the pipeline derived from
+# the annotations are kept.
+function unmark_libdevice_attributes!(mod::LLVM.Module, marked::Vector{String})
+    mem_attrs = if LLVM.version().major <= 15
+        ("readnone", "readonly", "writeonly", "argmemonly")
+    else
+        ("memory",)
+    end
+    fns = LLVM.functions(mod)
+    for fname in marked
+        haskey(fns, fname) || continue
+        attrs = LLVM.function_attributes(fns[fname])
+        for kind in (mem_attrs..., "nounwind", "willreturn")
+            delete!(attrs, LLVM.EnumAttribute(kind))
+        end
     end
     return nothing
 end
@@ -985,7 +1019,7 @@ function compile(job)
             if Reactant.Compiler.DUMP_LLVMIR[]
                 println("cuda.jl immediate IR\n", string(mod))
             end
-            mark_libdevice_attributes!(mod)
+            marked_libdevice = mark_libdevice_attributes!(mod)
             opt_level = 2
             # Raised kernels are converted to MLIR rather than PTX: optimize them without the
             # NVPTX target machine, whose unrolling/cost heuristics would otherwise make the
@@ -1024,6 +1058,7 @@ function compile(job)
                     println("cuda.jl post vendor IR\n", string(mod))
                 end
                 LLVM.run!(GPUCompiler.DeadArgumentEliminationPass(), mod, tm)
+                unmark_libdevice_attributes!(mod, marked_libdevice)
             finally
                 if isdefined(GPUCompiler, :current_job)
                     GPUCompiler.current_job = prev_job
