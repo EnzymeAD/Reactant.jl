@@ -149,6 +149,31 @@ const RunningOnTPU = Reactant.XLA.platform_name(Reactant.XLA.default_backend()) 
         @test z1 == hcat(a, _b')
         @test z1 isa ConcreteRArray{typeof_a,2}
     end
+
+    @testset "reduce(vcat/hcat) and large stack (#4085)" begin
+        red_vcat(x) = reduce(vcat, [x[i:i] for i in 1:length(x)])
+        red_hcat(x) = reduce(hcat, [x[i:i] for i in 1:length(x)])
+        stack_slices(x) = stack([x[i:i] for i in 1:length(x)])
+
+        for n in (64, 128)
+            v = collect(Float32, 1:n)
+            v_ra = Reactant.to_rarray(v)
+            @test Array(@jit(red_vcat(v_ra))) == v
+            @test Array(@jit(red_hcat(v_ra))) == reshape(v, 1, n)
+            @test Array(@jit(stack_slices(v_ra))) == reshape(v, 1, n)
+        end
+
+        m1 = Reactant.to_rarray(ones(Float32, 2, 3))
+        m2 = Reactant.to_rarray(ones(Float32, 2, 4))
+        @test_throws DimensionMismatch @jit(cat(m1, m2; dims=1))
+        @test_throws DimensionMismatch @jit(vcat(m1, m2))
+
+        c_f32 = Float32[1, 2]
+        c_f64 = Float64[3, 4]
+        c_f32_ra, c_f64_ra = Reactant.to_rarray(c_f32), Reactant.to_rarray(c_f64)
+        @test Array(@jit(cat(c_f32_ra, c_f64_ra; dims=1))) == cat(c_f32, c_f64; dims=1)
+        @test eltype(@jit(cat(c_f32_ra, c_f64_ra; dims=1))) === Float64
+    end
 end
 
 @testset "repeat" begin

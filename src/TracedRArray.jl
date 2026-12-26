@@ -4,7 +4,7 @@ using Base: Broadcast
 using Base.Broadcast: Broadcasted, AbstractArrayStyle, instantiate
 
 using ..Reactant: Reactant, TracedRArray, TracedRNumber, AnyTracedRArray, AnyTracedRVector
-using ..Reactant: MLIR, unwrapped_eltype
+using ..Reactant: unwrapped_eltype
 using ..Ops: @opcall
 using ..TracedUtils:
     TracedUtils, get_mlir_data, set_mlir_data!, get_paths, materialize_traced_array
@@ -502,13 +502,13 @@ dispatch_val(::Val{D}) where {D} = D
 @inline function Base._typed_vcat(
     ::Type{T}, X::Base.AbstractVecOrTuple{<:TracedRArray}
 ) where {T}
-    return Base._cat_t(Val(1), T, X...)
+    return _cat_arrays(Val(1), T, X)
 end
 
 @inline function Base._typed_hcat(
     ::Type{T}, X::Base.AbstractVecOrTuple{<:TracedRArray}
 ) where {T}
-    return Base._cat_t(Val(2), T, X...)
+    return _cat_arrays(Val(2), T, X)
 end
 
 # `Base.typed_hvcat` is overloaded for `AbstractVecOrMat` using `setindex!` that breaks Reactant
@@ -561,7 +561,7 @@ function _typed_hvncat_internal(
         for (i, col) in
             zip(eachindex(Bs), eachslice(As; dims=Tuple(2:ndims(As)), drop=true))
             # TODO: row_first affects the flattening?
-            Bs[i] = Base._cat_t(d, T, col...)
+            Bs[i] = _cat_arrays(d, T, col)
         end
 
         As = Bs
@@ -576,33 +576,75 @@ function maybe_expand_dims(x::AbstractArray{T,N}, dims) where {T,N}
     return reshape(x, ntuple(i -> i ≤ N ? size(x, i) : 1, dims))
 end
 
-function Base._cat_t(dims, ::Type{T}, X::TracedRArray...) where {T}
+@inline function _cat_eltype_ndims(
+    dims::Int,
+    ::Type{T},
+    ::Union{
+        AbstractVector{TracedRArray{S,M}},Tuple{TracedRArray{S,M},Vararg{TracedRArray{S,M}}}
+    },
+) where {T,S,M}
+    RT = T === Union{} ? S : promote_type(unwrapped_eltype(T), S)
+    return RT, max(dims, M)
+end
+function _cat_eltype_ndims(dims::Int, ::Type{T}, X) where {T}
+    max_ndims = dims
+    RT = T === Union{} ? Union{} : unwrapped_eltype(T)
+    for x in X
+        max_ndims = max(max_ndims, ndims(x))
+        xT = unwrapped_eltype(x)
+        RT = RT === Union{} ? xT : promote_type(RT, xT)
+    end
+    return RT, max_ndims
+end
+
+function _cat_arrays(dims, ::Type{T}, X) where {T}
     dims = dispatch_val(dims)
     @assert dims isa Integer "Support for non-integer dimensions is not implemented yet."
+    dims = Int(dims)
+    @assert dims >= 1
 
-    # MLIR expects the dimension `dims` to be ≤ the rank of the input tensors
-    X = maybe_expand_dims.(X, (dims,))
+    if isempty(X)
+        RT = unwrapped_eltype(T)
+        return similar(TracedRArray{RT}, ntuple(Returns(0), dims))
+    end
 
-    catdims = Base.dims2cat(dims)
-    shape = Base.cat_size_shape(catdims, X...)
-    RT = unwrapped_eltype(Base.promote_eltype(T, X...))
+    RT, max_ndims = _cat_eltype_ndims(dims, T, X)
 
-    # convert to the target eltype
-    X = map(Base.Fix1(Reactant.promote_to, TracedRArray{RT,length(shape)}), X)
+    first_x = first(X)
+    for x in X
+        for d in 1:max_ndims
+            d == dims && continue
+            expected = size(first_x, d)
+            got = size(x, d)
+            if got != expected
+                throw(
+                    DimensionMismatch(
+                        LazyString(
+                            "mismatch in dimension ",
+                            d,
+                            " (expected ",
+                            expected,
+                            " got ",
+                            got,
+                            ")",
+                        ),
+                    ),
+                )
+            end
+        end
+    end
 
-    return TracedRArray{RT,length(shape)}(
-        (),
-        MLIR.IR.result(
-            # TODO: maybe we should do some conversion?
-            MLIR.Dialects.stablehlo.concatenate(
-                collect(get_mlir_data.(X));
-                result_0=MLIR.IR.TensorType(collect(Int, shape), MLIR.IR.Type(RT)),
-                dimension=dims - 1, # stablehlo expects this to be zero-indexed
-            ),
-            1,
-        ),
-        shape,
-    )
+    inputs = Vector{TracedRArray{RT,max_ndims}}(undef, length(X))
+    for (idx, x) in enumerate(X)
+        x_exp = maybe_expand_dims(x, max_ndims)
+        @inbounds inputs[idx] = Reactant.promote_to(TracedRArray{RT,max_ndims}, x_exp)
+    end
+
+    return @opcall concatenate(inputs, dims)
+end
+
+function Base._cat_t(dims, ::Type{T}, X::TracedRArray...) where {T}
+    return _cat_arrays(dims, T, X)
 end
 
 for (minT, maxT) in Iterators.product((Number, TracedRNumber), (Number, TracedRNumber))
@@ -696,6 +738,9 @@ function overloaded_stack(dims::Union{Integer,Colon}, xs)
             i -> i == dims ? 1 : (i < dims ? size(x, i) : size(x, i - 1)), ndims(x) + 1
         )
         push!(res, materialize_traced_array(internal_stack_reshape(x, new_shape)))
+    end
+    if !isempty(res) && all(Base.Fix2(isa, TracedRArray), res)
+        return _cat_arrays(dims, Union{}, res)
     end
     return cat(res...; dims)
 end

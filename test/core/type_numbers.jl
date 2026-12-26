@@ -88,6 +88,61 @@ end
     y_ca2 = @jit(ArrayInterface.aos_to_soa(x_ca))
     @test y_ca2 ≈ x_res
     @test y_ca2 isa ConcreteRArray
+
+    # Issue #4085: assembling Array{TracedRNumber} across lengths without splatted vcat
+    function cast_first_4085(x)
+        a = collect(1.0:length(x))
+        T = promote_type(Float32, eltype(x))
+        b = T.(cos.(a))
+        return copyto!(similar(x, T, size(a)), b)
+    end
+    for n in (64, 128, 256)
+        a = zeros(Float32, n)
+        x_ra = Reactant.to_rarray(a)
+        @test Array(@jit(cast_first_4085(x_ra))) == cast_first_4085(a)
+    end
+
+    # 0D, 1D (empty, #undef, large), 2D (empty, column-major), and reverse-mode AD
+    function aos_0d_assigned(x)
+        a = Array{eltype(x),0}(undef)
+        a[] = @allowscalar(x[1]) + 2.0
+        return Reactant.aos_to_soa(a)
+    end
+    function aos_0d_undef(x)
+        a = Array{eltype(x),0}(undef)
+        return Reactant.aos_to_soa(a)
+    end
+    function aos_1d_undef(x)
+        a = Vector{eltype(x)}(undef, 3)
+        a[2] = @allowscalar(x[1])
+        return Reactant.aos_to_soa(a)
+    end
+    function aos_empty(x, sz)
+        a = Array{eltype(x)}(undef, sz)
+        return Reactant.aos_to_soa(a)
+    end
+    function aos_2d(x)
+        m = [@allowscalar(x[i, j]) + 1.0 for i in 1:size(x, 1), j in 1:size(x, 2)]
+        return Reactant.aos_to_soa(m)
+    end
+
+    x2 = Reactant.to_rarray(Float64[3.0, 4.0])
+    @test Array(@jit(aos_0d_assigned(x2))) == fill(5.0)
+    @test Array(@jit(aos_0d_undef(x2))) == fill(0.0)
+    @test Array(@jit(aos_1d_undef(x2))) == [0.0, 3.0, 0.0]
+    @test size(@jit(aos_empty(x2, (0,)))) == (0,)
+    @test size(@jit(aos_empty(x2, (0, 3)))) == (0, 3)
+
+    m_jl = Float64[1 2 3; 4 5 6]
+    m_ra = Reactant.to_rarray(m_jl)
+    @test Array(@jit(aos_2d(m_ra))) == m_jl .+ 1.0
+
+    function aos_ad_loss(x)
+        v = [@allowscalar(x[i]) * Float64(i) for i in 1:length(x)]
+        return sum(Reactant.aos_to_soa(v))
+    end
+    g_ra = @jit Enzyme.gradient(Reverse, aos_ad_loss, Reactant.to_rarray(ones(Float64, 16)))
+    @test Array(only(g_ra)) ≈ collect(Float64, 1:16)
 end
 
 @testset "ifelse" begin
