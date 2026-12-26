@@ -25481,6 +25481,17 @@ Enum for propagation direction (reshape/transpose).
 end
 
 """
+    EnzymeXLAPrecision
+
+Precision level for formed stablehlo.dot\\_general / convolution ops. Matches stablehlo::Precision enum values (0 leaves precision\\_config omitted).
+"""
+@cenum EnzymeXLAPrecision::UInt32 begin
+    ENZYMEXLA_PRECISION_DEFAULT = 0x0000000000000000
+    ENZYMEXLA_PRECISION_HIGH = 0x0000000000000001
+    ENZYMEXLA_PRECISION_HIGHEST = 0x0000000000000002
+end
+
+"""
     EnzymeXLATransformPassesOptions
 
 Options that control which transform passes are generated.
@@ -25497,6 +25508,7 @@ struct EnzymeXLATransformPassesOptions
     sum_to_reducewindow::Bool
     sum_to_conv::Bool
     aggressive_sum_to_conv::Bool
+    convolution_precision::EnzymeXLAPrecision
     while_concat::Bool
     aggressive_propagation::Bool
     is_sharded::Bool
@@ -25515,6 +25527,7 @@ struct EnzymeXLATransformPassesOptions
     loop_unswitch_threshold::Int64
     enable_pad_optimization_passes::Bool
     enable_dot_formation_passes::Bool
+    dot_general_precision::EnzymeXLAPrecision
     max_reused_const_prop_size::Int64
     excluded_passes::Ptr{Cstring}
     num_excluded_passes::Csize_t
