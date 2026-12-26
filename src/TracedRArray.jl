@@ -1046,24 +1046,176 @@ function Base.mapslices(f::F, A::TracedRArray; dims) where {F}
     return @opcall batch(f, A, dims)
 end
 
+function _unwrap_scan_type(@nospecialize(T))
+    T === Union{} && return Union{}
+    T isa Union && return promote_type(_unwrap_scan_type(T.a), _unwrap_scan_type(T.b))
+    return unwrapped_eltype(T)
+end
+
+function _promote_scan_op(op, ::Type{T1}, ::Type{T2}) where {T1,T2}
+    R = Base.promote_op(op, T1, T2)
+    if R === Union{} && T1 <: Reactant.ReactantPrimitive && T2 <: Reactant.ReactantPrimitive
+        R = Base.promote_op(op, TracedRNumber{T1}, TracedRNumber{T2})
+    end
+    return _unwrap_scan_type(R)
+end
+
+function _accumulate_eltype_from_first(op, ::Type{R}, ::Type{T}) where {R,T}
+    K = _promote_scan_op(op, R, T)
+    K === Union{} && return R
+    RK = promote_type(R, K)
+    res = _promote_scan_op(op, RK, T)
+    return res === Union{} ? RK : res
+end
+
+function _accumulate_eltype(op, ::Type{T}) where {T}
+    R = _unwrap_scan_type(Base.promote_op(Base.reduce_first, typeof(op), T))
+    R = R === Union{} ? T : R
+    return _accumulate_eltype_from_first(op, R, T)
+end
+
+function _accumulate_eltype(op, ::Type{T}, init) where {T}
+    I = unwrapped_eltype(typeof(init))
+    R = _promote_scan_op(op, I, T)
+    R === Union{} && return promote_type(I, T)
+    return _accumulate_eltype_from_first(op, R, T)
+end
+
+const _ScanAddOps = Union{typeof(+),typeof(Base.add_sum),typeof(Base.FastMath.add_fast)}
+const _ScanMulOps = Union{typeof(*),typeof(Base.mul_prod),typeof(Base.FastMath.mul_fast)}
+const _ScanMinMaxOps = Union{
+    typeof(Base.min),
+    typeof(Base.FastMath.min_fast),
+    typeof(Base.max),
+    typeof(Base.FastMath.max_fast),
+}
+
+function _scan_identity(::Type{T}, op::_ScanAddOps) where {T<:Reactant.ReactantPrimitive}
+    if op === Base.add_sum
+        return __default_init(T, Base.add_sum)
+    elseif T === Bool
+        return Reactant.promote_to(TracedRNumber{Int}, 0)
+    elseif T <: Reactant.ReactantFloat8
+        return Reactant.promote_to(TracedRNumber{T}, zero(Float16))
+    end
+    return Reactant.promote_to(TracedRNumber{T}, zero(T))
+end
+
+function _scan_identity(::Type{T}, op::_ScanMulOps) where {T<:Reactant.ReactantPrimitive}
+    if op === Base.mul_prod
+        return __default_init(T, Base.mul_prod)
+    elseif T <: Reactant.ReactantFloat8
+        return Reactant.promote_to(TracedRNumber{T}, one(Float16))
+    end
+    return Reactant.promote_to(TracedRNumber{T}, one(T))
+end
+
+function _scan_identity(
+    ::Type{T}, op::_ScanMinMaxOps
+) where {T<:Union{Bool,Reactant.ReactantFloatInt}}
+    return __default_init(T, op)
+end
+
+function _scan_identity(::Type{T}, ::typeof(&)) where {T<:Union{Bool,Reactant.ReactantInt}}
+    return Reactant.promote_to(TracedRNumber{T}, ~zero(T))
+end
+
+function _scan_identity(
+    ::Type{T}, ::Union{typeof(|),typeof(xor)}
+) where {T<:Union{Bool,Reactant.ReactantInt}}
+    return Reactant.promote_to(TracedRNumber{T}, zero(T))
+end
+
+_scan_identity(::Type{T}, op::Reactant.CallWithReactant) where {T} = _scan_identity(T, op.f)
+_scan_identity(::Type, ::Any) = nothing
+
+function _scan_while_cond(
+    idx::TracedRNumber{I}, ::Any, ::Any, ::Any, ::Any, ::Val, limit::I, ::Any
+) where {I<:Integer}
+    return idx < limit
+end
+
+function _scan_while_body(
+    idx::TracedRNumber{I},
+    carry::TracedRArray{T_out,N},
+    res::TracedRArray{T_out,N},
+    input::TracedRArray{T_in,N},
+    op::F,
+    ::Val{dims},
+    ::I,
+    slice_shape::Vector{Int64},
+) where {I<:Integer,T_out,T_in,N,F,dims}
+    slice_idx = idx + I(2)
+    start_indices = Any[i == dims ? slice_idx : one(I) for i in 1:N]
+    x_i = @opcall dynamic_slice(input, start_indices, slice_shape)
+    new_carry = materialize_traced_array(op.(carry, x_i))
+    if unwrapped_eltype(new_carry) != T_out
+        new_carry = TracedUtils.elem_apply(T_out, new_carry)
+    end
+    new_res = @opcall dynamic_update_slice(res, new_carry, start_indices)
+    set_mlir_data!(idx, get_mlir_data(idx + one(I)))
+    set_mlir_data!(carry, get_mlir_data(new_carry))
+    set_mlir_data!(res, get_mlir_data(new_res))
+    return nothing
+end
+
+function _scan_while!(
+    op, output::AnyTracedRArray{T_out,N}, input::TracedRArray{T_in,N}, dims::Int, init
+) where {T_out,T_in,N}
+    L = size(input, dims)
+    slice_shape = Int64[i == dims ? 1 : size(input, i) for i in 1:N]
+    x1 = @opcall slice(input, ones(Int64, N), slice_shape)
+
+    carry0 = if init isa Base._InitialValue
+        x1
+    else
+        init_val = something(init)
+        init_traced = Reactant.promote_to(
+            TracedRNumber{unwrapped_eltype(init_val)}, init_val
+        )
+        materialize_traced_array(op.(init_traced, x1))
+    end
+    if unwrapped_eltype(carry0) != T_out
+        carry0 = TracedUtils.elem_apply(T_out, carry0)
+    end
+
+    if L == 1
+        copyto!(output, carry0)
+        return output
+    end
+
+    res = similar(input, TracedRNumber{T_out})
+    res = @opcall dynamic_update_slice(res, carry0, ones(Int64, N))
+    carry = copy(carry0)
+
+    idx_T = L <= typemax(Int32) ? Int32 : Int64
+    idx = Reactant.promote_to(TracedRNumber{idx_T}, zero(idx_T))
+
+    ReactantCore.traced_while(
+        _scan_while_cond,
+        _scan_while_body,
+        (idx, carry, res, input, op, Val(dims), idx_T(L - 1), slice_shape);
+        track_numbers=Union{},
+    )
+
+    copyto!(output, res)
+    return output
+end
+
 # accumulate interface
 ## Taken from https://github.com/JuliaGPU/CUDA.jl/blob/a4a7af45f54f0e57f5912bb52db48e2d27cf7b4f/src/accumulate.jl#L201
 function Base.accumulate(
     op, A::AnyTracedRArray; dims::Union{Integer,Nothing}=nothing, kwargs...
 )
     if dims === nothing && ndims(A) != 1
-        return reshape(accumulate(op, A[:]), size(A)...)
+        return reshape(accumulate(op, vec(A); kwargs...), size(A))
     end
 
     nt = values(kwargs)
-    # Base.promote_op was having issues
     if isempty(kwargs)
-        zA = zero(unwrapped_eltype(A))
-        out = similar(A, TracedRNumber{unwrapped_eltype(op(zA, zA))})
+        T_out = _accumulate_eltype(op, unwrapped_eltype(A))
     elseif keys(nt) === (:init,)
-        zA = zero(unwrapped_eltype(A))
-        zI = zero(unwrapped_eltype(nt.init))
-        out = similar(A, TracedRNumber{unwrapped_eltype(op(zA, zI))})
+        T_out = _accumulate_eltype(op, unwrapped_eltype(A), nt.init)
     else
         throw(
             ArgumentError(
@@ -1071,6 +1223,7 @@ function Base.accumulate(
             ),
         )
     end
+    out = similar(A, TracedRNumber{T_out})
 
     return accumulate!(op, out, A; dims, kwargs...)
 end
@@ -1081,14 +1234,12 @@ end
 
 @static if isdefined(Base, :_accumulate_promote_op)
     function Base._accumulate_promote_op(op, A::AnyTracedRArray{T}; init=nothing) where {T}
-        if init !== nothing
-            init isa TracedRNumber && (init = zero(unwrapped_eltype(init)))
+        T_out = if init === nothing
+            _accumulate_eltype(op, T)
+        else
+            _accumulate_eltype(op, T, init)
         end
-        return TracedRNumber{
-            unwrapped_eltype(
-                Base._accumulate_promote_op(op, Array{T,ndims(A)}(undef, size(A)); init)
-            ),
-        }
+        return TracedRNumber{T_out}
     end
 end
 
@@ -1118,64 +1269,68 @@ end
 
 function scan_impl!(
     op,
-    output::AnyTracedRArray{T,N},
-    input::AnyTracedRArray{T,N};
+    output::AnyTracedRArray{T_out,N},
+    input::AnyTracedRArray{T_in,N};
     dims::Integer,
     init=Base._InitialValue(),
-) where {T,N}
+) where {T_out,T_in,N}
     @assert dims > 0 "dims must be a positive integer"
     @assert axes(output) == axes(input) "output and input must have the same shape"
 
-    dims > ndims(input) && return copyto!(output, input)
+    isempty(input) && return output
+    dims > N && return copyto!(output, input)
 
-    if init isa Base._InitialValue
-        op_in_T = Core.Compiler.return_type(op, Tuple{T,T})
-        op_in_T === Union{} && (op_in_T = T)
-        init = __default_init(T, op)
-        riT = unwrapped_eltype(typeof(init))
-        if riT != op_in_T
-            op_in_T = riT
-            input = riT.(input)
-        end
+    in_arr = materialize_traced_array(input)
+
+    # `stablehlo.reduce_window` (and XLA's `ReduceWindowRewriter` tree-scan rewrite)
+    # requires an associative, commutative combiner with its true identity as
+    # `init_values`. Only use `reduce_window` for known associative-commutative ops,
+    # always passing the identity and folding any user-supplied `init` afterwards.
+    T_scan = if init isa Base._InitialValue
+        T_in
     else
-        # Note: fix this for TPUs
-        if contains(string(first(Reactant.devices())), "TPU")
-            initT = __default_init(T, op)
-            if initT != init && initT != something(init)
-                throw(
-                    AssertionError(
-                        "Currently, `init` is not supported on TPUs, provided value $init does not match identity $initT.",
-                    ),
-                )
-            end
-        end
+        _accumulate_eltype(op, T_in, something(init))
+    end
+    id = isconcretetype(T_scan) ? _scan_identity(T_scan, op) : nothing
+    if id === nothing
+        return _scan_while!(op, output, in_arr, Int(dims), init)
     end
 
-    init = something(init) # unwrap Some
-    init = Reactant.promote_to(TracedRNumber{unwrapped_eltype(init)}, init)
+    T_acc = unwrapped_eltype(typeof(id))
+    scan_input = T_in == T_acc ? in_arr : TracedUtils.elem_apply(T_acc, in_arr)
+    L = size(scan_input, dims)
 
-    window_dimensions = ones(Int64, N)
-    window_dimensions[dims] = size(input, dims)
+    if L == 1
+        reduction_result = scan_input
+    else
+        window_dimensions = ones(Int64, N)
+        window_dimensions[dims] = L
 
-    padding_low = zeros(Int64, N)
-    padding_low[dims] = size(input, dims) - 1
+        padding_low = zeros(Int64, N)
+        padding_low[dims] = L - 1
 
-    reduction_result = @opcall(
-        reduce_window(
-            op,
-            [materialize_traced_array(input)],
-            [init];
-            window_dimensions=window_dimensions,
-            window_strides=ones(Int64, N),
-            base_dilations=ones(Int64, N),
-            window_dilations=ones(Int64, N),
-            padding_low=padding_low,
-            padding_high=zeros(Int64, N),
-            output_shape=collect(Int64, size(output)),
-        )
-    )[1]
+        reduction_result = @opcall(
+            reduce_window(
+                op,
+                [scan_input],
+                [id];
+                window_dimensions=window_dimensions,
+                window_strides=ones(Int64, N),
+                base_dilations=ones(Int64, N),
+                window_dilations=ones(Int64, N),
+                padding_low=padding_low,
+                padding_high=zeros(Int64, N),
+                output_shape=collect(Int64, size(scan_input)),
+            )
+        )[1]
+    end
+
+    if !(init isa Base._InitialValue)
+        init_traced = Reactant.promote_to(TracedRNumber{T_acc}, something(init))
+        reduction_result = materialize_traced_array(op.(init_traced, reduction_result))
+    end
+
     copyto!(output, reduction_result)
-
     return output
 end
 
