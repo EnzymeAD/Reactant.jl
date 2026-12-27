@@ -828,7 +828,9 @@ function debug_stack_location(
 end
 
 const call_with_reactant_lock = ReentrantLock()
-const call_with_reactant_cache = Dict{UInt,Tuple{String,Type,Vector{Any},DebugFrame}}()
+const call_with_reactant_cache = Dict{
+    UInt,Tuple{Vector{UInt8},Type,Vector{Any},DebugFrame}
+}()
 
 @inline function push_inst!(overdubbed_code::Vector{Any}, @nospecialize(inst::Any))
     push!(overdubbed_code, inst)
@@ -1334,10 +1336,12 @@ function call_llvm_generator(
                 if DEBUG_INTERP[]
                     Enzyme.API.EnzymeDumpModuleRef(llvm_module.ref)
                 end
-                mod = string(llvm_module)
-                if VERSION < v"1.11" && occursin("inttoptr", mod) && precompiling()
+                if VERSION < v"1.11" &&
+                    precompiling() &&
+                    occursin("inttoptr", string(llvm_module))
                     throw(ReactantPrecompilationException("Baked in global"))
                 end
+                mod = convert(Vector{UInt8}, llvm_module)
                 stringv = Core._call_in_world_total(world, traced_mi, mi)::String
                 file, line = Core._call_in_world_total(
                     world, Base.updated_methodloc, mi.def
@@ -1359,7 +1363,8 @@ function call_llvm_generator(
         unlock(call_with_reactant_lock)
     end
 
-    mod, rt, globals, frame = cached_compilation::Tuple{String,Type,Vector{Any},DebugFrame}
+    mod, rt, globals, frame =
+        cached_compilation::Tuple{Vector{UInt8},Type,Vector{Any},DebugFrame}
 
     args_vec = push_inst!(overdubbed_code, Expr(:call, Vector{Any}, undef, length(fn_args)))
 
