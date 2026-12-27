@@ -1401,8 +1401,13 @@ Reactant.@annotate "compile $(string(f))" function compile_xla(
             mod, f; mlir_fn_res.num_partitions, mlir_fn_res.num_replicas
         )
 
-        # Drop some of our attributes
-        run_pass_pipeline!(mod, "drop-unsupported-attributes", "drop_enzymexla_attributes")
+        # Lower julia callbacks to the backend, and drop some of our attributes
+        run_pass_pipeline!(
+            mod,
+            Reactant.Ops.lower_julia_callback_pass(XLA.platform_name(client)) *
+            ",drop-unsupported-attributes",
+            "drop_enzymexla_attributes",
+        )
 
         # compile MLIR module to XLA executable
         global_device_ids = collect(Int64, mlir_fn_res.global_device_ids)

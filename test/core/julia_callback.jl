@@ -12,8 +12,11 @@ end
 const _CALLBACK_SINK_SEEN = Float32[]
 _callback_sink(s) = (push!(_CALLBACK_SINK_SEEN, s); nothing)
 
-function assert_no_cfunction_trampoline(f, output_specs, input_specs)
-    ptr = Reactant.Ops._make_c_callback(f, output_specs, input_specs)
+function assert_no_cfunction_trampoline(
+    f, output_specs, input_specs, backend::Val=RunningOnCUDA ? Val(:cuda) : Val(:cpu)
+)
+    spec = Reactant.Ops._CallbackSpec(f, output_specs, input_specs)
+    ptr = Reactant.Ops._make_c_callback(spec, backend)
     @test ptr != C_NULL
     entry = @lock Reactant.Ops._CALLBACK_LOCK Reactant.Ops._CALLBACK_REGISTRY[UInt(ptr)]
     cfunc = entry[3]
@@ -29,7 +32,7 @@ function assert_no_cfunction_trampoline(f, output_specs, input_specs)
         ),
     )
     @test !occursin("trampoline", ir)
-    @test Reactant.Ops._make_c_callback(f, output_specs, input_specs) == ptr
+    @test Reactant.Ops._make_c_callback(spec, backend) == ptr
     return ptr
 end
 
@@ -189,6 +192,29 @@ if RunningOnCPU || RunningOnCUDA
             Reactant.Ops.julia_callback(singleton_cb, ((Float64, size(x)),), x)
         @test Array(@jit traced_singleton(x)) ≈ [3.0, 6.0, 9.0]
         assert_no_cfunction_trampoline(singleton_cb, ((Float64, (3,)),), ((Float64, (3,)),))
+    end
+
+    @testset "per-backend callbacks" begin
+        # The array type that wraps a buffer is statically known from the backend
+        arr = Float32[1.0, 2.0, 3.0, 4.0]
+        ptrs = Ptr{Cvoid}[pointer(arr)]
+        specs = Tuple{Reactant.Ops._CallbackBufferSpec{Float32,(4,)}}
+        GC.@preserve arr ptrs begin
+            wrapped = @inferred Reactant.Ops._wrap_buffers(pointer(ptrs), specs, Val(:cpu))
+            @test wrapped == (arr,)
+        end
+
+        for backend in (Val(:cpu), Val(:cuda), Val(:rocm))
+            assert_no_cfunction_trampoline(
+                _SingletonCallback(), ((Float64, (3,)),), ((Float64, (3,)),), backend
+            )
+        end
+
+        # The callback is lowered to the backend also when the optimization passes do not run
+        traced_cb(a) =
+            Reactant.Ops.julia_callback(_SingletonCallback(), ((Float64, size(a)),), a)
+        x_ra = Reactant.to_rarray([1.0, 2.0, 3.0])
+        @test Array(@jit optimize = :none traced_cb(x_ra)) ≈ [3.0, 6.0, 9.0]
     end
 
     if Sys.ARCH === :x86_64 || Sys.ARCH === :i686
