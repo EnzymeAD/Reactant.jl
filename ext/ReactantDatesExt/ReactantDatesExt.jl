@@ -12,6 +12,7 @@ using Dates:
     Date,
     Time
 using Reactant: Reactant, @trace
+using ReactantCore: ReactantCore
 using Adapt: Adapt
 
 include("types.jl")

@@ -1,5 +1,6 @@
 using Reactant
-using Reactant: MLIR, Sharding, TracedRNumber, RNumber
+using Reactant: MLIR, Sharding, TracedRNumber
+using ReactantCore: RNumber
 using Reactant.MLIR: IR
 import Reactant: traced_type_inner, make_tracer
 using MPI

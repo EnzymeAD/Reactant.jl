@@ -1,6 +1,7 @@
 module ReactantStructArraysExt
 
 using Reactant: Reactant
+using ReactantCore: ReactantCore
 using StructArrays: StructArrays
 
 import StructArrays:
@@ -166,8 +167,8 @@ end
 # This is to tell StructArrays to leave these array types alone.
 StructArrays.staticschema(::Type{<:Reactant.AnyTracedRArray}) = NamedTuple{()}
 StructArrays.staticschema(::Type{<:Reactant.RArray}) = NamedTuple{()}
-StructArrays.staticschema(::Type{<:Reactant.RNumber}) = NamedTuple{()}
+StructArrays.staticschema(::Type{<:ReactantCore.RNumber}) = NamedTuple{()}
 # # Even though RNumbers we have fields we want them to be threated as empty structs
-StructArrays.isnonemptystructtype(::Type{<:Reactant.RNumber}) = false
+StructArrays.isnonemptystructtype(::Type{<:ReactantCore.RNumber}) = false
 StructArrays.isnonemptystructtype(::Type{<:Reactant.TracedRArray}) = false
 end
