@@ -770,6 +770,58 @@ for (T1, T2) in Iterators.product((Bool, Integer), (Bool, Integer))
 end
 Base.:!(x::TracedRNumber{<:Union{Bool,Integer}}) = @opcall not(x)
 
+__shift_left(x, n) = @opcall shift_left(x, n)
+__shift_right(x::TracedRNumber{<:Signed}, n) = @opcall shift_right_arithmetic(x, n)
+__shift_right(x::TracedRNumber{<:Unsigned}, n) = @opcall shift_right_logical(x, n)
+__shift_right_logical(x, n) = @opcall shift_right_logical(x, n)
+
+# As in Base, a negative `n` shifts the other way, and an `n` of at least the number of bits
+# shifts them all out. `n` is limited to that number first, so that it fits the type of `x`.
+function __shift(
+    shift, opposite, x::TracedRNumber{T}, n::TracedRNumber{S}
+) where {T<:Integer,S<:Integer}
+    T === Bool &&
+        return __shift(shift, opposite, Reactant.promote_to(TracedRNumber{Int}, x), n)
+    S === Bool &&
+        return __shift(shift, opposite, x, Reactant.promote_to(TracedRNumber{Int}, n))
+    nbits = S(8 * sizeof(T))
+    count(n) = Reactant.promote_to(TracedRNumber{T}, n)
+    S <: Unsigned && return shift(x, count(min(n, nbits)))
+    n = clamp(n, -nbits, nbits)
+    return ifelse(n < zero(S), opposite(x, count(-n)), shift(x, count(n)))
+end
+
+for (jlop, shift, opposite) in (
+    (:<<, :__shift_left, :__shift_right),
+    (:>>, :__shift_right, :__shift_left),
+    (:>>>, :__shift_right_logical, :__shift_left),
+)
+    @eval begin
+        function Base.$(jlop)(x::TracedRNumber{<:Integer}, n::TracedRNumber{<:Integer})
+            return __shift($(shift), $(opposite), x, n)
+        end
+        function Base.$(jlop)(x::TracedRNumber{<:Integer}, n::Integer)
+            return $(jlop)(x, Reactant.promote_to(TracedRNumber{typeof(n)}, n))
+        end
+        function Base.$(jlop)(x::Integer, n::TracedRNumber{<:Integer})
+            return $(jlop)(Reactant.promote_to(TracedRNumber{typeof(x)}, x), n)
+        end
+    end
+end
+
+function Base.reinterpret(::Type{T}, x::TracedRNumber{S}) where {T,S}
+    U = Reactant.reactant_primitive(T <: TracedRNumber ? unwrapped_eltype(T) : T)
+    U === S && return x
+    # XLA stores a `Bool` as one bit, and can't turn a complex number into a real one
+    supported =
+        U !== nothing &&
+        sizeof(U) == sizeof(S) &&
+        !(Bool in (U, S)) &&
+        (U <: Complex) == (S <: Complex)
+    supported || throw(ArgumentError("cannot reinterpret a traced `$S` as `$T`"))
+    return @opcall bitcast_convert(U, x)
+end
+
 function Base.literal_pow(
     ::Base.RefValue{typeof(^)}, x::TracedRNumber{T}, ::Base.RefValue{Val{P}}
 ) where {T,P}
