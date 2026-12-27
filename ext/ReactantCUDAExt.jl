@@ -716,11 +716,29 @@ end
 Reactant.@reactant_overlay function CUDA.cudaconvert(arg)
     return recudaconvert(arg)
 end
-# CUDA.jl 6.4.1's `@cuda` converts the arguments, compiles and launches the kernel behind
-# the `compile_and_launch` function barrier: intercept that as a whole, with Reactant's
-# argument conversion and kernel object. Earlier versions of `@cuda` call the overlaid
-# `cudaconvert` and `cufunction` directly.
-@static if isdefined(CUDACore, :compile_and_launch)
+# CUDA.jl 6.4.1+'s `@cuda` converts the arguments, compiles and launches the kernel behind
+# a function barrier (`compile_and_launch` in 6.4.x; `kernel_pipeline_tuple` in 6.5+/6.6+):
+# intercept that as a whole, with Reactant's argument conversion and kernel object. Earlier
+# versions of `@cuda` call the overlaid `cudaconvert` and `cufunction` directly.
+@static if isdefined(CUDACore, :kernel_pipeline_tuple)
+    Reactant.@reactant_overlay function CUDACore.kernel_pipeline_tuple(
+        backend::CUDACore.LLVMBackend,
+        f::F,
+        ::Val{launch},
+        args::Tuple;
+        launch_kwargs::NamedTuple=(;),
+        compiler_kwargs...,
+    ) where {F,launch}
+        kernel_f = recudaconvert(f)
+        kernel_args = map(recudaconvert, args)
+        kernel_tt = Tuple{map(Core.Typeof, kernel_args)...}
+        kernel = _reactant_cufunction(kernel_f, kernel_tt; compiler_kwargs...)
+        if launch
+            _launch_llvmfunc(kernel, kernel_args...; launch_kwargs..., convert=Val(false))
+        end
+        return kernel
+    end
+elseif isdefined(CUDACore, :compile_and_launch)
     Reactant.@reactant_overlay function CUDACore.compile_and_launch(
         backend::CUDACore.LLVMBackend,
         f::F,
@@ -732,9 +750,9 @@ end
         kernel_f = recudaconvert(f)
         kernel_args = map(recudaconvert, args)
         kernel_tt = Tuple{map(Core.Typeof, kernel_args)...}
-        kernel = CUDA.cufunction(kernel_f, kernel_tt; compiler_kwargs...)
+        kernel = _reactant_cufunction(kernel_f, kernel_tt; compiler_kwargs...)
         if launch
-            kernel(kernel_args...; launch_kwargs..., convert=Val(false))
+            _launch_llvmfunc(kernel, kernel_args...; launch_kwargs..., convert=Val(false))
         end
         return kernel
     end
@@ -945,6 +963,51 @@ function mark_libdevice_attributes!(mod::LLVM.Module)
     return nothing
 end
 
+function strip_gpu_exceptions!(mod::LLVM.Module)
+    # Remove GPU runtime exception-reporting hooks (Reactant has no host CUDA exception
+    # mailbox and strips `julia.gpu.state_getter`) along with the `llvm.trap()` that
+    # `GPUCompiler.emit_exception!` emits immediately after them. Erase reporting calls
+    # before `julia.gpu.exception_site_id` so the site-id results have no remaining uses.
+    for fname in (
+        "gpu_report_exception",
+        "gpu_report_exception_name",
+        "gpu_report_exception_frame",
+        "gpu_signal_exception",
+        "gpu_exception_site",
+        "julia.gpu.exception_site_id",
+        "julia.gpu.exception_info",
+    )
+        if LLVM.haskey(LLVM.functions(mod), fname)
+            fn = LLVM.functions(mod)[fname]
+            insts = LLVM.Instruction[]
+            for u in LLVM.uses(fn)
+                user = LLVM.user(u)
+                user isa LLVM.Instruction && push!(insts, user)
+            end
+            for inst in insts
+                if fname == "gpu_signal_exception" || fname == "gpu_exception_site"
+                    nxt_ref = LLVM.API.LLVMGetNextInstruction(inst)
+                    if nxt_ref != C_NULL
+                        nxt = LLVM.Instruction(nxt_ref)
+                        if nxt isa LLVM.CallInst
+                            callee = LLVM.called_operand(nxt)
+                            if callee isa LLVM.Function && LLVM.name(callee) == "llvm.trap"
+                                Reactant.Enzyme.Compiler.eraseInst(LLVM.parent(nxt), nxt)
+                            end
+                        end
+                    end
+                end
+                if !isempty(LLVM.uses(inst))
+                    LLVM.replace_uses!(inst, LLVM.UndefValue(LLVM.value_type(inst)))
+                end
+                Reactant.Enzyme.Compiler.eraseInst(LLVM.parent(inst), inst)
+            end
+            Reactant.Enzyme.Compiler.eraseInst(mod, fn)
+        end
+    end
+    return nothing
+end
+
 # LLVM bitcode of a kernel, ready to be linked into an MLIR module.  This is a mutable
 # struct so that it's hashed by identity when used as key of the per-module caches.
 mutable struct KernelBitcode
@@ -986,6 +1049,7 @@ function compile(job)
                 println("cuda.jl immediate IR\n", string(mod))
             end
             mark_libdevice_attributes!(mod)
+            strip_gpu_exceptions!(mod)
             opt_level = 2
             # Raised kernels are converted to MLIR rather than PTX: optimize them without the
             # NVPTX target machine, whose unrolling/cost heuristics would otherwise make the
@@ -1035,19 +1099,7 @@ function compile(job)
                 tm === nothing || LLVM.dispose(tm)
             end
 
-            for fname in ("gpu_report_exception", "gpu_signal_exception")
-                if LLVM.haskey(LLVM.functions(mod), fname)
-                    fn = LLVM.functions(mod)[fname]
-                    insts = LLVM.Instruction[]
-                    for u in LLVM.uses(fn)
-                        push!(insts, LLVM.user(u))
-                    end
-                    for inst in insts
-                        Reactant.Enzyme.Compiler.eraseInst(LLVM.parent(inst), inst)
-                    end
-                    Reactant.Enzyme.Compiler.eraseInst(mod, fn)
-                end
-            end
+            strip_gpu_exceptions!(mod)
 
             errors = check_ir(job, mod, meta)
             unique!(errors)
@@ -1541,7 +1593,12 @@ function emit_kernel_wrapper(
     return sym_name
 end
 
-Reactant.@reactant_overlay function (func::LLVMFunc{F,tt})(
+Reactant.@reactant_overlay function (func::LLVMFunc{F,tt})(args...; kwargs...) where {F,tt}
+    return _launch_llvmfunc(func, args...; kwargs...)
+end
+
+function _launch_llvmfunc(
+    func::LLVMFunc{F,tt},
     args...;
     convert=Val(true),
     blocks::CuDim=1,
@@ -2072,6 +2129,10 @@ end
 Reactant.@reactant_overlay function CUDA.cufunction(
     f::F, tt::TT=Tuple{}; kwargs...
 ) where {F,TT}
+    return _reactant_cufunction(f, tt; kwargs...)
+end
+
+function _reactant_cufunction(f::F, tt::TT=Tuple{}; kwargs...) where {F,TT}
     res = Base.@lock CUDACore.cufunction_lock begin
         # compile the function
         cache = llvm_compiler_cache(MLIR.IR.current_module())
