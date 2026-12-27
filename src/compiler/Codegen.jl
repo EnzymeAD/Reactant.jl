@@ -1428,7 +1428,6 @@ function codegen_unflatten!(
         alias_write_code,
         preserved_args,
         linear_args,
-        resharded_inputs,
         orig_buffer_available,
         runtime;
         concrete_args,
@@ -1459,7 +1458,6 @@ function codegen_unflatten_aliased_args!(
     write_code,
     preserved_args,
     linear_args,
-    resharded_inputs,
     orig_buffer_available,
     runtime;
     concrete_args=nothing,
@@ -1517,15 +1515,15 @@ function codegen_unflatten_aliased_args!(
                 res = :(traced_getfield($res, $(Meta.quot(p))))
             end
 
-            # The buffer the caller passed for a resharded argument is intact, but it lives
-            # on a single device and cannot back a sharded destination.
-            if haskey(resharded_inputs, (:args, argpath_tail...))
-                dst = resolve_path(concrete_args, path_tail)
-                if dst === UNRESOLVED_PATH || Sharding.is_sharded(dst)
-                    error("TODO(#2234): Not yet Implemented. An argument that is not \
-                           sharded can only be assigned to an argument that is not \
-                           sharded either. Open an issue on Reactant.jl.")
-                end
+            # The destination takes over the source's buffer(s), which is only valid if
+            # both are laid out over the devices in the same way.
+            src = resolve_path(concrete_args, argpath_tail)
+            dst = resolve_path(concrete_args, path_tail)
+            if src !== UNRESOLVED_PATH &&
+                dst !== UNRESOLVED_PATH &&
+                Sharding.is_sharded(src) != Sharding.is_sharded(dst)
+                error("TODO(#2234): Not yet Implemented. Assigning between an argument \
+                       that is sharded and one that is not. Open an issue on Reactant.jl.")
             end
 
             if isnothing(argpath_value)

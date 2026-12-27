@@ -803,11 +803,11 @@ end
             @test Array(b_ra) ≈ y
             @test Array(c_ra) ≈ x .+ 1
 
-            if Reactant.XLA.runtime() isa Val{:IFRT}
-                # A sharded destination needs a reshard of the value, which is not implemented
-                a_sharded = Reactant.to_rarray(x; sharding)
-                @test_throws "TODO(#2234)" @jit assign_and_increment!(a_sharded, b_ra, c_ra)
-            end
+            # Assigning between a sharded and an unsharded argument needs a reshard of the
+            # value, which is not implemented
+            d_ra = Reactant.to_rarray(y; sharding)
+            @test_throws "TODO(#2234)" @jit assign_and_increment!(d_ra, b_ra, c_ra)
+            @test_throws "TODO(#2234)" @jit assign_and_increment!(a_ra, d_ra, c_ra)
         end
     else
         @warn "Not enough addressable devices to run sharding tests"
