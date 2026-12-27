@@ -2,7 +2,7 @@ using Reactant, Test, FileCheck
 using LinearAlgebra
 using Reactant.ReactantCore
 using Reactant: MLIR
-using Reactant: Periodic, Binomial
+using Reactant: Periodic, Binomial, Online
 using Enzyme
 
 function condition1(x)
@@ -947,6 +947,97 @@ end
     )[1]
 
     @test Array(dx_binom) ≈ dx_ref
+end
+
+@testset "while: online checkpointing IR attributes" begin
+    x_ra = Reactant.to_rarray(Float32[1.0, 0.5, -0.5])
+    n_ra = Reactant.ConcreteRNumber(10)
+
+    ir = sprint(
+        show, @code_hlo optimize = false while_binomial_ckpt_body(x_ra, n_ra, Online(4))
+    )
+    @test @filecheck begin
+        @check_dag "enzyme.enable_checkpointing"
+        @check_dag "enzyme.online_checkpointing"
+        @check_dag "enzyme.checkpoint_period = 4"
+        ir
+    end
+end
+
+@testset "while: online checkpointing autodiff matches no checkpointing" begin
+    x = Float64[1.0, 0.5, -0.5]
+    ref(n) =
+        Enzyme.gradient(Reverse, x -> sum(foldl((v, _) -> sin.(v), 1:n; init=x)), copy(x))[1]
+
+    # One compiled program per budget; the trip count is only known at run time.
+    # The Online_r2 schedule covers (s+2)(s+1)/2 steps (10 for s = 3, 15 for s = 4);
+    # longer loops must still give exact gradients.
+    # The compiled call writes the loop's final value back into `x`, so each call
+    # gets a fresh array.
+    for budget in (1, 3, 4)
+        grad = @compile while_binomial_ckpt_grad(
+            Reactant.to_rarray(x), Reactant.ConcreteRNumber(1), Online(budget)
+        )
+        for n in (0, 1, 7, 10, 15, 16, 25)
+            dx = grad(Reactant.to_rarray(x), Reactant.ConcreteRNumber(n), Online(budget))
+            @test Array(dx) ≈ ref(n)
+        end
+    end
+end
+
+# Trip count decided by the data: iterate x ← cos(x²) until the update is below tol.
+function while_online_converge_body(x, tol, max_iter, ckpt)
+    step = zero(max_iter)
+    err = tol + one(tol)
+    @trace checkpointing = ckpt track_numbers = false while (err > tol) & (step < max_iter)
+        x_new = cos.(x .^ 2)
+        err = maximum(abs.(x_new .- x))
+        x = x_new
+        step += one(step)
+    end
+    return sum(x)
+end
+
+function while_online_converge_grad(x, tol, max_iter, ckpt)
+    dx = Enzyme.make_zero(x)
+    Enzyme.autodiff(
+        Reverse,
+        while_online_converge_body,
+        Active,
+        Duplicated(x, dx),
+        Const(tol),
+        Const(max_iter),
+        Const(ckpt),
+    )
+    return dx
+end
+
+function while_online_converge_ref(x, tol, max_iter)
+    err = tol + 1
+    step = 0
+    while err > tol && step < max_iter
+        x_new = cos.(x .^ 2)
+        err = maximum(abs.(x_new .- x))
+        x = x_new
+        step += 1
+    end
+    return sum(x)
+end
+
+@testset "while: online checkpointing through a convergence loop" begin
+    x = Float64[0.3, 0.7]
+    for (tol, max_iter, budget) in ((1e-2, 20, 3), (1e-6, 40, 4))
+        dx = @jit while_online_converge_grad(
+            Reactant.to_rarray(x),
+            Reactant.ConcreteRNumber(tol),
+            Reactant.ConcreteRNumber(max_iter),
+            Online(budget),
+        )
+        dx_ref = Enzyme.gradient(
+            Reverse, x -> while_online_converge_ref(x, tol, max_iter), copy(x)
+        )[1]
+        @test Array(dx) ≈ dx_ref
+    end
 end
 
 _call1(a, b) = a
