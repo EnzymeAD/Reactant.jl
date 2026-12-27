@@ -1914,3 +1914,125 @@ end
     @test Array(@jit(count_cond_evals_3617(A, 3, c3))) ≈ fill(4.0, 3, 2)
     @test c3[] == 4
 end
+
+function wrapped_carry_dropdims_4108(x)
+    h = dropdims(copy(x); dims=2)
+    @trace for i in 1:3
+        h = dropdims(reshape(h, size(x)) .+ 1.0f0; dims=2)
+    end
+    return h
+end
+
+function wrapped_carry_dropdims_loss_4108(x)
+    h = dropdims(copy(x); dims=2)
+    @trace checkpointing = true for i in 1:4
+        h = dropdims(reshape(h, size(x)) .* 2.0f0 .+ 1.0f0; dims=2)
+    end
+    return sum(h)
+end
+
+function wrapped_carry_dropdims_grad_4108(x)
+    dx = Enzyme.make_zero(x)
+    Enzyme.autodiff(Reverse, wrapped_carry_dropdims_loss_4108, Active, Duplicated(x, dx))
+    return dx
+end
+
+function wrapped_carry_reshaped_view_4108(x)
+    h = reshape(view(copy(x), 1:2, 1:2), 4)
+    @trace for i in 1:3
+        h = reshape(view(reshape(h, 2, 2) .+ 1.0f0, 1:2, 1:2), 4)
+    end
+    return h
+end
+
+function wrapped_carry_view_4108(x)
+    h = view(copy(x), :, 1)
+    @trace for i in 1:3
+        h = view(reshape(h, size(x)) .+ 1.0f0, :, 1)
+    end
+    return h
+end
+
+function wrapped_carry_inplace_4108(x)
+    p = copy(x)
+    h = dropdims(p; dims=2)
+    @trace for i in 1:3
+        h .+= 1.0f0
+    end
+    return p, h
+end
+
+function wrapped_if_dropdims_4108(x)
+    h = dropdims(copy(x); dims=2)
+    @trace if sum(x) > 0.0f0
+        h = dropdims(reshape(h, size(x)) .+ 1.0f0; dims=2)
+    else
+        h = dropdims(reshape(h, size(x)) .+ 2.0f0; dims=2)
+    end
+    return h
+end
+
+function wrapped_if_view_4108(x)
+    h = view(copy(x), :, 1)
+    @trace if sum(x) > 0.0f0
+        h = view(reshape(h, size(x)) .+ 1.0f0, :, 1)
+    else
+        h = view(reshape(h, size(x)) .+ 2.0f0, :, 1)
+    end
+    return h
+end
+
+@trace function sum_first_row_4108(a)
+    return sum(a[1, :])
+end
+
+function wrapped_cache_key_reshape_4108(x)
+    return sum_first_row_4108(reshape(x, 2, 3)), sum_first_row_4108(reshape(x, 3, 2))
+end
+
+function wrapped_cache_key_view_4108(x)
+    return sum_first_row_4108(view(x, 1:2, 1:2)), sum_first_row_4108(view(x, 1:2, 2:3))
+end
+
+@testset "Loop-carried and branched ReshapedArray / SubArray (#4108)" begin
+    x = reshape(Float32[1, 2], 2, 1)
+    rx = Reactant.to_rarray(x)
+
+    res = @jit wrapped_carry_dropdims_4108(rx)
+    @test res isa Base.ReshapedArray{Float32,1}
+    @test Array(res) ≈ wrapped_carry_dropdims_4108(x)
+
+    @test Array(@jit wrapped_carry_dropdims_grad_4108(rx)) ≈ fill(16.0f0, 2, 1)
+
+    p_res, h_res = @jit wrapped_carry_inplace_4108(rx)
+    @test Array(p_res) ≈ Float32[4.0; 5.0;;]
+    @test Array(h_res) ≈ Float32[4.0, 5.0]
+
+    v_res = @jit wrapped_carry_view_4108(rx)
+    @test v_res isa SubArray{Float32,1}
+    @test Array(v_res) ≈ wrapped_carry_view_4108(x)
+
+    x2 = Float32[1 2; 3 4]
+    rx2 = Reactant.to_rarray(x2)
+    rv_res = @jit wrapped_carry_reshaped_view_4108(rx2)
+    @test !isempty(rv_res.mi)
+    @test Array(rv_res) ≈ wrapped_carry_reshaped_view_4108(x2)
+
+    for xv in (x, -x)
+        rxv = Reactant.to_rarray(xv)
+        @test Array(@jit wrapped_if_dropdims_4108(rxv)) ≈ wrapped_if_dropdims_4108(xv)
+        @test Array(@jit wrapped_if_view_4108(rxv)) ≈ wrapped_if_view_4108(xv)
+    end
+
+    x3 = Float32[1 2 3; 4 5 6]
+    rx3 = Reactant.to_rarray(x3)
+    r1, r2 = @jit wrapped_cache_key_reshape_4108(rx3)
+    e1, e2 = wrapped_cache_key_reshape_4108(x3)
+    @test r1 ≈ e1
+    @test r2 ≈ e2
+
+    v1, v2 = @jit wrapped_cache_key_view_4108(rx3)
+    ev1, ev2 = wrapped_cache_key_view_4108(x3)
+    @test v1 ≈ ev1
+    @test v2 ≈ ev2
+end
