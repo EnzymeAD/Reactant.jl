@@ -5,14 +5,8 @@ module Ops
 using ..MLIR: MLIR
 using ..MLIR.Dialects: stablehlo, chlo, enzyme, enzymexla
 using ..Reactant:
-    Reactant,
-    TracedRArray,
-    TracedRNumber,
-    RArray,
-    RNumber,
-    MissingTracedValue,
-    unwrapped_eltype
-using ReactantCore: ReactantCore
+    Reactant, TracedRArray, TracedRNumber, RArray, MissingTracedValue, unwrapped_eltype
+using ReactantCore: ReactantCore, RNumber
 using GPUArraysCore: GPUArraysCore
 
 const GELU_APPROXIMATION_MAP = Dict(

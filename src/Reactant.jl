@@ -9,7 +9,9 @@ using ReactantCore:
     MissingTracedValue,
     materialize_traced_array,
     Periodic,
-    Binomial
+    Binomial,
+    RNumber,
+    RealOrRReal
 
 using LinearAlgebra: LinearAlgebra, RowMaximum, NoPivot
 using Random: Random, AbstractRNG
@@ -335,10 +337,13 @@ export ConcreteRArray,
     @trace,
     within_compile,
     @annotate,
-    annotate
+    annotate,
+    RealOrRReal
 
 @static if VERSION ≥ v"1.11"
-    @eval $(Expr(:public, :Periodic, :Binomial, :TracedEnum, :ConcreteEnum, :devices))
+    @eval $(Expr(
+        :public, :Periodic, :Binomial, :TracedEnum, :ConcreteEnum, :devices, :RNumber
+    ))
 end
 
 const registry = Ref{Union{Nothing,MLIR.IR.DialectRegistry}}()

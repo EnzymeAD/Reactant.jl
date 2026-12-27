@@ -1,6 +1,4 @@
-abstract type RNumber{T<:ReactantPrimitive} <: Number end
-
-abstract type AbstractConcreteNumber{T} <: RNumber{T} end
+abstract type AbstractConcreteNumber{T<:ReactantPrimitive} <: RNumber{T} end
 
 abstract type RArray{T,N} <: DenseArray{T,N} end
 
@@ -38,7 +36,7 @@ end
 @leaf MissingTracedValue
 
 ## TracedRNumber
-mutable struct TracedRNumber{T} <: RNumber{T}
+mutable struct TracedRNumber{T<:ReactantPrimitive} <: RNumber{T}
     paths::Tuple
     mlir_data::Union{Nothing,MLIR.IR.Value}
 
@@ -53,7 +51,6 @@ mutable struct TracedRNumber{T} <: RNumber{T}
 end
 
 Base.elsize(::Type{TracedRNumber{T}}) where {T} = sizeof(T)
-Base.elsize(::Type{RNumber{T}}) where {T} = sizeof(T)
 Base.elsize(::Type{<:AbstractConcreteNumber{T}}) where {T} = sizeof(T)
 Base.elsize(::Type{<:AbstractConcreteArray{T}}) where {T} = sizeof(T)
 

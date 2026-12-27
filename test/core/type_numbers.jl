@@ -453,3 +453,27 @@ end
     grad = @jit Enzyme.gradient(Reverse, fill_sum, ConcreteRNumber(3.0))
     @test only(grad) == ConcreteRNumber(18.0)
 end
+
+@testset "RNumber and RealOrRReal in ReactantCore" begin
+    @test Reactant.RNumber === Reactant.ReactantCore.RNumber
+    @test Reactant.RealOrRReal === Reactant.ReactantCore.RealOrRReal
+    @test RealOrRReal === Reactant.ReactantCore.RealOrRReal
+
+    @test Float64 <: RealOrRReal
+    @test Float32 <: RealOrRReal
+    @test Int <: RealOrRReal
+    @test Reactant.TracedRNumber{Float64} <: Reactant.RNumber{Float64}
+    @test Reactant.TracedRNumber{Float64} <: RealOrRReal
+    @test Reactant.TracedRNumber{Int32} <: RealOrRReal
+    @test ConcretePJRTNumber{Float64,1} <: RealOrRReal
+    @test ConcreteIFRTNumber{Float32} <: RealOrRReal
+    @test ConcreteRNumber(1.5) isa RealOrRReal
+
+    @test !(ComplexF64 <: RealOrRReal)
+    @test !(Reactant.TracedRNumber{ComplexF64} <: RealOrRReal)
+    @test !(ConcretePJRTNumber{ComplexF64,1} <: RealOrRReal)
+    @test !(ConcreteRNumber(1.0 + 2.0im) isa RealOrRReal)
+
+    @test Reactant.TracedRArray{Float64,1} <: AbstractArray{<:RealOrRReal}
+    @test !(Reactant.TracedRArray{ComplexF64,1} <: AbstractArray{<:RealOrRReal})
+end
