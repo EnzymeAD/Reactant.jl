@@ -981,6 +981,70 @@ function _erase_dead_constgv_uses!(val::LLVM.Value)
     return nothing
 end
 
+function _is_address_taken(f::LLVM.Function)
+    for use in LLVM.uses(f)
+        u = LLVM.user(use)
+        (isa(u, LLVM.CallInst) && LLVM.called_operand(u) == f) || return true
+        any(==(f), LLVM.arguments(u)) && return true
+        for bundle in LLVM.operand_bundles(u)
+            any(==(f), LLVM.inputs(bundle)) && return true
+        end
+    end
+    return false
+end
+
+function _collect_cannot_take_sv(llvm_module::LLVM.Module)
+    cannot = Set{LLVM.Function}()
+    worklist = LLVM.Function[]
+    for f in LLVM.functions(llvm_module)
+        isempty(LLVM.blocks(f)) && continue
+        if LLVM.isvararg(LLVM.function_type(f)) || _is_address_taken(f)
+            f in cannot || (push!(cannot, f); push!(worklist, f))
+        end
+    end
+    while !isempty(worklist)
+        for bb in LLVM.blocks(pop!(worklist)), inst in LLVM.instructions(bb)
+            isa(inst, LLVM.CallInst) || continue
+            callee = LLVM.called_operand(inst)
+            if isa(callee, LLVM.Function) &&
+                !isempty(LLVM.blocks(callee)) &&
+                !(callee in cannot)
+                push!(cannot, callee)
+                push!(worklist, callee)
+            end
+        end
+    end
+    return cannot
+end
+
+function _collect_constgv_users(g::LLVM.GlobalVariable, cannot_take_sv::Set{LLVM.Function})
+    using_funcs = Set{LLVM.Function}()
+    seen = Set{LLVM.Value}([g])
+    worklist = LLVM.Value[g]
+    while !isempty(worklist)
+        for use in LLVM.uses(pop!(worklist))
+            u = LLVM.user(use)
+            if isa(u, LLVM.ConstantExpr)
+                LLVM.opcode(u) == LLVM.API.LLVMBitCast || return nothing
+                u in seen || (push!(seen, u); push!(worklist, u))
+                continue
+            end
+            isa(u, LLVM.Instruction) || return nothing
+            fn = LLVM.parent(LLVM.parent(u))
+            fn in cannot_take_sv && return nothing
+            push!(using_funcs, fn)
+            if isa(u, LLVM.LoadInst)
+                Bool(LLVM.API.LLVMGetVolatile(u)) && return nothing
+            elseif isa(u, LLVM.BitCastInst)
+                u in seen || (push!(seen, u); push!(worklist, u))
+            else
+                return nothing
+            end
+        end
+    end
+    return using_funcs
+end
+
 function _strip_tbaa_on_loads!(val::LLVM.Value, seen::Set{LLVM.Value}=Set{LLVM.Value}())
     val in seen && return nothing
     push!(seen, val)
@@ -998,8 +1062,111 @@ function _strip_tbaa_on_loads!(val::LLVM.Value, seen::Set{LLVM.Value}=Set{LLVM.V
     return nothing
 end
 
+function _rewrite_svec_loads!(
+    sv_params::Dict{LLVM.Function,LLVM.Value},
+    jlvaluet::LLVM.LLVMType,
+    svec_slot_map::Dict{LLVM.GlobalVariable,Int},
+)
+    # Collect all LoadInsts reachable from `svec_slot_map` globals, grouped by function.
+    loads_by_fn = Dict{LLVM.Function,Vector{LLVM.LoadInst}}()
+    seen = Set{LLVM.Value}(keys(svec_slot_map))
+    worklist = LLVM.Value[keys(svec_slot_map)...]
+    while !isempty(worklist)
+        for use in LLVM.uses(pop!(worklist))
+            u = LLVM.user(use)
+            u in seen && continue
+            push!(seen, u)
+            if isa(u, LLVM.LoadInst)
+                push!(get!(loads_by_fn, LLVM.parent(LLVM.parent(u)), LLVM.LoadInst[]), u)
+            elseif isa(u, LLVM.BitCastInst) || isa(u, LLVM.ConstantExpr)
+                push!(worklist, u)
+            end
+        end
+    end
+
+    dead_set = Set{LLVM.Instruction}()
+    dead_list = LLVM.Instruction[]
+    function mark_dead!(inst::LLVM.Instruction)
+        inst in dead_set && return nothing
+        push!(dead_set, inst)
+        push!(dead_list, inst)
+        return nothing
+    end
+
+    LLVM.@dispose builder = LLVM.IRBuilder() begin
+        for (fn, loads) in loads_by_fn
+            sv = sv_params[fn]
+            entry_bb = LLVM.entry(fn)
+            entry_pt = LLVM.terminator(entry_bb)
+            for inst in LLVM.instructions(entry_bb)
+                if !isa(inst, LLVM.AllocaInst)
+                    entry_pt = inst
+                    break
+                end
+            end
+            _position_before!(builder, entry_pt)
+            sv_base = _emit_svec_base!(builder, sv, jlvaluet)
+            slot_ptrs = Dict{Int,LLVM.Value}()
+            function get_slot_ptr(idx::Int)
+                ptr = get(slot_ptrs, idx, nothing)
+                if ptr === nothing
+                    _position_before!(builder, entry_pt)
+                    ptr = LLVM.inbounds_gep!(
+                        builder, jlvaluet, sv_base, LLVM.Value[LLVM.ConstantInt(idx)]
+                    )
+                    slot_ptrs[idx] = ptr
+                end
+                return ptr
+            end
+
+            for li in loads
+                addr = LLVM.operands(li)[1]
+                base = addr
+                while isa(base, LLVM.BitCastInst) || (
+                    isa(base, LLVM.ConstantExpr) &&
+                    LLVM.opcode(base) == LLVM.API.LLVMBitCast
+                )
+                    isa(base, LLVM.Instruction) && mark_dead!(base)
+                    base = LLVM.operands(base)[1]
+                end
+                T = LLVM.value_type(li)
+                slot_ptr = get_slot_ptr(svec_slot_map[base::LLVM.GlobalVariable])
+                _position_before!(builder, li)
+                LLVM.operands(li)[1] = LLVM.bitcast!(
+                    builder, slot_ptr, LLVM.PointerType(T, 11)
+                )
+                if LLVM.alignment(li) > sizeof(Ptr{Cvoid})
+                    LLVM.alignment!(li, sizeof(Ptr{Cvoid}))
+                end
+            end
+        end
+    end
+
+    # Clean up now-dead BitCast instructions that only fed the rewritten loads.
+    changed = true
+    while changed
+        changed = false
+        for i in length(dead_list):-1:1
+            inst = dead_list[i]
+            isempty(LLVM.uses(inst)) || continue
+            for op in LLVM.operands(inst)
+                if isa(op, LLVM.BitCastInst)
+                    mark_dead!(op)
+                end
+            end
+            LLVM.erase!(inst)
+            deleteat!(dead_list, i)
+            changed = true
+        end
+    end
+    return nothing
+end
+
 function _lower_constgv_relocations!(
-    llvm_module::LLVM.Module, entry_f::LLVM.Function, gmap::Dict{String,Ptr{Cvoid}}
+    llvm_module::LLVM.Module,
+    entry_f::LLVM.Function,
+    gmap::Dict{String,Ptr{Cvoid}},
+    jlvaluet::LLVM.LLVMType,
 )
     # Internalize non-entry definitions and initialized non-constgv globals, then run
     # GlobalDCE so dead functions and dead julia.constgv globals are pruned upfront.
@@ -1046,12 +1213,16 @@ function _lower_constgv_relocations!(
 
     if isempty(live_constgvs)
         LLVM.linkage!(entry_f, LLVM.API.LLVMInternalLinkage)
-        return Core.svec(), Tuple{LLVM.GlobalVariable,Int}[]
+        return entry_f, false, Core.svec(), Tuple{LLVM.GlobalVariable,Int}[]
     end
+
+    cannot_take_sv = _collect_cannot_take_sv(llvm_module)
 
     globals_vals = Any[]
     val_to_idx = IdDict{Any,Int}()
-    reloc_gvs = Tuple{LLVM.GlobalVariable,Int}[]
+    svec_slot_map = Dict{LLVM.GlobalVariable,Int}()
+    svec_users = Set{LLVM.Function}()
+    fallback_gvs = Tuple{LLVM.GlobalVariable,Int}[]
 
     for g in live_constgvs
         obj = unsafe_pointer_to_objref(Base.reinterpret(Ptr{Cvoid}, gmap[LLVM.name(g)]))
@@ -1064,12 +1235,109 @@ function _lower_constgv_relocations!(
             idx = length(globals_vals)
             val_to_idx[obj] = idx
         end
-        push!(reloc_gvs, (g, idx))
+        users = _collect_constgv_users(g, cannot_take_sv)
+        if users !== nothing
+            svec_slot_map[g] = idx
+            union!(svec_users, users)
+        else
+            push!(fallback_gvs, (g, idx))
+        end
     end
 
-    # Make relocated globals writable internal slots and strip !tbaa from loads so
-    # entry-wrapper stores never violate immutable TBAA.
-    for (g, _) in reloc_gvs
+    # Backward BFS over direct call sites inside `llvm_module` so `%sv` reaches every
+    # function using `svec_slot_map`.
+    needs_sv = Set{LLVM.Function}(svec_users)
+    worklist = LLVM.Function[svec_users...]
+    while !isempty(worklist)
+        for use in LLVM.uses(pop!(worklist))
+            u = LLVM.user(use)
+            isa(u, LLVM.CallInst) || continue
+            caller = LLVM.parent(LLVM.parent(u))
+            caller in needs_sv || (push!(needs_sv, caller); push!(worklist, caller))
+        end
+    end
+
+    entry_takes_sv = entry_f in needs_sv
+    if !isempty(needs_sv)
+        cloned = Dict{LLVM.Function,LLVM.Function}()
+        sv_params = Dict{LLVM.Function,LLVM.Value}()
+        for old_f in needs_sv
+            old_ft = LLVM.function_type(old_f)
+            new_ft = LLVM.FunctionType(
+                LLVM.return_type(old_ft),
+                LLVM.LLVMType[LLVM.parameters(old_ft)..., jlvaluet],
+            )
+            new_f = LLVM.Function(llvm_module, LLVM.name(old_f), new_ft)
+            LLVM.linkage!(new_f, LLVM.API.LLVMInternalLinkage)
+            old_params = collect(LLVM.Value, LLVM.parameters(old_f))
+            new_params = collect(LLVM.Value, LLVM.parameters(new_f))
+            vmap = Dict{LLVM.Value,LLVM.Value}()
+            for (op, np) in zip(old_params, new_params)
+                LLVM.name!(np, LLVM.name(op))
+                vmap[op] = np
+            end
+            LLVM.clone_into!(new_f, old_f; value_map=vmap)
+            cloned[old_f] = new_f
+            sv_params[new_f] = new_params[end]
+        end
+
+        LLVM.@dispose builder = LLVM.IRBuilder() begin
+            for (old_f, new_f) in cloned
+                new_ft = LLVM.function_type(new_f)
+                for use in collect(LLVM.uses(old_f))
+                    ci = LLVM.user(use)::LLVM.CallInst
+                    caller = LLVM.parent(LLVM.parent(ci))
+                    haskey(cloned, caller) && continue
+                    orig_args = collect(LLVM.Value, LLVM.arguments(ci))
+                    new_args = LLVM.Value[orig_args..., sv_params[caller]]
+                    _position_before!(builder, ci)
+                    bundles = LLVM.operand_bundles(ci)
+                    new_ci = if isempty(bundles)
+                        LLVM.call!(builder, new_ft, new_f, new_args)
+                    else
+                        LLVM.call!(builder, new_ft, new_f, new_args, bundles)
+                    end
+                    LLVM.callconv!(new_ci, LLVM.callconv(ci))
+                    LLVM.API.LLVMSetTailCall(new_ci, LLVM.API.LLVMIsTailCall(ci))
+                    @static if LLVM_10
+                        LLVM.copy_attribute_list!(new_ci, ci)
+                    else
+                        for attr in collect(LLVM.function_attributes(ci))
+                            push!(LLVM.function_attributes(new_ci), attr)
+                        end
+                        for attr in collect(LLVM.return_attributes(ci))
+                            push!(LLVM.return_attributes(new_ci), attr)
+                        end
+                        for i in 1:length(orig_args)
+                            for attr in collect(LLVM.argument_attributes(ci, i))
+                                push!(LLVM.argument_attributes(new_ci, i), attr)
+                            end
+                        end
+                    end
+                    Enzyme.API.EnzymeCopyMetadata(new_ci, ci)
+                    LLVM.replace_uses!(ci, new_ci)
+                    LLVM.erase!(ci)
+                end
+            end
+        end
+
+        for old_f in keys(cloned)
+            LLVM.erase!(old_f)
+        end
+        entry_takes_sv && (entry_f = cloned[entry_f])
+
+        _rewrite_svec_loads!(sv_params, jlvaluet, svec_slot_map)
+
+        for g in keys(svec_slot_map)
+            isempty(LLVM.uses(g)) || LLVM.replace_uses!(g, LLVM.null(LLVM.value_type(g)))
+            LLVM.erase!(g)
+        end
+    end
+
+    # Prepare any fallback globals (e.g. used in address-taken functions, select/phi
+    # merges, or global initializers): make them writable internal globals and strip !tbaa
+    # from loads so entry-wrapper stores never violate immutable TBAA.
+    for (g, _) in fallback_gvs
         LLVM.linkage!(g, LLVM.API.LLVMInternalLinkage)
         LLVM.initializer!(g, LLVM.null(LLVM.global_value_type(g)))
         LLVM.API.LLVMSetGlobalConstant(g, 0)
@@ -1077,7 +1345,7 @@ function _lower_constgv_relocations!(
     end
 
     LLVM.linkage!(entry_f, LLVM.API.LLVMInternalLinkage)
-    return Core.svec(globals_vals...), reloc_gvs
+    return entry_f, entry_takes_sv, Core.svec(globals_vals...), fallback_gvs
 end
 
 function call_llvm_generator(
@@ -1343,7 +1611,9 @@ function call_llvm_generator(
                     end
                 end
 
-                globals, reloc_gvs = _lower_constgv_relocations!(llvm_module, p.entry, gmap)
+                entry_f, entry_takes_sv, globals, fallback_gvs = _lower_constgv_relocations!(
+                    llvm_module, p.entry, gmap, jlvaluet
+                )
 
                 wrapper_arg_tys = if isempty(globals)
                     LLVM.LLVMType[jlvaluet, ptrt, LLVM.Int32Type()]
@@ -1370,9 +1640,9 @@ function call_llvm_generator(
                     args = collect(LLVM.Value, LLVM.parameters(wrapper_f))
                     args[2] = LLVM.bitcast!(builder, args[2], LLVM.PointerType(jlvaluet))
 
-                    if !isempty(reloc_gvs)
+                    if !isempty(fallback_gvs)
                         sv_base = _emit_svec_base!(builder, args[4], jlvaluet)
-                        for (g, idx) in reloc_gvs
+                        for (g, idx) in fallback_gvs
                             slot_ptr = LLVM.inbounds_gep!(
                                 builder,
                                 jlvaluet,
@@ -1389,8 +1659,9 @@ function call_llvm_generator(
                         end
                     end
 
+                    call_args = entry_takes_sv ? args[1:4] : args[1:3]
                     res = LLVM.call!(
-                        builder, LLVM.function_type(p.entry), p.entry, args[1:3]
+                        builder, LLVM.function_type(entry_f), entry_f, call_args
                     )
 
                     LLVM.ret!(builder, res)
