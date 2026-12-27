@@ -1017,7 +1017,50 @@ function _collect_cannot_take_sv(llvm_module::LLVM.Module)
     return cannot
 end
 
-function _collect_constgv_users(g::LLVM.GlobalVariable, cannot_take_sv::Set{LLVM.Function})
+function _is_const_slot_addr(
+    v::LLVM.Value, constgvs::Set{LLVM.GlobalVariable}, seen::Set{LLVM.Value}
+)
+    v in seen && return false
+    if isa(v, LLVM.GlobalVariable)
+        return (v in constgvs) ||
+               LLVM.isdeclaration(v) ||
+               Bool(LLVM.API.LLVMIsGlobalConstant(v))
+    elseif isa(v, LLVM.ConstantExpr)
+        op = LLVM.opcode(v)
+        return (
+            op == LLVM.API.LLVMBitCast ||
+            op == LLVM.API.LLVMAddrSpaceCast ||
+            op == LLVM.API.LLVMGetElementPtr
+        ) && _is_const_slot_addr(LLVM.operands(v)[1], constgvs, seen)
+    end
+    push!(seen, v)
+    res = if isa(v, LLVM.BitCastInst) || isa(v, LLVM.AddrSpaceCastInst)
+        _is_const_slot_addr(LLVM.operands(v)[1], constgvs, seen)
+    elseif isa(v, LLVM.SelectInst)
+        ops = LLVM.operands(v)
+        _is_const_slot_addr(ops[2], constgvs, seen) &&
+            _is_const_slot_addr(ops[3], constgvs, seen)
+    elseif isa(v, LLVM.PHIInst)
+        ok = true
+        for (inc, _) in LLVM.incoming(v)
+            if !_is_const_slot_addr(inc, constgvs, seen)
+                ok = false
+                break
+            end
+        end
+        ok
+    else
+        false
+    end
+    delete!(seen, v)
+    return res
+end
+
+function _collect_constgv_users(
+    g::LLVM.GlobalVariable,
+    live_set::Set{LLVM.GlobalVariable},
+    cannot_take_sv::Set{LLVM.Function},
+)
     using_funcs = Set{LLVM.Function}()
     seen = Set{LLVM.Value}([g])
     worklist = LLVM.Value[g]
@@ -1036,6 +1079,9 @@ function _collect_constgv_users(g::LLVM.GlobalVariable, cannot_take_sv::Set{LLVM
             if isa(u, LLVM.LoadInst)
                 Bool(LLVM.API.LLVMGetVolatile(u)) && return nothing
             elseif isa(u, LLVM.BitCastInst)
+                u in seen || (push!(seen, u); push!(worklist, u))
+            elseif isa(u, LLVM.SelectInst) || isa(u, LLVM.PHIInst)
+                _is_const_slot_addr(u, live_set, Set{LLVM.Value}()) || return nothing
                 u in seen || (push!(seen, u); push!(worklist, u))
             else
                 return nothing
@@ -1062,10 +1108,107 @@ function _strip_tbaa_on_loads!(val::LLVM.Value, seen::Set{LLVM.Value}=Set{LLVM.V
     return nothing
 end
 
+function _materialize_merged_load!(
+    builder::LLVM.IRBuilder,
+    orig_li::LLVM.LoadInst,
+    addr::LLVM.Value,
+    T::LLVM.LLVMType,
+    insert_pt::LLVM.Instruction,
+    svec_slot_map::Dict{LLVM.GlobalVariable,Int},
+    fallback_set::Set{LLVM.GlobalVariable},
+    get_slot_ptr,
+    memo::Dict{LLVM.Value,LLVM.Value},
+)
+    haskey(memo, addr) && return memo[addr]
+    if isa(addr, LLVM.BitCastInst) || isa(addr, LLVM.AddrSpaceCastInst)
+        return _materialize_merged_load!(
+            builder,
+            orig_li,
+            LLVM.operands(addr)[1],
+            T,
+            insert_pt,
+            svec_slot_map,
+            fallback_set,
+            get_slot_ptr,
+            memo,
+        )
+    elseif isa(addr, LLVM.SelectInst)
+        ops = LLVM.operands(addr)
+        v_t = _materialize_merged_load!(
+            builder,
+            orig_li,
+            ops[2],
+            T,
+            addr,
+            svec_slot_map,
+            fallback_set,
+            get_slot_ptr,
+            memo,
+        )
+        v_f = _materialize_merged_load!(
+            builder,
+            orig_li,
+            ops[3],
+            T,
+            addr,
+            svec_slot_map,
+            fallback_set,
+            get_slot_ptr,
+            memo,
+        )
+        _position_before!(builder, addr)
+        return (memo[addr] = LLVM.select!(builder, ops[1], v_t, v_f))
+    elseif isa(addr, LLVM.PHIInst)
+        _position_before!(builder, addr)
+        new_phi = memo[addr] = LLVM.phi!(builder, T)
+        for (inc_val, inc_bb) in LLVM.incoming(addr)
+            v_inc = _materialize_merged_load!(
+                builder,
+                orig_li,
+                inc_val,
+                T,
+                LLVM.terminator(inc_bb),
+                svec_slot_map,
+                fallback_set,
+                get_slot_ptr,
+                memo,
+            )
+            push!(LLVM.incoming(new_phi), (v_inc, inc_bb))
+        end
+        return new_phi
+    end
+    base = addr
+    while isa(base, LLVM.ConstantExpr) && LLVM.opcode(base) == LLVM.API.LLVMBitCast
+        base = LLVM.operands(base)[1]
+    end
+    is_svec = isa(base, LLVM.GlobalVariable) && haskey(svec_slot_map, base)
+    load_ptr = if is_svec
+        slot_ptr = get_slot_ptr(svec_slot_map[base])
+        _position_before!(builder, insert_pt)
+        LLVM.bitcast!(builder, slot_ptr, LLVM.PointerType(T, 11))
+    else
+        _position_before!(builder, insert_pt)
+        as = LLVM.addrspace(LLVM.value_type(addr)::LLVM.PointerType)
+        LLVM.bitcast!(builder, addr, LLVM.PointerType(T, as))
+    end
+    new_li = LLVM.load!(builder, T, load_ptr)
+    al = LLVM.alignment(orig_li)
+    if is_svec && al > sizeof(Ptr{Cvoid})
+        al = sizeof(Ptr{Cvoid})
+    end
+    al > 0 && LLVM.alignment!(new_li, al)
+    Enzyme.API.EnzymeCopyMetadata(new_li, orig_li)
+    if isa(base, LLVM.GlobalVariable) && (base in fallback_set)
+        delete!(LLVM.metadata(new_li), "tbaa")
+    end
+    return new_li
+end
+
 function _rewrite_svec_loads!(
     sv_params::Dict{LLVM.Function,LLVM.Value},
     jlvaluet::LLVM.LLVMType,
     svec_slot_map::Dict{LLVM.GlobalVariable,Int},
+    fallback_set::Set{LLVM.GlobalVariable},
 )
     # Collect all LoadInsts reachable from `svec_slot_map` globals, grouped by function.
     loads_by_fn = Dict{LLVM.Function,Vector{LLVM.LoadInst}}()
@@ -1078,7 +1221,10 @@ function _rewrite_svec_loads!(
             push!(seen, u)
             if isa(u, LLVM.LoadInst)
                 push!(get!(loads_by_fn, LLVM.parent(LLVM.parent(u)), LLVM.LoadInst[]), u)
-            elseif isa(u, LLVM.BitCastInst) || isa(u, LLVM.ConstantExpr)
+            elseif isa(u, LLVM.BitCastInst) ||
+                isa(u, LLVM.SelectInst) ||
+                isa(u, LLVM.PHIInst) ||
+                isa(u, LLVM.ConstantExpr)
                 push!(worklist, u)
             end
         end
@@ -1130,19 +1276,36 @@ function _rewrite_svec_loads!(
                     base = LLVM.operands(base)[1]
                 end
                 T = LLVM.value_type(li)
-                slot_ptr = get_slot_ptr(svec_slot_map[base::LLVM.GlobalVariable])
-                _position_before!(builder, li)
-                LLVM.operands(li)[1] = LLVM.bitcast!(
-                    builder, slot_ptr, LLVM.PointerType(T, 11)
-                )
-                if LLVM.alignment(li) > sizeof(Ptr{Cvoid})
-                    LLVM.alignment!(li, sizeof(Ptr{Cvoid}))
+                if isa(base, LLVM.GlobalVariable) && haskey(svec_slot_map, base)
+                    slot_ptr = get_slot_ptr(svec_slot_map[base])
+                    _position_before!(builder, li)
+                    LLVM.operands(li)[1] = LLVM.bitcast!(
+                        builder, slot_ptr, LLVM.PointerType(T, 11)
+                    )
+                    if LLVM.alignment(li) > sizeof(Ptr{Cvoid})
+                        LLVM.alignment!(li, sizeof(Ptr{Cvoid}))
+                    end
+                else
+                    isa(addr, LLVM.Instruction) && mark_dead!(addr)
+                    val = _materialize_merged_load!(
+                        builder,
+                        li,
+                        addr,
+                        T,
+                        li,
+                        svec_slot_map,
+                        fallback_set,
+                        get_slot_ptr,
+                        Dict{LLVM.Value,LLVM.Value}(),
+                    )
+                    LLVM.replace_uses!(li, val)
+                    LLVM.erase!(li)
                 end
             end
         end
     end
 
-    # Clean up now-dead BitCast instructions that only fed the rewritten loads.
+    # Clean up now-dead BitCast/Select/PHI instructions that only fed the rewritten loads.
     changed = true
     while changed
         changed = false
@@ -1150,7 +1313,10 @@ function _rewrite_svec_loads!(
             inst = dead_list[i]
             isempty(LLVM.uses(inst)) || continue
             for op in LLVM.operands(inst)
-                if isa(op, LLVM.BitCastInst)
+                if isa(op, LLVM.BitCastInst) ||
+                    isa(op, LLVM.AddrSpaceCastInst) ||
+                    isa(op, LLVM.SelectInst) ||
+                    isa(op, LLVM.PHIInst)
                     mark_dead!(op)
                 end
             end
@@ -1217,12 +1383,14 @@ function _lower_constgv_relocations!(
     end
 
     cannot_take_sv = _collect_cannot_take_sv(llvm_module)
+    live_set = Set{LLVM.GlobalVariable}(live_constgvs)
 
     globals_vals = Any[]
     val_to_idx = IdDict{Any,Int}()
     svec_slot_map = Dict{LLVM.GlobalVariable,Int}()
     svec_users = Set{LLVM.Function}()
     fallback_gvs = Tuple{LLVM.GlobalVariable,Int}[]
+    fallback_set = Set{LLVM.GlobalVariable}()
 
     for g in live_constgvs
         obj = unsafe_pointer_to_objref(Base.reinterpret(Ptr{Cvoid}, gmap[LLVM.name(g)]))
@@ -1235,12 +1403,13 @@ function _lower_constgv_relocations!(
             idx = length(globals_vals)
             val_to_idx[obj] = idx
         end
-        users = _collect_constgv_users(g, cannot_take_sv)
+        users = _collect_constgv_users(g, live_set, cannot_take_sv)
         if users !== nothing
             svec_slot_map[g] = idx
             union!(svec_users, users)
         else
             push!(fallback_gvs, (g, idx))
+            push!(fallback_set, g)
         end
     end
 
@@ -1326,7 +1495,7 @@ function _lower_constgv_relocations!(
         end
         entry_takes_sv && (entry_f = cloned[entry_f])
 
-        _rewrite_svec_loads!(sv_params, jlvaluet, svec_slot_map)
+        _rewrite_svec_loads!(sv_params, jlvaluet, svec_slot_map, fallback_set)
 
         for g in keys(svec_slot_map)
             isempty(LLVM.uses(g)) || LLVM.replace_uses!(g, LLVM.null(LLVM.value_type(g)))
@@ -1334,9 +1503,9 @@ function _lower_constgv_relocations!(
         end
     end
 
-    # Prepare any fallback globals (e.g. used in address-taken functions, select/phi
-    # merges, or global initializers): make them writable internal globals and strip !tbaa
-    # from loads so entry-wrapper stores never violate immutable TBAA.
+    # Prepare any fallback globals (e.g. used in address-taken functions or global
+    # initializers): make them writable internal globals and strip !tbaa from loads
+    # so entry-wrapper stores never violate immutable TBAA.
     for (g, _) in fallback_gvs
         LLVM.linkage!(g, LLVM.API.LLVMInternalLinkage)
         LLVM.initializer!(g, LLVM.null(LLVM.global_value_type(g)))
