@@ -2257,7 +2257,9 @@ end
 # Fork the task-local CUDA.jl stream off XLA's stream for the duration of a
 # `julia_callback`, and join it back afterwards, so that neither the host nor the
 # rest of XLA's stream has to wait on a full synchronization.
-function Reactant.Ops.__with_cuda_stream_fork(f::F, xla_stream_ptr::Ptr{Cvoid}) where {F}
+function Reactant.Ops.__with_cuda_stream_fork(
+    f::F, xla_stream_ptr::Ptr{Cvoid}, args::Vararg{Any,N}
+) where {F,N}
     xla_stream = @static if CUDA_SUPPORTS_BORROWED_STREAMS
         unsafe_wrap(CUDACore.CuStream, CUDACore.CUstream(xla_stream_ptr))
     else
@@ -2268,7 +2270,7 @@ function Reactant.Ops.__with_cuda_stream_fork(f::F, xla_stream_ptr::Ptr{Cvoid}) 
 
     cuda_stream_wait(julia_stream, xla_stream, event)
     try
-        return f()
+        return f(args...)
     finally
         cuda_stream_wait(xla_stream, julia_stream, event)
         # Destroying a pending event is fine: the driver releases it once it completes.

@@ -9,30 +9,44 @@ function (::_SingletonCallback)(out, x)
     return nothing
 end
 
+struct _TypeCallback end
+function (::Type{_TypeCallback})(out, x)
+    out .= x .* 4.0
+    return nothing
+end
+
+mutable struct _MutableCallback
+    scale::Float64
+end
+function (m::_MutableCallback)(out, x)
+    out .= x .* m.scale
+    return nothing
+end
+
 const _CALLBACK_SINK_SEEN = Float32[]
 _callback_sink(s) = (push!(_CALLBACK_SINK_SEEN, s); nothing)
 
 function assert_no_cfunction_trampoline(
     f, output_specs, input_specs, backend::Val=RunningOnCUDA ? Val(:cuda) : Val(:cpu)
 )
-    spec = Reactant.Ops._CallbackSpec(f, output_specs, input_specs)
-    ptr = Reactant.Ops._make_c_callback(spec, backend)
+    spec_type = Reactant.Ops._callback_spec_type(f, output_specs, input_specs)
+    ptr = Reactant.Ops._make_c_callback(spec_type, backend)
     @test ptr != C_NULL
-    entry = @lock Reactant.Ops._CALLBACK_LOCK Reactant.Ops._CALLBACK_REGISTRY[UInt(ptr)]
-    cfunc = entry[3]
+    cfunc = @lock Reactant.Ops._CALLBACK_LOCK Reactant.Ops._CALLBACK_REGISTRY[UInt(ptr)]
     @test cfunc isa Base.CFunction
     @test cfunc._1 == C_NULL
     @test cfunc._2 == C_NULL
+    has_data = !Reactant.Ops._is_sizeless_callable(Core.Typeof(f))
     ir = sprint(
         io -> code_llvm(
             io,
             Reactant.Ops._compile_callback_cfunction,
-            (typeof(cfunc.f),);
+            (typeof(cfunc.f), Val{has_data});
             debuginfo=:none,
         ),
     )
     @test !occursin("trampoline", ir)
-    @test Reactant.Ops._make_c_callback(spec, backend) == ptr
+    @test Reactant.Ops._make_c_callback(spec_type, backend) == ptr
     return ptr
 end
 
@@ -192,6 +206,30 @@ if RunningOnCPU || RunningOnCUDA
             Reactant.Ops.julia_callback(singleton_cb, ((Float64, size(x)),), x)
         @test Array(@jit traced_singleton(x)) ≈ [3.0, 6.0, 9.0]
         assert_no_cfunction_trampoline(singleton_cb, ((Float64, (3,)),), ((Float64, (3,)),))
+        @test Reactant.Ops._is_sizeless_callable(Core.Typeof(singleton_cb))
+
+        # Callable Type (sizeless: no callback_data)
+        traced_type(x) =
+            Reactant.Ops.julia_callback(_TypeCallback, ((Float64, size(x)),), x)
+        @test Array(@jit traced_type(x)) ≈ [4.0, 8.0, 12.0]
+        assert_no_cfunction_trampoline(
+            _TypeCallback, ((Float64, (3,)),), ((Float64, (3,)),)
+        )
+        @test Reactant.Ops._is_sizeless_callable(Core.Typeof(_TypeCallback))
+        hlo_sizeless = repr(@code_hlo optimize = :none traced_type(x))
+        @test !occursin("callback_data", hlo_sizeless)
+
+        # Closure capturing only singletons (sizeless: no callback_data)
+        cap_singleton_cb = let f = sin
+            (out, x) -> (out .= f.(x); nothing)
+        end
+        traced_cap_singleton(x) =
+            Reactant.Ops.julia_callback(cap_singleton_cb, ((Float64, size(x)),), x)
+        @test Array(@jit traced_cap_singleton(x)) ≈ sin.([1.0, 2.0, 3.0])
+        assert_no_cfunction_trampoline(
+            cap_singleton_cb, ((Float64, (3,)),), ((Float64, (3,)),)
+        )
+        @test Reactant.Ops._is_sizeless_callable(Core.Typeof(cap_singleton_cb))
     end
 
     @testset "per-backend callbacks" begin
@@ -217,15 +255,62 @@ if RunningOnCPU || RunningOnCUDA
         @test Array(@jit optimize = :none traced_cb(x_ra)) ≈ [3.0, 6.0, 9.0]
     end
 
-    if Sys.ARCH === :x86_64 || Sys.ARCH === :i686
-        @testset "capturing closure" begin
-            function make_adder(v::Vector{Float64})
-                return (out, x) -> (out .= x .+ v[1]; nothing)
-            end
-            cb = make_adder([10.0])
-            traced_cl(x) = Reactant.Ops.julia_callback(cb, ((Float64, size(x)),), x)
-            x = Reactant.to_rarray([1.0, 2.0, 3.0])
-            @test Array(@jit traced_cl(x)) ≈ [11.0, 12.0, 13.0]
+    @testset "capturing closures without cfunction trampolines (#3814)" begin
+        function make_adder(v::Vector{Float64})
+            return (out, x) -> (out .= x .+ v[1]; nothing)
         end
+        cb1 = make_adder([10.0])
+        cb2 = make_adder([20.0])
+        @test !Reactant.Ops._is_sizeless_callable(Core.Typeof(cb1))
+
+        # Both instances share one compiled C entry point per closure type
+        for backend in (Val(:cpu), Val(:cuda), Val(:rocm))
+            p1 = assert_no_cfunction_trampoline(
+                cb1, ((Float64, (3,)),), ((Float64, (3,)),), backend
+            )
+            p2 = assert_no_cfunction_trampoline(
+                cb2, ((Float64, (3,)),), ((Float64, (3,)),), backend
+            )
+            @test p1 == p2
+        end
+
+        traced_cl1(x) = Reactant.Ops.julia_callback(cb1, ((Float64, size(x)),), x)
+        traced_cl2(x) = Reactant.Ops.julia_callback(cb2, ((Float64, size(x)),), x)
+        x = Reactant.to_rarray([1.0, 2.0, 3.0])
+        f1 = @compile traced_cl1(x)
+        f2 = @compile traced_cl2(x)
+        GC.gc()
+        @test Array(f1(x)) ≈ [11.0, 12.0, 13.0]
+        @test Array(f2(x)) ≈ [21.0, 22.0, 23.0]
+        @test occursin("callback_data", repr(@code_hlo optimize = :none traced_cl1(x)))
+
+        # isbits capturing closure
+        isbits_cb = let alpha = 2.5
+            (out, x) -> (out .= alpha .* x; nothing)
+        end
+        traced_isbits(x) = Reactant.Ops.julia_callback(isbits_cb, ((Float64, size(x)),), x)
+        assert_no_cfunction_trampoline(isbits_cb, ((Float64, (3,)),), ((Float64, (3,)),))
+        @test Array(@jit traced_isbits(x)) ≈ [2.5, 5.0, 7.5]
+
+        # Mutable functor reflects mutations between executions
+        mut_cb = _MutableCallback(5.0)
+        traced_mut(x) = Reactant.Ops.julia_callback(mut_cb, ((Float64, size(x)),), x)
+        assert_no_cfunction_trampoline(mut_cb, ((Float64, (3,)),), ((Float64, (3,)),))
+        compiled_mut = @compile traced_mut(x)
+        @test Array(compiled_mut(x)) ≈ [5.0, 10.0, 15.0]
+        mut_cb.scale = 7.0
+        @test Array(compiled_mut(x)) ≈ [7.0, 14.0, 21.0]
+
+        # Core.Box capturing closure (reassigned captured variable)
+        box_cb = let acc = 1.0
+            acc = 2.0
+            (out, x) -> (acc += 1.0; out .= x .+ acc; nothing)
+        end
+        traced_box(x) = Reactant.Ops.julia_callback(box_cb, ((Float64, size(x)),), x)
+        assert_no_cfunction_trampoline(box_cb, ((Float64, (3,)),), ((Float64, (3,)),))
+        compiled_box = @compile traced_box(x)
+        GC.gc()
+        @test Array(compiled_box(x)) ≈ [4.0, 5.0, 6.0]
+        @test Array(compiled_box(x)) ≈ [5.0, 6.0, 7.0]
     end
 end
