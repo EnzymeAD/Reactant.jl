@@ -1147,6 +1147,7 @@ struct TypeCast{T<:Reactant.ReactantPrimitive} <: Function end
 function (::TypeCast{T})(x::TracedRNumber{T2}) where {T,T2}
     return promote_to(TracedRNumber{T}, x)
 end
+(::TypeCast{T})(x) where {T} = T(x)
 
 function elem_apply(::Type{T}, x::TracedRArray) where {T<:Reactant.ReactantPrimitive}
     return elem_apply(TypeCast{T}(), x)
