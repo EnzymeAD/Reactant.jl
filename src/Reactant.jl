@@ -451,6 +451,7 @@ function __init__()
         end
     end
     MLIR.Highlight.register_reactant_theme()
+    freeze_compiler!()
     return nothing
 end
 
