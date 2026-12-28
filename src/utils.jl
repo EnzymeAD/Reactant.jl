@@ -919,7 +919,8 @@ end
 # `redub_arguments` is `(typeof(original_function), map(typeof, original_args_tuple)...)`
 # Generate the LLVM IR for a native job. Also returns the address of the Julia value that each
 # global annotated with `julia.constgv` refers to, which `call_llvm_generator` lowers into
-# loads from a `Core.SimpleVector` relocation table passed in at run time.
+# 3-tuple `llvmcall` global slots when Julia supports them, or into writable slots loaded from
+# a `Core.SimpleVector` relocation table passed in at run time.
 @static if GPUCOMPILER_2
     function emit_native_llvm(@nospecialize(job))
         # GPUCompiler 2 describes the references to Julia values with relocation records.
@@ -998,16 +999,48 @@ function _strip_tbaa_on_loads!(val::LLVM.Value, seen::Set{LLVM.Value}=Set{LLVM.V
     return nothing
 end
 
-# Whether `llvmcall` takes the Julia values its module refers to: given
-# `(mod, entry, globals)`, Julia binds each `@llvmcall_jl_global_<i>` declared by the module
-# to a read-only slot holding `globals[i + 1]`, which it roots and relocates itself.
-# Julia 1.13.6 has this; 1.14 does not yet.
-const LLVMCALL_GLOBAL_SLOTS = v"1.13.6" <= VERSION < v"1.14-"
+# Whether `llvmcall` accepts a 3-tuple `(mod, entry, globals)` that binds each
+# `@llvmcall_jl_global_<i>` external declaration in `mod` to a read-only relocatable slot
+# holding `globals[i + 1]` (JuliaLang/julia#66180, backported to 1.13.6 in #66214/#66209).
+# Probe at load/precompile time on Julia >= 1.13.6 so this works automatically on 1.13.6+,
+# 1.14 once #66213 lands, and 1.15+, while safely falling back on 1.14.0-rc1/rc2 or
+# `--compile=min`.
+function _has_llvmcall_global_slots()
+    @static if VERSION >= v"1.13.6"
+        try
+            return Core.Intrinsics.llvmcall(
+                (
+                    """
+                    @llvmcall_jl_global_0 = external constant ptr
+                    define ptr addrspace(10) @entry() {
+                        %v = load ptr addrspace(10), ptr @llvmcall_jl_global_0
+                        ret ptr addrspace(10) %v
+                    }
+                    """,
+                    "entry",
+                    (1,),
+                ),
+                Any,
+                Tuple{},
+            ) === 1
+        catch
+            return false
+        end
+    else
+        return false
+    end
+end
+
+const LLVMCALL_GLOBAL_SLOTS = _has_llvmcall_global_slots()
 
 # Returns the Julia values that the module refers to, and the globals that the entry
-# wrapper has to fill in from those values on every call (none if Julia binds them).
+# wrapper has to fill in from those values on every call (none when Julia binds them via
+# 3-tuple `llvmcall`).
 function _lower_constgv_relocations!(
-    llvm_module::LLVM.Module, entry_f::LLVM.Function, gmap::Dict{String,Ptr{Cvoid}}
+    llvm_module::LLVM.Module,
+    entry_f::LLVM.Function,
+    gmap::Dict{String,Ptr{Cvoid}};
+    use_llvmcall_slots::Bool=LLVMCALL_GLOBAL_SLOTS,
 )
     # Internalize non-entry definitions and initialized non-constgv globals, then run
     # GlobalDCE so dead functions and dead julia.constgv globals are pruned upfront.
@@ -1075,20 +1108,24 @@ function _lower_constgv_relocations!(
         push!(reloc_gvs, (g, idx))
     end
 
-    @static if LLVMCALL_GLOBAL_SLOTS
+    if use_llvmcall_slots
         # Turn the globals into the declarations that Julia binds to its own slots. The
         # values stay constants that LLVM can fold, and nothing is stored on a call.
-        slots = Vector{Union{Nothing,LLVM.GlobalVariable}}(nothing, length(globals_vals))
+        slots = LLVM.GlobalVariable[]
+        sizehint!(slots, length(globals_vals))
         for (g, idx) in reloc_gvs
-            slot = slots[idx]
-            if slot === nothing
+            if idx > length(slots)
                 delete!(LLVM.metadata(g), "julia.constgv")
-                LLVM.initializer!(g, nothing)
                 LLVM.linkage!(g, LLVM.API.LLVMExternalLinkage)
-                LLVM.name!(g, "llvmcall_jl_global_$(idx - 1)")
-                slots[idx] = g
+                LLVM.initializer!(g, nothing)
+                LLVM.API.LLVMSetGlobalConstant(g, 1)
+                slot_name = "llvmcall_jl_global_$(idx - 1)"
+                LLVM.name!(g, slot_name)
+                LLVM.name(g) == slot_name ||
+                    error("LLVM global name '$slot_name' is already in use")
+                push!(slots, g)
             else
-                LLVM.replace_uses!(g, slot)
+                LLVM.replace_uses!(g, slots[idx])
                 LLVM.erase!(g)
             end
         end
