@@ -882,3 +882,28 @@ _issue4083_outer(x, t) = foldl((y, _) -> _issue4083_inner_add(y, x, t), 1:200; i
         end
     end
 end
+
+@testset "unique function names" begin
+    lookup = Reactant.TracedUtils.__lookup_unique_name_in_module
+    function module_with(names)
+        return parse(
+            Reactant.MLIR.IR.Module, join("func.func private @$name()\n" for name in names)
+        )
+    end
+
+    Reactant.MLIR.IR.@dispose ctx = Reactant.ReactantContext() begin
+        Reactant.MLIR.IR.@with_context ctx begin
+            @test lookup(module_with(["g"]), "f") == "f"
+            @test lookup(module_with(["f"]), "f") == "f_1"
+
+            # every traced call of a function adds a copy of it, so one name can be
+            # shared by any number of functions
+            taken = ["f"; ["f_$i" for i in 1:10_500]]
+            @test lookup(module_with(taken), "f") == "f_10501"
+
+            # the suffixes in use need not be consecutive
+            taken = ["f", "f_1", "f_2", "f_4", "f_7"]
+            @test lookup(module_with(taken), "f") ∉ taken
+        end
+    end
+end
