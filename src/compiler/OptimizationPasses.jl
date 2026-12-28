@@ -30,6 +30,9 @@ const CONCATS_TO_DUS = Ref(false)
 const WHILE_UNROLL_THRESHOLD = Ref{Union{Nothing,Int}}(nothing)
 const INTERPRETER_MAX_NUM_REWRITES = Ref(-1)
 const INTERPRETER_MAX_ITERATIONS = Ref(-1)
+# Run MLIR verification after every pass in a pipeline. Disabled by default; `compile_mlir!`
+# still verifies the module once after all passes complete.
+const VERIFY_EACH_PASS = Ref{Bool}(false)
 
 # -1 means unlimited / inherit from the driver, so the option is omitted
 function generate_td_pass(patterns::AbstractString)
@@ -259,7 +262,35 @@ function run!(pm::MLIR.IR.PassManager, op, key::String="")
     return result
 end
 
-function run_pass_pipeline!(mod, pass_pipeline, key=""; enable_verifier=true)
+function verify_module!(mod::MLIR.IR.Module, key::String="verify")
+    op = MLIR.IR.Operation(mod)
+    diagnostics = DiagnosticMessage[]
+    handler = MLIR.IR.attach_diagnostic_handler!(; context=MLIR.IR.context(op)) do diag
+        severity = MLIR.IR.severity(diag)
+        severity > DEBUG_MLIR_DIAGNOSTIC_LEVEL[] && return false
+        push!(
+            diagnostics,
+            DiagnosticMessage(
+                severity,
+                _sprint_diagnostic(diag),
+                _collect_location_frames(MLIR.IR.location(diag)),
+            ),
+        )
+        return true
+    end
+    ok = try
+        MLIR.IR.verify(op)
+    finally
+        MLIR.IR.detach_diagnostic_handler!(handler)
+    end
+    ok || throw(CompilationError(key, diagnostics))
+    isempty(diagnostics) || _print_diagnostics(stderr, diagnostics)
+    return mod
+end
+
+function run_pass_pipeline!(
+    mod, pass_pipeline, key=""; enable_verifier::Bool=VERIFY_EACH_PASS[]
+)
     pm = MLIR.IR.PassManager()
     id = nothing
     try
@@ -279,7 +310,9 @@ function run_pass_pipeline!(mod, pass_pipeline, key=""; enable_verifier=true)
 end
 
 function run_pass_pipeline!(
-    mod, propagation_options::ShardyPropagationOptions; enable_verifier=true
+    mod,
+    propagation_options::ShardyPropagationOptions;
+    enable_verifier::Bool=VERIFY_EACH_PASS[],
 )
     MLIR.IR.@dispose pm = MLIR.IR.PassManager() begin
         MLIR.IR.enable_verifier!(pm, enable_verifier)
