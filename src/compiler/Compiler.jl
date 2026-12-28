@@ -496,7 +496,7 @@ Base.@nospecializeinfer function compile_mlir!(
     kernelad_post_enzyme_passes = if kernelad_gpu
         "jit-region-to-jit-call,mark-func-memory-effects,canonicalize,affine-cfg,affine-parallel-reductions,lower-affine-atomic-rmw,canonicalize,lower-affine,convert-parallel-to-gpu1{block-size=256},symbol-dce,gpu-kernel-outlining,canonicalize,symbol-dce,convert-parallel-to-gpu2,lower-aligned-affine-accesses,lower-affine,parallel-serialization,symbol-dce,canonicalize,symbol-dce,arith-raise,gpu.module(demote-gpu-index-bitwidth)"
     else
-        "jit-region-to-jit-call,symbol-dce,canonicalize,affine-cfg,affine-parallel-reductions,lower-affine-atomic-rmw,canonicalize,arith-raise"
+        "jit-region-to-jit-call,symbol-dce,canonicalize,affine-cfg,affine-parallel-reductions,lower-affine-atomic-rmw,canonicalize,lower-affine,parallel-serialization{nested-only=true},canonicalize,arith-raise"
     end
 
     legalize_chlo_to_stablehlo =
