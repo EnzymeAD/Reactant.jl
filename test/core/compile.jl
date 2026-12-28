@@ -882,3 +882,44 @@ _issue4083_outer(x, t) = foldl((y, _) -> _issue4083_inner_add(y, x, t), 1:200; i
         end
     end
 end
+
+@testset "VERIFY_EACH_PASS and verify_module!" begin
+    @test Reactant.Compiler.VERIFY_EACH_PASS[] === false
+    x = Reactant.to_rarray(Float32[1, 2, 3])
+    f = @compile (v -> v .* 2.0f0 .+ 1.0f0)(x)
+    @test Array(f(x)) == Float32[3, 5, 7]
+
+    Reactant.Compiler.VERIFY_EACH_PASS[] = true
+    try
+        f2 = @compile (v -> v .* 3.0f0)(x)
+        @test Array(f2(x)) == Float32[3, 6, 9]
+    finally
+        Reactant.Compiler.VERIFY_EACH_PASS[] = false
+    end
+
+    Reactant.MLIR.IR.@with_context Reactant.ReactantContext() begin
+        loc = Reactant.MLIR.IR.Location()
+        mod = Reactant.MLIR.IR.Module(loc)
+        t2 = Reactant.MLIR.IR.TensorType([2], Reactant.MLIR.IR.Type(Float32))
+        t3 = Reactant.MLIR.IR.TensorType([3], Reactant.MLIR.IR.Type(Float32))
+        ftype = Reactant.MLIR.IR.FunctionType([t2], [t3])
+        fn = Reactant.MLIR.Dialects.func.func_(;
+            sym_name="bad",
+            function_type=Reactant.MLIR.IR.Attribute(ftype),
+            body=Reactant.MLIR.IR.Region(),
+            location=loc,
+        )
+        blk = Reactant.MLIR.IR.Block([t2], [loc])
+        push!(Reactant.MLIR.IR.region(fn, 1), blk)
+        push!(
+            blk,
+            Reactant.MLIR.Dialects.func.return_(
+                [Reactant.MLIR.IR.argument(blk, 1)]; location=loc
+            ),
+        )
+        push!(Reactant.MLIR.IR.body(mod), fn)
+        @test_throws Reactant.Compiler.CompilationError Reactant.Compiler.verify_module!(
+            mod, "verify"
+        )
+    end
+end

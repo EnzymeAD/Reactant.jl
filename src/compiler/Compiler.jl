@@ -1263,6 +1263,8 @@ Base.@nospecializeinfer function compile_mlir!(
         end
     end
 
+    VERIFY_EACH_PASS[] || verify_module!(mod, "verify")
+
     concrete_result = make_tracer(
         OrderedIdDict(), traced_result, ("result",), TracedToConcrete; runtime
     )
