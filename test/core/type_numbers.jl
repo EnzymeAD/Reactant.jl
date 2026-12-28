@@ -88,6 +88,15 @@ end
     y_ca2 = @jit(ArrayInterface.aos_to_soa(x_ca))
     @test y_ca2 ≈ x_res
     @test y_ca2 isa ConcreteRArray
+
+    # An array long enough that its elements cannot be the arguments of one call.
+    function scaled_elements(x)
+        vals = [@allowscalar(x[i, j]) * (i + 10j) for i in axes(x, 1), j in axes(x, 2)]
+        return Reactant.aos_to_soa(vals)
+    end
+    x_long = rand(40, 50)
+    @test @jit(scaled_elements(Reactant.to_rarray(x_long))) ≈
+        x_long .* [i + 10j for i in 1:40, j in 1:50]
 end
 
 @testset "ifelse" begin
