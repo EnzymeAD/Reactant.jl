@@ -998,6 +998,14 @@ function _strip_tbaa_on_loads!(val::LLVM.Value, seen::Set{LLVM.Value}=Set{LLVM.V
     return nothing
 end
 
+# Whether `llvmcall` takes the Julia values its module refers to: given
+# `(mod, entry, globals)`, Julia binds each `@llvmcall_jl_global_<i>` declared by the module
+# to a read-only slot holding `globals[i + 1]`, which it roots and relocates itself.
+# Julia 1.13.6 has this; 1.14 does not yet.
+const LLVMCALL_GLOBAL_SLOTS = v"1.13.6" <= VERSION < v"1.14-"
+
+# Returns the Julia values that the module refers to, and the globals that the entry
+# wrapper has to fill in from those values on every call (none if Julia binds them).
 function _lower_constgv_relocations!(
     llvm_module::LLVM.Module, entry_f::LLVM.Function, gmap::Dict{String,Ptr{Cvoid}}
 )
@@ -1065,6 +1073,27 @@ function _lower_constgv_relocations!(
             val_to_idx[obj] = idx
         end
         push!(reloc_gvs, (g, idx))
+    end
+
+    @static if LLVMCALL_GLOBAL_SLOTS
+        # Turn the globals into the declarations that Julia binds to its own slots. The
+        # values stay constants that LLVM can fold, and nothing is stored on a call.
+        slots = Vector{Union{Nothing,LLVM.GlobalVariable}}(nothing, length(globals_vals))
+        for (g, idx) in reloc_gvs
+            slot = slots[idx]
+            if slot === nothing
+                delete!(LLVM.metadata(g), "julia.constgv")
+                LLVM.initializer!(g, nothing)
+                LLVM.linkage!(g, LLVM.API.LLVMExternalLinkage)
+                LLVM.name!(g, "llvmcall_jl_global_$(idx - 1)")
+                slots[idx] = g
+            else
+                LLVM.replace_uses!(g, slot)
+                LLVM.erase!(g)
+            end
+        end
+        LLVM.linkage!(entry_f, LLVM.API.LLVMInternalLinkage)
+        return Core.svec(globals_vals...), Tuple{LLVM.GlobalVariable,Int}[]
     end
 
     # Make relocated globals writable internal slots and strip !tbaa from loads so
@@ -1345,7 +1374,7 @@ function call_llvm_generator(
 
                 globals, reloc_gvs = _lower_constgv_relocations!(llvm_module, p.entry, gmap)
 
-                wrapper_arg_tys = if isempty(globals)
+                wrapper_arg_tys = if isempty(reloc_gvs)
                     LLVM.LLVMType[jlvaluet, ptrt, LLVM.Int32Type()]
                 else
                     LLVM.LLVMType[jlvaluet, ptrt, LLVM.Int32Type(), jlvaluet]
@@ -1469,11 +1498,11 @@ function call_llvm_generator(
     )
     n_args = length(fn_args)
 
-    llvmcall_expr = if isempty(globals)
+    llvmcall_expr = if isempty(globals) || LLVMCALL_GLOBAL_SLOTS
         Expr(
             :call,
             GlobalRef(Base, :llvmcall),
-            (mod, "entry"),
+            isempty(globals) ? (mod, "entry") : (mod, "entry", Tuple(globals)),
             Any,
             Tuple{Any,Core.LLVMPtr{Any,0},Int32},
             f_arg,
