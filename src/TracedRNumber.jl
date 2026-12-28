@@ -1,10 +1,11 @@
 module TracedRNumberOverrides
 
-using ..Reactant: Reactant, TracedRNumber, TracedRArray, Ops, unwrapped_eltype
+using ..Reactant: Reactant, TracedRNumber, TracedRArray, MLIR, Ops, unwrapped_eltype
 using ..Ops: @opcall
 using ..TracedUtils: get_mlir_data, get_paths
 using ReactantCore: ReactantCore, @trace
 using Adapt: Adapt
+using GPUArraysCore: @allowscalar
 
 # This isn't technically necessary in this module, but this type used to be
 # defined in this module so we keep this alias here for compatibility.  TODO(#2236):
@@ -769,6 +770,70 @@ for (T1, T2) in Iterators.product((Bool, Integer), (Bool, Integer))
     end
 end
 Base.:!(x::TracedRNumber{<:Union{Bool,Integer}}) = @opcall not(x)
+
+__shift_left(x, n) = @opcall shift_left(x, n)
+__shift_right(x::TracedRNumber{<:Signed}, n) = @opcall shift_right_arithmetic(x, n)
+__shift_right(x::TracedRNumber{<:Unsigned}, n) = @opcall shift_right_logical(x, n)
+__shift_right_logical(x, n) = @opcall shift_right_logical(x, n)
+
+# As in Base, a negative `n` shifts the other way, and an `n` of at least the number of bits
+# shifts them all out. `n` is limited to that number first, so that it fits the type of `x`.
+function __shift(
+    shift, opposite, x::TracedRNumber{T}, n::TracedRNumber{S}
+) where {T<:Integer,S<:Integer}
+    T === Bool &&
+        return __shift(shift, opposite, Reactant.promote_to(TracedRNumber{Int}, x), n)
+    S === Bool &&
+        return __shift(shift, opposite, x, Reactant.promote_to(TracedRNumber{Int}, n))
+    nbits = S(8 * sizeof(T))
+    count(n) = Reactant.promote_to(TracedRNumber{T}, n)
+    S <: Unsigned && return shift(x, count(min(n, nbits)))
+    n = clamp(n, -nbits, nbits)
+    return ifelse(n < zero(S), opposite(x, count(-n)), shift(x, count(n)))
+end
+
+for (jlop, shift, opposite) in (
+    (:<<, :__shift_left, :__shift_right),
+    (:>>, :__shift_right, :__shift_left),
+    (:>>>, :__shift_right_logical, :__shift_left),
+)
+    @eval begin
+        function Base.$(jlop)(x::TracedRNumber{<:Integer}, n::TracedRNumber{<:Integer})
+            return __shift($(shift), $(opposite), x, n)
+        end
+        function Base.$(jlop)(x::TracedRNumber{<:Integer}, n::Integer)
+            return $(jlop)(x, Reactant.promote_to(TracedRNumber{typeof(n)}, n))
+        end
+        function Base.$(jlop)(x::Integer, n::TracedRNumber{<:Integer})
+            return $(jlop)(Reactant.promote_to(TracedRNumber{typeof(x)}, x), n)
+        end
+    end
+end
+
+function Base.reinterpret(::Type{T}, x::TracedRNumber{S}) where {T,S}
+    U = Reactant.reactant_primitive(T <: TracedRNumber ? unwrapped_eltype(T) : T)
+    U === S && return x
+    # XLA stores a `Bool` as one bit
+    supported = U !== nothing && sizeof(U) == sizeof(S) && !(Bool in (U, S))
+    supported || throw(ArgumentError("cannot reinterpret a traced `$S` as `$T`"))
+    # XLA can't bitcast complex numbers, but it can bitcast a vector of the two parts
+    if S <: Complex
+        parts = Reactant.promote_to(TracedRArray{real(S),1}, [real(x), imag(x)])
+        return TracedRNumber{U}((), __bitcast(TracedRArray{U,0}, parts, ()))
+    elseif U <: Complex
+        R = real(U)
+        parts = TracedRArray{R,1}((), __bitcast(TracedRArray{R,1}, x, (2,)), (2,))
+        return @allowscalar complex(parts[1], parts[2])
+    end
+    return @opcall bitcast_convert(U, x)
+end
+
+function __bitcast(::Type{A}, x, shape) where {A<:TracedRArray}
+    type = Ops.mlir_type(A, shape)
+    return MLIR.IR.result(
+        MLIR.Dialects.stablehlo.bitcast_convert(get_mlir_data(x); result_0=type)
+    )
+end
 
 function Base.literal_pow(
     ::Base.RefValue{typeof(^)}, x::TracedRNumber{T}, ::Base.RefValue{Val{P}}
