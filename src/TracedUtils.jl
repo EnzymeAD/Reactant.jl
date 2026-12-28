@@ -1121,17 +1121,32 @@ Base.@nospecializeinfer function finalize_mlir_fn(
     )
 end
 
+# A name not yet used by a symbol of `mod`: `name` itself, or `name` with a numeric suffix.
+# Thousands of functions can share a name (every traced call of a function gets its own
+# copy), so the suffix is found by doubling and bisection rather than by trying each in
+# turn: suffix `lo` is always taken (0 standing for `name` itself) and `hi` always free.
 function __lookup_unique_name_in_module(mod, name)
     name = String(name)::String
-    new_name = name
     MLIR.IR.@dispose tab = MLIR.IR.SymbolTable(MLIR.IR.Operation(mod)) begin
-        for i in 0:10000
-            new_name = i == 0 ? name : name * "_" * string(i)
-            MLIR.IR.mlirIsNull(MLIR.API.mlirSymbolTableLookup(tab, new_name)) &&
-                return new_name
+        is_free(new_name) =
+            MLIR.IR.mlirIsNull(MLIR.API.mlirSymbolTableLookup(tab, new_name))
+        suffixed(i) = name * "_" * string(i)
+
+        is_free(name) && return name
+        lo, hi = 0, 1
+        while !is_free(suffixed(hi))
+            lo, hi = hi, 2 * hi
         end
+        while hi - lo > 1
+            mid = lo + (hi - lo) ÷ 2
+            if is_free(suffixed(mid))
+                hi = mid
+            else
+                lo = mid
+            end
+        end
+        return suffixed(hi)
     end
-    return error(LazyString("Mod\n", mod, "\nCould not find unique name for ", name))
 end
 
 function __take_region(compiled_fn)
