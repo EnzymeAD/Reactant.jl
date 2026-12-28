@@ -1,6 +1,3 @@
-using LLVM: LLVM
-using GPUCompiler: GPUCompiler
-
 struct CompilerParams <: GPUCompiler.AbstractCompilerParams
     use_native_interp::Bool
 end
@@ -38,10 +35,6 @@ function GPUCompiler.get_interpreter(@nospecialize(job::NativeCompilerJob))
         ReactantInterpreter(; world=job.world)
     end
 end
-
-# GPUCompiler 2 changed some of the interfaces that Reactant extends and calls. Reactant
-# supports both GPUCompiler 1 and 2, and selects the code for either with this constant.
-const GPUCOMPILER_2 = pkgversion(GPUCompiler) >= v"2"
 
 # GPUCompiler 2 looks up (and filters) the code instances it compiles by the job's cache
 # owner, so that has to be the owner the interpreter above caches them under.
@@ -362,7 +355,10 @@ function should_rewrite_call(@nospecialize(ft))
     if ft === typeof(Base.string)
         return false
     end
-    if ft === typeof(call_with_reactant) || ft === typeof(applyiterate_with_reactant)
+    if ft === typeof(call_with_reactant) ||
+        ft === typeof(applyiterate_with_reactant) ||
+        ft === typeof(push_debug_stack!) ||
+        ft === typeof(pop_debug_stack!)
         return false
     end
     if ft === typeof(Core.Intrinsics.llvmcall)
@@ -462,10 +458,10 @@ function rewrite_inst(inst, ir, interp, RT)
         # Even if type unstable we do not want (or need) to replace intrinsic
         # calls or builtins with our version.
         ft = Core.Compiler.widenconst(maybe_argextype(inst.args[1], ir))
-        if ft == typeof(Core.kwcall)
+        if ft === typeof(Core.kwcall)
             ft = Core.Compiler.widenconst(maybe_argextype(inst.args[3], ir))
         end
-        if ft == typeof(Core._apply_iterate)
+        if ft === typeof(Core._apply_iterate)
             ft = Core.Compiler.widenconst(maybe_argextype(inst.args[3], ir))
             if Core._call_in_world_total(interp.world, should_rewrite_call, ft)
                 rep = Expr(
@@ -491,7 +487,7 @@ function rewrite_inst(inst, ir, interp, RT)
         params = (Base.unwrap_unionall(sig)::DataType).parameters::Core.SimpleVector
         ft = params[1]
         argsig = params[2:end]
-        if ft == typeof(Core.kwcall)
+        if ft === typeof(Core.kwcall)
             ft = params[3]
             argsig = params[4:end]
         end
@@ -747,8 +743,94 @@ function rewrite_argnumbers_by_one!(ir)
     return nothing
 end
 
+# Mutable (with const fields) so IdDict hashes/compares frames by object identity in O(1)
+# without re-hashing potentially huge method signature strings.
+mutable struct DebugFrame
+    const f_name::String
+    const file::String
+    const line::Int64
+end
+
+mutable struct DebugCache
+    const frames::Vector{DebugFrame}
+    const locs::Vector{MLIR.IR.Location}
+    const frame_locs::IdDict{DebugFrame,MLIR.IR.Location}
+    ctx::Union{Nothing,MLIR.IR.Context}
+end
+
+function DebugCache(ctx::Union{Nothing,MLIR.IR.Context}=nothing)
+    return DebugCache(
+        DebugFrame[], MLIR.IR.Location[], IdDict{DebugFrame,MLIR.IR.Location}(), ctx
+    )
+end
+
+Base.length(cache::DebugCache) = length(cache.frames)
+Base.isempty(cache::DebugCache) = isempty(cache.frames)
+Base.iterate(cache::DebugCache, args...) = iterate(cache.frames, args...)
+
+function Base.push!(cache::DebugCache, frame::DebugFrame)
+    push!(cache.frames, frame)
+    return cache
+end
+
+function Base.pop!(cache::DebugCache)
+    frame = pop!(cache.frames)
+    if length(cache.locs) > length(cache.frames)
+        pop!(cache.locs)
+    end
+    return frame
+end
+
+function debug_stack_location(
+    cache::DebugCache, ctx::MLIR.IR.Context
+)::Union{Nothing,MLIR.IR.Location}
+    n = length(cache.frames)
+    n == 0 && return nothing
+    cache_ctx = cache.ctx
+    if cache_ctx === nothing
+        cache_ctx = ctx
+        cache.ctx = ctx
+    end
+    if cache_ctx.ref == ctx.ref
+        m = length(cache.locs)
+        if m < n
+            for i in (m + 1):n
+                frame = cache.frames[i]
+                cur = get(cache.frame_locs, frame, nothing)
+                if cur === nothing
+                    cur = MLIR.IR.Location(
+                        frame.f_name,
+                        MLIR.IR.Location(frame.file, frame.line, 0; context=ctx);
+                        context=ctx,
+                    )
+                    cache.frame_locs[frame] = cur
+                end
+                loc = i == 1 ? cur : MLIR.IR.Location(cur, cache.locs[i - 1]; context=ctx)
+                push!(cache.locs, loc)
+            end
+        end
+        return cache.locs[n]
+    end
+    f1 = cache.frames[1]
+    res = MLIR.IR.Location(
+        f1.f_name, MLIR.IR.Location(f1.file, f1.line, 0; context=ctx); context=ctx
+    )
+    for i in 2:n
+        frame = cache.frames[i]
+        cur = MLIR.IR.Location(
+            frame.f_name,
+            MLIR.IR.Location(frame.file, frame.line, 0; context=ctx);
+            context=ctx,
+        )
+        res = MLIR.IR.Location(cur, res; context=ctx)
+    end
+    return res
+end
+
 const call_with_reactant_lock = ReentrantLock()
-const call_with_reactant_cache = Dict{UInt,Tuple{String,Type,Vector{Any}}}()
+const call_with_reactant_cache = Dict{
+    UInt,Tuple{Vector{UInt8},Type,Core.SimpleVector,DebugFrame}
+}()
 
 @inline function push_inst!(overdubbed_code::Vector{Any}, @nospecialize(inst::Any))
     push!(overdubbed_code, inst)
@@ -813,13 +895,18 @@ function traced_mi(mi)
     end
 end
 
-function push_debug_stack!(fname::String, file::String, line::Int64)
-    push!(Compiler.debugcache(), (; f_name=fname, file=file, line=line))
+@noinline function push_debug_stack!(frame::DebugFrame)
+    push!(Compiler.debugcache()::DebugCache, frame)
     return nothing
 end
 
-function pop_debug_stack!()
-    pop!(Compiler.debugcache())
+@noinline function push_debug_stack!(fname::String, file::String, line::Int64)
+    push!(Compiler.debugcache()::DebugCache, DebugFrame(fname, file, line))
+    return nothing
+end
+
+@noinline function pop_debug_stack!()
+    pop!(Compiler.debugcache()::DebugCache)
     return nothing
 end
 
@@ -831,26 +918,166 @@ end
 #      using a custom interpreter in type unstable code.
 # `redub_arguments` is `(typeof(original_function), map(typeof, original_args_tuple)...)`
 # Generate the LLVM IR for a native job. Also returns the address of the Julia value that each
-# global annotated with `julia.constgv` refers to, which the entry wrapper that
-# `call_llvm_generator` generates loads from an array that is passed in at run time.
+# global annotated with `julia.constgv` refers to, which `call_llvm_generator` lowers into
+# loads from a `Core.SimpleVector` relocation table passed in at run time.
 @static if GPUCOMPILER_2
     function emit_native_llvm(@nospecialize(job))
         # GPUCompiler 2 describes the references to Julia values with relocation records.
         # Keep them symbolic, so that no addresses get baked into the IR.
         llvm_module, meta = GPUCompiler.emit_llvm(job; resolve_relocations=false)
         gmap = Dict{String,Ptr{Cvoid}}()
-        for (rec, word) in GPUCompiler.resolved_relocations(meta.relocations)
+        relocs = meta.relocations::GPUCompiler.Relocations
+        for (rec, word) in GPUCompiler.resolved_relocations(relocs)
             if rec.kind === GPUCompiler.SlotSite
                 gmap[rec.name] = reinterpret(Ptr{Cvoid}, word)
             end
         end
-        return llvm_module, meta, gmap
+        return llvm_module::LLVM.Module, meta, gmap
     end
 else
     function emit_native_llvm(@nospecialize(job))
         llvm_module, meta = GPUCompiler.emit_llvm(job)
         return llvm_module, meta, copy(meta.gv_to_value)
     end
+end
+
+@inline function _position_before!(builder::LLVM.IRBuilder, inst::LLVM.Instruction)
+    @static if LLVM_10
+        LLVM.position!(builder, LLVM.before(inst))
+    else
+        LLVM.position!(builder, inst)
+    end
+    return nothing
+end
+
+@inline function _position_at_end!(builder::LLVM.IRBuilder, bb::LLVM.BasicBlock)
+    @static if LLVM_10
+        LLVM.position!(builder, LLVM.at_end(bb))
+    else
+        LLVM.position!(builder, bb)
+    end
+    return nothing
+end
+
+function _emit_svec_base!(builder::LLVM.IRBuilder, sv::LLVM.Value, jlvaluet::LLVM.LLVMType)
+    sv_decayed = LLVM.addrspacecast!(
+        builder, sv, LLVM.PointerType(LLVM.StructType(LLVM.LLVMType[]), 11)
+    )
+    return LLVM.bitcast!(builder, sv_decayed, LLVM.PointerType(jlvaluet, 11))
+end
+
+function _erase_dead_constgv_uses!(val::LLVM.Value)
+    for use in collect(LLVM.uses(val))
+        u = LLVM.user(use)
+        if isa(u, LLVM.LoadInst) &&
+            isempty(LLVM.uses(u)) &&
+            !Bool(LLVM.API.LLVMGetVolatile(u))
+            LLVM.erase!(u)
+        elseif isa(u, LLVM.BitCastInst)
+            _erase_dead_constgv_uses!(u)
+            isempty(LLVM.uses(u)) && LLVM.erase!(u)
+        end
+    end
+    return nothing
+end
+
+function _strip_tbaa_on_loads!(val::LLVM.Value, seen::Set{LLVM.Value}=Set{LLVM.Value}())
+    val in seen && return nothing
+    push!(seen, val)
+    for use in LLVM.uses(val)
+        u = LLVM.user(use)
+        if isa(u, LLVM.LoadInst)
+            delete!(LLVM.metadata(u), "tbaa")
+        elseif isa(u, LLVM.BitCastInst) ||
+            isa(u, LLVM.SelectInst) ||
+            isa(u, LLVM.PHIInst) ||
+            isa(u, LLVM.ConstantExpr)
+            _strip_tbaa_on_loads!(u, seen)
+        end
+    end
+    return nothing
+end
+
+function _lower_constgv_relocations!(
+    llvm_module::LLVM.Module, entry_f::LLVM.Function, gmap::Dict{String,Ptr{Cvoid}}
+)
+    # Internalize non-entry definitions and initialized non-constgv globals, then run
+    # GlobalDCE so dead functions and dead julia.constgv globals are pruned upfront.
+    for f in LLVM.functions(llvm_module)
+        if f != entry_f && !isempty(LLVM.blocks(f))
+            LLVM.linkage!(f, LLVM.API.LLVMInternalLinkage)
+        end
+    end
+    for g in LLVM.globals(llvm_module)
+        if !haskey(LLVM.metadata(g), "julia.constgv") && LLVM.initializer(g) !== nothing
+            LLVM.linkage!(g, LLVM.API.LLVMInternalLinkage)
+        end
+    end
+    LLVM.run!(LLVM.GlobalDCEPass(), llvm_module)
+
+    live_constgvs = LLVM.GlobalVariable[]
+    for g in collect(LLVM.globals(llvm_module))
+        haskey(LLVM.metadata(g), "julia.constgv") || continue
+        _erase_dead_constgv_uses!(g)
+        if isempty(LLVM.uses(g))
+            LLVM.erase!(g)
+            continue
+        end
+        init = LLVM.initializer(g)
+        if init !== nothing && !LLVM.isnull(init)
+            # On Julia versions without relocatable IR, codegen initializes
+            # the global with the address of the value instead.
+            addr, _ = Enzyme.Compiler.get_base_and_offset(
+                init; offsetAllowed=false, inttoptr=true
+            )
+            @assert isa(addr, LLVM.ConstantInt)
+            gmap[LLVM.name(g)] = reinterpret(Ptr{Cvoid}, convert(UInt, addr))
+        end
+        if !haskey(gmap, LLVM.name(g)) || gmap[LLVM.name(g)] == C_NULL
+            if precompiling()
+                throw(ReactantPrecompilationException(LLVM.name(g)))
+            end
+            LLVM.initializer(g) !== nothing &&
+                LLVM.linkage!(g, LLVM.API.LLVMInternalLinkage)
+            continue
+        end
+        push!(live_constgvs, g)
+    end
+
+    if isempty(live_constgvs)
+        LLVM.linkage!(entry_f, LLVM.API.LLVMInternalLinkage)
+        return Core.svec(), Tuple{LLVM.GlobalVariable,Int}[]
+    end
+
+    globals_vals = Any[]
+    val_to_idx = IdDict{Any,Int}()
+    reloc_gvs = Tuple{LLVM.GlobalVariable,Int}[]
+
+    for g in live_constgvs
+        obj = unsafe_pointer_to_objref(Base.reinterpret(Ptr{Cvoid}, gmap[LLVM.name(g)]))
+        # Use `get`/`setindex!` directly rather than `get!(::Function, ...)`: `IdDict`
+        # marks `get`/`setindex!` `@nospecialize`, whereas `get!` with a closure capturing
+        # `obj::Any` compiles a new specialization for every distinct global value type.
+        idx = get(val_to_idx, obj, 0)
+        if idx == 0
+            push!(globals_vals, obj)
+            idx = length(globals_vals)
+            val_to_idx[obj] = idx
+        end
+        push!(reloc_gvs, (g, idx))
+    end
+
+    # Make relocated globals writable internal slots and strip !tbaa from loads so
+    # entry-wrapper stores never violate immutable TBAA.
+    for (g, _) in reloc_gvs
+        LLVM.linkage!(g, LLVM.API.LLVMInternalLinkage)
+        LLVM.initializer!(g, LLVM.null(LLVM.global_value_type(g)))
+        LLVM.API.LLVMSetGlobalConstant(g, 0)
+        _strip_tbaa_on_loads!(g)
+    end
+
+    LLVM.linkage!(entry_f, LLVM.API.LLVMInternalLinkage)
+    return Core.svec(globals_vals...), reloc_gvs
 end
 
 function call_llvm_generator(
@@ -1056,44 +1283,16 @@ function call_llvm_generator(
             ts_ctx = GPUCompiler.JuliaContext()
             ctx = LLVM.context(ts_ctx)
             LLVM.activate(ctx)
+            llvm_module = nothing
             obj = try
                 # Run in the caller's world: code generation may format values of type
                 # parameters (e.g. GPUCompiler 2 mangles the signature to name relocations),
                 # whose `show` methods can come from packages loaded after Reactant.
                 llvm_module, p, gmap = Core._call_in_world_total(world, emit_native_llvm, job)
-                for g in LLVM.globals(llvm_module)
-                    haskey(LLVM.metadata(g), "julia.constgv") || continue
-                    init = LLVM.initializer(g)
-                    if init === nothing
-                        # a relocation slot: define it, so that the wrapper can fill it
-                        LLVM.linkage!(g, LLVM.API.LLVMExternalLinkage)
-                        LLVM.initializer!(g, LLVM.null(LLVM.global_value_type(g)))
-                    elseif !LLVM.isnull(init)
-                        # on Julia versions without relocatable IR, codegen initializes
-                        # the global with the address of the value instead
-                        addr, _ = Enzyme.Compiler.get_base_and_offset(
-                            init; offsetAllowed=false, inttoptr=true
-                        )
-                        @assert isa(addr, LLVM.ConstantInt)
-                        gmap[LLVM.name(g)] = reinterpret(Ptr{Cvoid}, convert(UInt, addr))
-                        LLVM.linkage!(g, LLVM.API.LLVMExternalLinkage)
-                        LLVM.initializer!(g, LLVM.null(LLVM.value_type(init)))
-                    end
-                end
-
-                llvm_fn_name = LLVM.name(p.entry)
 
                 jlvaluet = convert(LLVM.LLVMType, Any; allow_boxed=true)
                 ptrt = convert(LLVM.LLVMType, Core.LLVMPtr{Any,0}; allow_boxed=true)
-                wrapper_ft = LLVM.FunctionType(
-                    jlvaluet, LLVM.LLVMType[jlvaluet, ptrt, LLVM.Int32Type(), ptrt]
-                )
-                wrapper_f = LLVM.Function(llvm_module, "entry", wrapper_ft)
-
                 sfn = LLVM.subprogram(p.entry)
-                if sfn !== nothing
-                    LLVM.set_subprogram!(wrapper_f, sfn)
-                end
 
                 for f in LLVM.functions(llvm_module)
                     for b in LLVM.blocks(f)
@@ -1124,10 +1323,10 @@ function call_llvm_generator(
 
                             if shouldemit
                                 LLVM.@dispose b = LLVM.IRBuilder() begin
-                                    LLVM.position!(b, term)
+                                    _position_before!(b, term)
 
                                     if LLVM.subprogram(f) !== nothing
-                                        LLVM.debuglocation!(
+                                        LLVM.API.LLVMSetCurrentDebugLocation2(
                                             b,
                                             LLVM.DILocation(0, 0, LLVM.subprogram(f)),
                                         )
@@ -1142,119 +1341,56 @@ function call_llvm_generator(
                             end
                         end
                     end
-                    if false && !isempty(LLVM.blocks(f))
-                        LLVM.name!(f, "reactant\$" * LLVM.name(f))
-                        if Enzyme.Compiler.has_fn_attr(f, LLVM.EnumAttribute("optnone"))
-                            delete!(LLVM.function_attributes(f), LLVM.EnumAttribute("optnone"))
-                        end
-                        if Enzyme.Compiler.has_fn_attr(f, LLVM.EnumAttribute("noinline"))
-                            delete!(LLVM.function_attributes(f), LLVM.EnumAttribute("noinline"))
-                        end
-                        LLVM.linkage!(f, LLVM.API.LLVMInternalLinkage)
-                    end
                 end
 
-                globals = Any[]
+                globals, reloc_gvs = _lower_constgv_relocations!(llvm_module, p.entry, gmap)
+
+                wrapper_arg_tys = if isempty(globals)
+                    LLVM.LLVMType[jlvaluet, ptrt, LLVM.Int32Type()]
+                else
+                    LLVM.LLVMType[jlvaluet, ptrt, LLVM.Int32Type(), jlvaluet]
+                end
+                wrapper_ft = LLVM.FunctionType(jlvaluet, wrapper_arg_tys)
+                wrapper_f = LLVM.Function(llvm_module, "entry", wrapper_ft)
+
+                if sfn !== nothing
+                    LLVM.API.LLVMSetSubprogram(wrapper_f, sfn)
+                end
+
                 LLVM.@dispose builder = LLVM.IRBuilder() begin
                     entry = LLVM.BasicBlock(wrapper_f, "entry")
                     if LLVM.subprogram(wrapper_f) !== nothing
-                        LLVM.debuglocation!(
+                        LLVM.API.LLVMSetCurrentDebugLocation2(
                             builder,
                             LLVM.DILocation(0, 0, LLVM.subprogram(wrapper_f)),
                         )
                     end
-                    LLVM.position!(builder, entry)
+                    _position_at_end!(builder, entry)
 
                     args = collect(LLVM.Value, LLVM.parameters(wrapper_f))
                     args[2] = LLVM.bitcast!(builder, args[2], LLVM.PointerType(jlvaluet))
-                    args[4] = LLVM.bitcast!(builder, args[4], LLVM.PointerType(jlvaluet))
 
-                    for g in LLVM.globals(llvm_module)
-                        if LLVM.initializer(g) !== nothing
-                            LLVM.linkage!(g, LLVM.API.LLVMInternalLinkage)
-                        end
-                        if !haskey(LLVM.metadata(g), "julia.constgv")
-                            continue
-                        end
-                        if !haskey(gmap, LLVM.name(g)) || gmap[LLVM.name(g)] == C_NULL
-                            if precompiling()
-                                throw(ReactantPrecompilationException(LLVM.name(g)))
-                            end
-                            continue
-                        end
-                        gval = LLVM.load!(
-                            builder,
-                            jlvaluet,
-                            LLVM.gep!(
+                    if !isempty(reloc_gvs)
+                        sv_base = _emit_svec_base!(builder, args[4], jlvaluet)
+                        for (g, idx) in reloc_gvs
+                            slot_ptr = LLVM.inbounds_gep!(
                                 builder,
                                 jlvaluet,
-                                args[4],
-                                LLVM.Value[LLVM.ConstantInt(length(globals))],
-                            ),
-                        )
-                        push!(
-                            globals,
-                            unsafe_pointer_to_objref(
-                                Base.reinterpret(Ptr{Cvoid}, gmap[LLVM.name(g)])
-                            ),
-                        )
-                        LLVM.store!(
-                            builder,
-                            gval,
-                            LLVM.bitcast!(builder, g, LLVM.PointerType(jlvaluet)),
-                        )
-                    end
-
-                    profile_julia_fns = Any[push_debug_stack!, pop_debug_stack!]
-
-                    profile_llvm_fns = LLVM.Value[]
-                    for f in profile_julia_fns
-                        gval = LLVM.load!(
-                            builder,
-                            jlvaluet,
-                            LLVM.gep!(
+                                sv_base,
+                                LLVM.Value[LLVM.ConstantInt(idx)],
+                            )
+                            gval = LLVM.load!(builder, jlvaluet, slot_ptr)
+                            LLVM.alignment!(gval, sizeof(Ptr{Cvoid}))
+                            LLVM.store!(
                                 builder,
-                                jlvaluet,
-                                args[4],
-                                LLVM.Value[LLVM.ConstantInt(length(globals))],
-                            ),
-                        )
-                        push!(globals, f)
-                        push!(profile_llvm_fns, gval)
+                                gval,
+                                LLVM.bitcast!(builder, g, LLVM.PointerType(jlvaluet)),
+                            )
+                        end
                     end
-
-                    stringv = Core._call_in_world_total(world, traced_mi, mi)
-
-                    fname = LLVM.globalstring_ptr!(builder, stringv, "mi_name")
-
-                    m = mi.def
-
-                    file, line = Core._call_in_world_total(world, Base.updated_methodloc, m)
-                    file = LLVM.globalstring_ptr!(builder, file, "mi_file")
-
-                    jl_cstr_to_string, FT = Enzyme.Compiler.get_function!(
-                        llvm_module,
-                        "ijl_cstr_to_string",
-                        LLVM.FunctionType(jlvaluet, [LLVM.PointerType(LLVM.IntType(8))]),
-                    )
-                    fname = LLVM.call!(builder, FT, jl_cstr_to_string, [fname])
-
-                    file = LLVM.call!(builder, FT, jl_cstr_to_string, [file])
-
-                    line = Enzyme.Compiler.emit_box_int64!(
-                        builder, LLVM.ConstantInt(Int64(line))
-                    )
-
-                    Enzyme.Compiler.emit_apply_generic!(
-                        builder, LLVM.Value[profile_llvm_fns[1], fname, file, line]
-                    )
 
                     res = LLVM.call!(
                         builder, LLVM.function_type(p.entry), p.entry, args[1:3]
-                    )
-
-                    Enzyme.Compiler.emit_apply_generic!(
-                        builder, LLVM.Value[profile_llvm_fns[2]]
                     )
 
                     LLVM.ret!(builder, res)
@@ -1264,16 +1400,17 @@ function call_llvm_generator(
                     LLVM.EnumAttribute("alwaysinline"),
                 )
 
-                LLVM.run!(LLVM.GlobalOptPass(), llvm_module)
-
                 # Required for windows
                 for f in LLVM.functions(llvm_module)
                     if isempty(LLVM.blocks(f))
                         continue
                     end
-                    if !Enzyme.Compiler.has_fn_attr(
-                        f, LLVM.StringAttribute("frame-pointer")
-                    )
+                    has_fp = @static if LLVM_10
+                        haskey(LLVM.function_attributes(f), "frame-pointer")
+                    else
+                        Enzyme.Compiler.has_fn_attr(f, LLVM.StringAttribute("frame-pointer"))
+                    end
+                    if !has_fp
                         push!(
                             LLVM.function_attributes(f),
                             LLVM.StringAttribute("frame-pointer", "all"),
@@ -1284,12 +1421,23 @@ function call_llvm_generator(
                 if DEBUG_INTERP[]
                     Enzyme.API.EnzymeDumpModuleRef(llvm_module.ref)
                 end
-                mod = string(llvm_module)
-                if VERSION < v"1.11" && occursin("inttoptr", mod) && precompiling()
+                if VERSION < v"1.11" &&
+                    precompiling() &&
+                    occursin("inttoptr", string(llvm_module))
                     throw(ReactantPrecompilationException("Baked in global"))
                 end
-                mod, p.compiled[mi].ci.rettype, globals
+                mod = convert(Vector{UInt8}, llvm_module)
+                stringv = Core._call_in_world_total(world, traced_mi, mi)::String
+                file, line = Core._call_in_world_total(
+                    world, Base.updated_methodloc, mi.def
+                )
+                frame = DebugFrame(stringv, file::String, Int64(line::Integer))
+                mod, p.compiled[mi].ci.rettype, globals, frame
             finally
+                # GPUCompiler 2's LLVM.jl 10 port hands ownership of the module to the caller
+                @static if GPUCOMPILER_2 && LLVM_10
+                    llvm_module === nothing || LLVM.dispose(llvm_module)
+                end
                 LLVM.deactivate(ctx)
                 LLVM.dispose(ts_ctx)
             end
@@ -1300,7 +1448,8 @@ function call_llvm_generator(
         unlock(call_with_reactant_lock)
     end
 
-    mod, rt, globals = cached_compilation::Tuple{String,Type,Vector{Any}}
+    mod, rt, globals, frame =
+        cached_compilation::Tuple{Vector{UInt8},Type,Core.SimpleVector,DebugFrame}
 
     args_vec = push_inst!(overdubbed_code, Expr(:call, Vector{Any}, undef, length(fn_args)))
 
@@ -1310,40 +1459,44 @@ function call_llvm_generator(
         )
     end
 
+    push_inst!(overdubbed_code, Expr(:call, GlobalRef(Reactant, :push_debug_stack!), frame))
+
     preserve = push_inst!(overdubbed_code, Expr(:gc_preserve_begin, args_vec))
-    preserve2 = push_inst!(overdubbed_code, Expr(:gc_preserve_begin, globals))
     args_vec = push_inst!(overdubbed_code, Expr(:call, GlobalRef(Base, :pointer), args_vec))
     args_vec = push_inst!(
         overdubbed_code,
         Expr(:call, GlobalRef(Base, :reinterpret), Core.LLVMPtr{Any,0}, args_vec),
     )
-
-    globals_vec = push_inst!(
-        overdubbed_code, Expr(:call, GlobalRef(Base, :pointer), globals)
-    )
-    globals_vec = push_inst!(
-        overdubbed_code,
-        Expr(:call, GlobalRef(Base, :reinterpret), Core.LLVMPtr{Any,0}, globals_vec),
-    )
     n_args = length(fn_args)
 
-    result = push_inst!(
-        overdubbed_code,
+    llvmcall_expr = if isempty(globals)
         Expr(
             :call,
             GlobalRef(Base, :llvmcall),
             (mod, "entry"),
             Any,
-            Tuple{Any,Core.LLVMPtr{Any,0},Int32,Core.LLVMPtr{Any,0}},
+            Tuple{Any,Core.LLVMPtr{Any,0},Int32},
             f_arg,
             args_vec,
             Int32(n_args),
-            globals_vec,
-        ),
-    )
+        )
+    else
+        Expr(
+            :call,
+            GlobalRef(Base, :llvmcall),
+            (mod, "entry"),
+            Any,
+            Tuple{Any,Core.LLVMPtr{Any,0},Int32,Any},
+            f_arg,
+            args_vec,
+            Int32(n_args),
+            QuoteNode(globals),
+        )
+    end
+    result = push_inst!(overdubbed_code, llvmcall_expr)
 
     push_inst!(overdubbed_code, Expr(:gc_preserve_end, preserve))
-    push_inst!(overdubbed_code, Expr(:gc_preserve_end, preserve2))
+    push_inst!(overdubbed_code, Expr(:call, GlobalRef(Reactant, :pop_debug_stack!)))
     if RT !== nothing
         if !(rt <: RT)
             push_inst!(overdubbed_code, Expr(:call, Core.typeassert, result, RT))
@@ -1366,6 +1519,12 @@ function call_llvm_generator(
     if VERSION >= v"1.12-"
         code_info.isva = true
     end
+
+    # Never inline the generated llvmcall/debug-stack wrapper into native callers
+    # (e.g. `TracedUtils.elem_apply`), which would duplicate the embedded LLVM IR
+    # module and expose `overdubbed_code` internals to `rewrite_insts!` if the
+    # native caller is subsequently inlined into traced code.
+    code_info.inlining = 0x02
 
     code_info.min_world = min_world[]
     code_info.max_world = max_world[]

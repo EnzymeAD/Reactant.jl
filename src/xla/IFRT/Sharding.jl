@@ -36,12 +36,14 @@ function XLA.num_devices(sharding::Sharding)
 end
 
 function XLA.devices(sharding::Sharding)
-    ndevices = XLA.num_devices(sharding)
-    devices = Ref{NTuple{Int64(ndevices),Ptr{Cvoid}}}()
-    GC.@preserve sharding begin
-        MLIR.API.ifrt_sharding_to_device_list(sharding.ptr, devices)
+    ndevices = Int(XLA.num_devices(sharding))
+    devices = Vector{Device}(undef, ndevices)
+    GC.@preserve sharding devices begin
+        MLIR.API.ifrt_sharding_to_device_list(
+            sharding.ptr, Ptr{Ptr{Cvoid}}(pointer(devices))
+        )
     end
-    return map(Device, devices[])
+    return devices
 end
 
 function Base.convert(::Type{XLA.HloSharding}, sharding::Sharding)

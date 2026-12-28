@@ -494,17 +494,19 @@ struct GpuTargetConfigProto
     gpu_device_info::Union{Nothing,GpuDeviceInfoProto}
     platform_name::String
     runtime_version::Union{Nothing,RuntimeVersionProto}
+    target_compute_capability::Union{Nothing,GpuComputeCapabilityProto}
     autotune_results::Union{Nothing,xla_autotuning.AutotuneResults}
     device_description_str::String
 end
 PB.reserved_fields(::Type{GpuTargetConfigProto}) = (names = ["cuda_compute_capability", "rocm_compute_capability", "dnn_version_info"], numbers = Union{Int,UnitRange{Int}}[2, 3, 5])
-PB.default_values(::Type{GpuTargetConfigProto}) = (;gpu_device_info = nothing, platform_name = "", runtime_version = nothing, autotune_results = nothing, device_description_str = "")
-PB.field_numbers(::Type{GpuTargetConfigProto}) = (;gpu_device_info = 1, platform_name = 4, runtime_version = 8, autotune_results = 6, device_description_str = 7)
+PB.default_values(::Type{GpuTargetConfigProto}) = (;gpu_device_info = nothing, platform_name = "", runtime_version = nothing, target_compute_capability = nothing, autotune_results = nothing, device_description_str = "")
+PB.field_numbers(::Type{GpuTargetConfigProto}) = (;gpu_device_info = 1, platform_name = 4, runtime_version = 8, target_compute_capability = 9, autotune_results = 6, device_description_str = 7)
 
 function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:GpuTargetConfigProto}, _endpos::Int=0, _group::Bool=false)
     gpu_device_info = Ref{Union{Nothing,GpuDeviceInfoProto}}(nothing)
     platform_name = ""
     runtime_version = Ref{Union{Nothing,RuntimeVersionProto}}(nothing)
+    target_compute_capability = Ref{Union{Nothing,GpuComputeCapabilityProto}}(nothing)
     autotune_results = Ref{Union{Nothing,xla_autotuning.AutotuneResults}}(nothing)
     device_description_str = ""
     while !PB.message_done(d, _endpos, _group)
@@ -515,6 +517,8 @@ function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:GpuTargetConfigProto}, _
             platform_name = PB.decode(d, String)
         elseif field_number == 8
             PB.decode!(d, runtime_version)
+        elseif field_number == 9
+            PB.decode!(d, target_compute_capability)
         elseif field_number == 6
             PB.decode!(d, autotune_results)
         elseif field_number == 7
@@ -523,7 +527,7 @@ function PB.decode(d::PB.AbstractProtoDecoder, ::Type{<:GpuTargetConfigProto}, _
             Base.skip(d, wire_type)
         end
     end
-    return GpuTargetConfigProto(gpu_device_info[], platform_name, runtime_version[], autotune_results[], device_description_str)
+    return GpuTargetConfigProto(gpu_device_info[], platform_name, runtime_version[], target_compute_capability[], autotune_results[], device_description_str)
 end
 
 function PB.encode(e::PB.AbstractProtoEncoder, x::GpuTargetConfigProto)
@@ -531,6 +535,7 @@ function PB.encode(e::PB.AbstractProtoEncoder, x::GpuTargetConfigProto)
     !isnothing(x.gpu_device_info) && PB.encode(e, 1, x.gpu_device_info)
     !isempty(x.platform_name) && PB.encode(e, 4, x.platform_name)
     !isnothing(x.runtime_version) && PB.encode(e, 8, x.runtime_version)
+    !isnothing(x.target_compute_capability) && PB.encode(e, 9, x.target_compute_capability)
     !isnothing(x.autotune_results) && PB.encode(e, 6, x.autotune_results)
     !isempty(x.device_description_str) && PB.encode(e, 7, x.device_description_str)
     return position(e.io) - initpos
@@ -540,6 +545,7 @@ function PB._encoded_size(x::GpuTargetConfigProto)
     !isnothing(x.gpu_device_info) && (encoded_size += PB._encoded_size(x.gpu_device_info, 1))
     !isempty(x.platform_name) && (encoded_size += PB._encoded_size(x.platform_name, 4))
     !isnothing(x.runtime_version) && (encoded_size += PB._encoded_size(x.runtime_version, 8))
+    !isnothing(x.target_compute_capability) && (encoded_size += PB._encoded_size(x.target_compute_capability, 9))
     !isnothing(x.autotune_results) && (encoded_size += PB._encoded_size(x.autotune_results, 6))
     !isempty(x.device_description_str) && (encoded_size += PB._encoded_size(x.device_description_str, 7))
     return encoded_size

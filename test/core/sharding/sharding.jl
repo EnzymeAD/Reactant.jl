@@ -630,6 +630,27 @@ end
     end
 end
 
+batched_sum_abs2(x) = only(Reactant.Ops.batch(d -> (sum(abs2, d),), [x], [size(x, 1)]))
+batched_double!(x) = only(Reactant.Ops.batch(d -> (d .= 2 .* d; (d,)), [x], [size(x, 1)]))
+
+@testset "Ops.batch of a sharded input (#4058)" begin
+    if length(addressable_devices) ≥ 2
+        mesh = Sharding.Mesh(reshape(Reactant.devices()[1:2], 2), (:x,))
+        x = reshape(collect(1.0:8.0), 2, 4)
+        expected = vec(sum(abs2, x; dims=2))
+        for sharding in (
+            Sharding.NamedSharding(mesh, (:x, nothing)),
+            Sharding.NamedSharding(mesh, (nothing, nothing)),
+        )
+            x_ra = Reactant.to_rarray(x; sharding)
+            @test Array(@jit(batched_sum_abs2(x_ra))) ≈ expected
+            @test Array(@jit(batched_double!(x_ra))) ≈ 2 .* x
+        end
+    else
+        @warn "Not enough addressable devices to run sharding tests"
+    end
+end
+
 struct ShardedResultWrapper3844{A}
     x::A
 end

@@ -686,3 +686,35 @@ end
     @test Array(@jit(broadcast(k, a))) == k.(Array(a))
     @test eltype(@jit(broadcast(k, a))) == Int
 end
+
+@testset "fma" begin
+    for T in (Float16, Float32, Float64)
+        a = ConcreteRNumber(T(1.5))
+        b = ConcreteRNumber(T(-2.25))
+        c = ConcreteRNumber(T(0.75))
+        res = @jit fma(a, b, c)
+        @test res isa ConcreteRNumber{T}
+        @test res ≈ fma(T(1.5), T(-2.25), T(0.75))
+    end
+
+    # Mixed traced/host arguments and promotion
+    a32 = ConcreteRNumber(1.5f0)
+    @test @jit(fma(a32, 2.0f0, 0.5f0)) ≈ fma(1.5f0, 2.0f0, 0.5f0)
+    res64 = @jit fma(a32, 2.0, 3)
+    @test res64 isa ConcreteRNumber{Float64}
+    @test res64 ≈ fma(1.5, 2.0, 3.0)
+
+    # Integer and Bool traced fma
+    ai = ConcreteRNumber(Int32(3))
+    bi = ConcreteRNumber(Int32(4))
+    ci = ConcreteRNumber(Int32(5))
+    @test @jit(fma(ai, bi, ci)) == Int32(17)
+    @test @jit(fma(ConcreteRNumber(true), ConcreteRNumber(true), ConcreteRNumber(false))) ==
+        1
+
+    # Broadcast over arrays
+    xs = Reactant.to_rarray(Float32[1.0, -2.5, 3.25])
+    ys = Reactant.to_rarray(Float32[2.0, 3.0, -4.5])
+    zs = Reactant.to_rarray(Float32[0.5, -1.5, 0.25])
+    @test @jit(fma.(xs, ys, zs)) ≈ fma.(Array(xs), Array(ys), Array(zs))
+end

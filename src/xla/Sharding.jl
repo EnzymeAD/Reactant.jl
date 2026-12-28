@@ -126,7 +126,7 @@ function generate_device_list_from_iota_tile(
     tile_assignment_dimensions, iota_reshape_dims, iota_transpose_perm
 )
     # Generate device IDs using iota
-    num_devices = Int(prod(tile_assignment_dimensions))
+    num_devices = Int(prod(tile_assignment_dimensions))::Int
     ird = Int64.(iota_reshape_dims)
 
     # Permute the iota array if iota_transpose_perm is provided
@@ -136,14 +136,15 @@ function generate_device_list_from_iota_tile(
         # TODO(#2261): Simplify the permutedims
         iota_devices = collect(Int64, reshape(0:(num_devices - 1), reverse(ird)...))
 
-        iota_devices = permutedims(iota_devices, reverse(1:ndims(iota_devices)))
+        rev_perm = reverse(1:(ndims(iota_devices)::Int))
+        iota_devices = permutedims(iota_devices, rev_perm)
         iota_devices = permutedims(iota_devices, iota_transpose_perm)
-        iota_devices = permutedims(iota_devices, reverse(1:ndims(iota_devices)))
+        iota_devices = permutedims(iota_devices, rev_perm)
 
         return vec(iota_devices)
     else
         @assert num_devices == prod(ird)
-        return collect(0:(num_devices - 1))
+        return collect(Int64, 0:(num_devices - 1))
     end
 end
 
@@ -198,12 +199,12 @@ function Base.convert(::Type{CondensedOpSharding}, sharding::OpSharding)
         tile_assignment = generate_device_list(sharding)
     elseif type == OpShardingType.Other
         td = tile_assignment_dimensions(sharding)
+        device_list = generate_device_list(sharding)::Union{Vector{Int32},Vector{Int64}}
         tile_assignment = permutedims(
-            reshape(generate_device_list(sharding), Int64.(reverse(td))...),
-            reverse(1:length(td)),
+            reshape(device_list, Int64.(reverse(td))...), reverse(1:length(td))
         )
     else
-        error("Invalid sharding type: $(type)")
+        error(lazy"Invalid sharding type: $(type)")
     end
 
     return CondensedOpSharding(
@@ -215,9 +216,10 @@ function get_number_of_ways_dim_sharded(op_sharding::CondensedOpSharding{N}) whe
     op_sharding.type == OpShardingType.Replicated && return Int64[], 1
 
     if op_sharding.replicate_on_last_tile_dim
+        n = ndims(op_sharding.tile_assignment)::Int
         return (
-            size(op_sharding.tile_assignment)[1:(N - 1)],
-            size(op_sharding.tile_assignment, N),
+            size(op_sharding.tile_assignment)[1:(n - 1)],
+            size(op_sharding.tile_assignment, n),
         )
     end
     return size(op_sharding.tile_assignment), 1
@@ -229,32 +231,33 @@ function sharding_to_concrete_array_indices(
     if sharding.type == OpShardingType.Replicated || sharding.type == OpShardingType.Maximal
         return map(Returns(UnitRange.(1, shape)), logical_device_ids), false
     elseif sharding.type == OpShardingType.Other
-        partitions, num_replicas = get_number_of_ways_dim_sharded(sharding)
-        @assert length(partitions) == length(shape)
+        partitions_raw, num_replicas = get_number_of_ways_dim_sharded(sharding)
+        @assert length(partitions_raw) == length(shape)
+        partitions = partitions_raw::NTuple{N,Int}
         shape = reverse(shape)
 
         # XLA pads non-divisible dimensions up to `cld(dim, n_shards) * n_shards`
         # (matching `xla::HloSharding::TileShape`).
-        partitionable_shape = map(zip(shape, partitions)) do (dim, n_shards)
+        partitionable_shape = map(shape, partitions) do dim::Int, n_shards::Int
             return cld(dim, n_shards) * n_shards
         end
-        partitionable_shape = Tuple(partitionable_shape)
 
-        needs_padding = any(partitionable_shape .!= shape)
+        needs_padding = partitionable_shape != shape
 
         # Calculate indices for each dimension
-        axis_indices =
-            map(zip(partitionable_shape, shape, partitions)) do (dim_padded, dim, n_shards)
-                @assert dim > 0 "Invalid dimension: $dim"
-                @assert n_shards > 0 "Invalid number of shards: $n_shards"
-                n_shards == 1 && return [1:dim]
-                shard_size = dim_padded ÷ n_shards
+        axis_indices = map(
+            partitionable_shape, shape, partitions
+        ) do dim_padded::Int, dim::Int, n_shards::Int
+            @assert dim > 0 lazy"Invalid dimension: $dim"
+            @assert n_shards > 0 lazy"Invalid number of shards: $n_shards"
+            n_shards == 1 && return [1:dim]
+            shard_size = dim_padded ÷ n_shards
 
-                return [
-                    (i * shard_size + 1):min((i + 1) * shard_size, dim) for
-                    i in 0:(n_shards - 1)
-                ]
-            end
+            return [
+                (i * shard_size + 1):min((i + 1) * shard_size, dim) for
+                i in 0:(n_shards - 1)
+            ]
+        end
 
         indices = Dict{Int,NTuple{N,UnitRange{Int}}}()
         device_idx = 1
@@ -267,7 +270,7 @@ function sharding_to_concrete_array_indices(
 
         return map(Base.Fix1(getindex, indices), logical_device_ids), needs_padding
     else
-        error("Unsupported sharding type: $(sharding.type)")
+        error(lazy"Unsupported sharding type: $(sharding.type)")
     end
 end
 

@@ -80,6 +80,247 @@ function read_ptx_sreg_aggr_smem_size(;
 end
 
 """
+`applypriority_async_bulk`
+
+Applies the `evict_normal` L2 cache eviction priority
+to the address range `[ptr, ptr + size)`.
+Cache lines in that range that are present in L2
+and were previously marked `evict_last` are re-marked `evict_normal`;
+other L2 cache lines in the range are unaffected.
+The operation does not fetch data into L2.
+
+`ptr` must be a global pointer aligned to 128 bytes.
+`size` is the length of the range in bytes;
+it may be a runtime value and must be a multiple of 16.
+
+`evictPriority` defaults to `evict_normal` when omitted, which is the only
+legal value.
+
+The instruction completes as part of the bulk async-group;
+use the existing bulk-group commit and wait operations
+to synchronize with it.
+
+# Example
+```mlir
+nvvm.applypriority.async.bulk %ptr, %size
+nvvm.applypriority.async.bulk %ptr, %size evict_priority = evict_normal
+```
+
+[For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-applypriority)
+"""
+function applypriority_async_bulk(
+    ptr::Value, size::Value; evictPriority=nothing, location=Location()
+)
+    op_ty_results = IR.Type[]
+    operands = Value[ptr, size]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[]
+    !isnothing(evictPriority) &&
+        push!(attributes, NamedAttribute("evictPriority", evictPriority))
+
+    return create_operation(
+        "nvvm.applypriority.async.bulk",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=op_ty_results,
+        result_inference=false,
+    )
+end
+
+"""
+`applypriority_async_bulk_tensor`
+
+Applies the `evict_normal` L2 cache eviction priority
+to the tensor region of the tensor map `tmaDescriptor`
+selected by `coordinates` and `mode`.
+Cache lines in that region that are present in L2
+and were previously marked `evict_last` are re-marked `evict_normal`;
+other L2 cache lines in the region are unaffected.
+The operation does not fetch data into L2.
+
+`tmaDescriptor` must be a generic pointer to the tensor map.
+`mode` selects how the region is described:
+
+- `tile`: 1 to 5 `i32` coordinates, no `im2colOffsets`.
+- `im2col`: 3 to 5 `i32` coordinates and `dims - 2` `i16` `im2colOffsets`.
+- `im2col_w` and `im2col_w_128`: 3 to 5 `i32` coordinates
+  and exactly two `i16` `im2colOffsets`, the `wHalo` and `wOffset`.
+- `tile_gather4`: exactly five `i32` coordinates describing a 2D tensor:
+  the column index `x0` followed by the four row indices `y0` to `y3`.
+
+`evictPriority` defaults to `evict_normal` when omitted, which is the only
+legal value.
+
+The instruction completes as part of the bulk async-group;
+use the existing bulk-group commit and wait operations
+to synchronize with it.
+
+Examples:
+```mlir
+nvvm.applypriority.async.bulk.tensor %desc, box[%x] : !llvm.ptr
+nvvm.applypriority.async.bulk.tensor %desc, box[%x, %y, %z] im2col[%off] mode = im2col : !llvm.ptr
+nvvm.applypriority.async.bulk.tensor %desc, box[%x, %y0, %y1, %y2, %y3] mode = tile_gather4 : !llvm.ptr
+```
+
+[For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-applypriority)
+"""
+function applypriority_async_bulk_tensor(
+    tmaDescriptor::Value,
+    coordinates::Vector{Value},
+    im2colOffsets::Vector{Value};
+    mode=nothing,
+    evictPriority=nothing,
+    location=Location(),
+)
+    op_ty_results = IR.Type[]
+    operands = Value[tmaDescriptor, coordinates..., im2colOffsets...]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[]
+    push!(attributes, operandsegmentsizes([1, length(coordinates), length(im2colOffsets)]))
+    !isnothing(mode) && push!(attributes, NamedAttribute("mode", mode))
+    !isnothing(evictPriority) &&
+        push!(attributes, NamedAttribute("evictPriority", evictPriority))
+
+    return create_operation(
+        "nvvm.applypriority.async.bulk.tensor",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=op_ty_results,
+        result_inference=false,
+    )
+end
+
+"""
+`applypriority_async_bulk_tensor_override`
+
+Applies the `evict_normal` L2 cache eviction priority
+to the tensor region of the tensor map `tmaDescriptor`
+while overriding fields of the tensor map with explicit operands.
+Cache lines in that region that are present in L2
+and were previously marked `evict_last` are re-marked `evict_normal`;
+other L2 cache lines in the region are unaffected.
+The operation does not fetch data into L2.
+
+`tmaDescriptor` must be a generic pointer to the tensor map
+and `overrideAddr` must be a global pointer.
+The override variant is selected by which optional operands are provided:
+
+- Address-only: only `overrideAddr` is given;
+  the global base address of the tensor map is replaced.
+  Supported in `tile` (1D to 5D),
+  `im2col` and `im2col_w`/`im2col_w_128` (3D to 5D),
+  and `tile_gather4` (2D, requires five coordinates).
+- Dimension override (`tile`, 1D only):
+  `overrideAddr` plus one `tensorSize` element;
+  the global dimension is replaced too.
+- Dimension and stride override (`tile`, 2D to 5D only):
+  `overrideAddr` plus `tensorSize`, `lowerStride`, and `upperStride`;
+  the global dimensions and strides are replaced too.
+
+Each `i16` `tensorSize` element carries an 8-bit dimension value
+in its low eight bits;
+the high eight bits must be zero.
+
+`lowerStride` contains one `i32` element per stride.
+`upperStride` is a single `i16` packing one 4-bit upper field per stride,
+starting with stride 0 in the least significant nibble.
+For a tensor with `dims` dimensions, there are `dims - 1` stride fields;
+any unused bits of `upperStride` must be zero.
+For zero-based stride index `i`, the byte stride is computed as:
+```text
+upper_i = (zext(upperStride) >> (4 * i)) & 0xf
+stride_i = ((upper_i << 32) | zext(lowerStride[i])) << 4
+```
+For example, for a 3D tensor, `upperStride = 0x21` supplies
+upper fields 1 and 2 for strides 0 and 1, respectively.
+
+`overrideAddr` must be 16-byte aligned,
+and the 128 KiB range beginning at that address
+must be allocated and accessible while the instruction executes.
+When dimensions or strides are overridden,
+the tensor start coordinates must be zero at execution time.
+
+`coordinates`, `im2colOffsets`, and `mode` follow the same rules as
+`nvvm.applypriority.async.bulk.tensor`.
+
+`evictPriority` defaults to `evict_normal` when omitted, which is the only
+legal value.
+
+The instruction completes as part of the bulk async-group;
+use the existing bulk-group commit and wait operations
+to synchronize with it.
+
+Examples:
+```mlir
+nvvm.applypriority.async.bulk.tensor.override %desc, %addr, box[%x] : !llvm.ptr, !llvm.ptr<1>
+nvvm.applypriority.async.bulk.tensor.override %desc, %addr, box[%zero] tensor_size[%ts] : !llvm.ptr, !llvm.ptr<1>
+nvvm.applypriority.async.bulk.tensor.override %desc, %addr, box[%zero, %zero] tensor_size[%ts0, %ts1] lower_stride[%stride] upper_stride[%upper] : !llvm.ptr, !llvm.ptr<1>
+```
+
+[For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-applypriority)
+"""
+function applypriority_async_bulk_tensor_override(
+    tmaDescriptor::Value,
+    overrideAddr::Value,
+    coordinates::Vector{Value},
+    tensorSize::Vector{Value},
+    lowerStride::Vector{Value},
+    upperStride=nothing::Union{Nothing,Value};
+    im2colOffsets::Vector{Value},
+    mode=nothing,
+    evictPriority=nothing,
+    location=Location(),
+)
+    op_ty_results = IR.Type[]
+    operands = Value[
+        tmaDescriptor,
+        overrideAddr,
+        coordinates...,
+        tensorSize...,
+        lowerStride...,
+        im2colOffsets...,
+    ]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[]
+    !isnothing(upperStride) && push!(operands, upperStride)
+    push!(
+        attributes,
+        operandsegmentsizes([
+            1,
+            1,
+            length(coordinates),
+            length(tensorSize),
+            length(lowerStride),
+            Int(!isnothing(upperStride)),
+            length(im2colOffsets),
+        ]),
+    )
+    !isnothing(mode) && push!(attributes, NamedAttribute("mode", mode))
+    !isnothing(evictPriority) &&
+        push!(attributes, NamedAttribute("evictPriority", evictPriority))
+
+    return create_operation(
+        "nvvm.applypriority.async.bulk.tensor.override",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=op_ty_results,
+        result_inference=false,
+    )
+end
+
+"""
 `store_async_global`
 
 Performs an asynchronous store to global memory to the address given by 
@@ -5294,13 +5535,31 @@ The operation takes the following operands:
   Even phases have parity 0, odd phases have parity 1.
 - `scope`: This specifies the set of threads that directly observe the memory
   synchronizing effect of the `mbarrier.test.wait` operation.
-- `relaxed`: When set to true, the `arrive` operation has relaxed memory semantics
+- `relaxed`: When set to true, the `wait` operation has relaxed memory semantics
   and does not provide any ordering or visibility guarantees.
+- `phase`: Selects the PTX `.phase_type` qualifier. `none` (the default)
+  omits the qualifier and checks completion of the primary phase without
+  report results. `primary` checks completion of the primary phase and
+  enables the report result described below. `conditional` requires an
+  `i32` phase parity operand and checks completion of the conditional
+  phase, which can complete independently from the primary phase; it does
+  not produce report results. For `.layout::v0` mbarrier objects, the
+  primary and conditional phases complete in unison and `reportPredicate`
+  and `reportValue` are always zero.
 
 The operation returns a boolean value indicating whether the specified phase 
 has completed:
 - `true`: The immediately preceding phase has completed
 - `false`: The phase is still incomplete (current phase)
+
+With `phase = primary`, the result may alternatively be a
+`!llvm.struct<(i1, i1)>` containing the completion result and
+`reportPredicate`, or a `!llvm.struct<(i1, i1, i32)>` that also contains
+`reportValue` (a `.b8` value in PTX represented in the `i32` field). The
+`reportPredicate` and `reportValue` are undefined when completion is
+`false`. For `.layout::v1` mbarrier objects, the conditional phase advances
+only if the payload report is zero; if `reportPredicate` is zero,
+`reportValue` is guaranteed to be zero.
 
 **Memory ordering guarantees**: When this wait returns true, the following 
 ordering guarantees hold:
@@ -5319,6 +5578,9 @@ ordering guarantees hold:
 5. No ordering guarantee exists for memory accesses by the same thread
    between `mbarrier.arrive` and this wait.
 
+The phase selection and report results require `sm_90` or higher. Similarly, cluster scope and relaxed semantics
+also require `sm_90` or higher.
+
 [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-mbarrier-test-wait-try-wait)
 """
 function mbarrier_test_wait(
@@ -5327,6 +5589,7 @@ function mbarrier_test_wait(
     res=nothing::Union{Nothing,IR.Type},
     scope=nothing,
     relaxed=nothing,
+    mbarrierPhase=nothing,
     location=Location(),
 )
     op_ty_results = IR.Type[]
@@ -5337,6 +5600,8 @@ function mbarrier_test_wait(
     !isnothing(res) && push!(op_ty_results, res)
     !isnothing(scope) && push!(attributes, NamedAttribute("scope", scope))
     !isnothing(relaxed) && push!(attributes, NamedAttribute("relaxed", relaxed))
+    !isnothing(mbarrierPhase) &&
+        push!(attributes, NamedAttribute("mbarrierPhase", mbarrierPhase))
 
     return create_operation(
         "nvvm.mbarrier.test.wait",
@@ -5364,6 +5629,11 @@ Optionally, the `ticks` operand can be used to provide a custom timeout
 this operation and its operands are otherwise similar to those of the
 `nvvm.mbarrier.test.wait` Op.
 
+The `phase` attribute selects the PTX `.phase_type` qualifier using the
+same rules as the `nvvm.mbarrier.test.wait` operation mentioned above.
+
+The phase selection and report results require `sm_90` or higher.
+
 [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-mbarrier-test-wait-try-wait)
 """
 function mbarrier_try_wait(
@@ -5373,6 +5643,7 @@ function mbarrier_try_wait(
     res=nothing::Union{Nothing,IR.Type},
     scope=nothing,
     relaxed=nothing,
+    mbarrierPhase=nothing,
     location=Location(),
 )
     op_ty_results = IR.Type[]
@@ -5384,6 +5655,8 @@ function mbarrier_try_wait(
     !isnothing(res) && push!(op_ty_results, res)
     !isnothing(scope) && push!(attributes, NamedAttribute("scope", scope))
     !isnothing(relaxed) && push!(attributes, NamedAttribute("relaxed", relaxed))
+    !isnothing(mbarrierPhase) &&
+        push!(attributes, NamedAttribute("mbarrierPhase", mbarrierPhase))
 
     return create_operation(
         "nvvm.mbarrier.try_wait",
@@ -7996,7 +8269,7 @@ end
 """
 `tcgen05_mma_smem_desc`
 
-The `nvvm.tcgen05_mma_smem_desc` constructs a Shared Memory descriptor
+The `nvvm.tcgen05.mma_smem_desc` constructs a Shared Memory descriptor
 for tcgen05.mma. This descriptor is a 64-bit value which describes the
 properties of multiplicand matrix in shared memory including its location
 in the shared memory of the current CTA.
@@ -8005,10 +8278,10 @@ in the shared memory of the current CTA.
 +-----------+------+------------------------------------------------------+
 | Bit-field | Size | Description                                          |
 +-----------+------+------------------------------------------------------+
-| 0-13      | 14   | Matrix start address                                 |
-| 14-15     | 2    | Reserved                                             |
-| 16-29     | 14   | Leading dim relative-offset (or) absolute-address    |
-| 30-31     | 2    | Reserved                                             |
+| 0-14      | 15   | Matrix start address                                 |
+| 15        | 1    | Reserved                                             |
+| 16-30     | 15   | Leading dim relative-offset (or) absolute-address    |
+| 31        | 1    | Reserved                                             |
 | 32-45     | 14   | Stride dimension byte offset                         |
 | 46-48     | 3    | Fixed constant value of 0b001                        |
 | 49-51     | 3    | Matrix base offset                                   |
@@ -8025,6 +8298,14 @@ in the shared memory of the current CTA.
 |           |      |   (Values 3, 5 and 7 are invalid)                    |
 +-----------+------+------------------------------------------------------+    
 ```
+
+The start, leading, and stride operands are encoded values in 16-byte
+units; the four lowest bits of the byte address are omitted. The two
+address-bearing fields preserve 15 bits independently of the
+compilation target for family portability across targets with more
+than 256 KiB of shared memory. On Blackwell, bits 14 and 30 are
+reserved, but valid addresses leave them clear, so the emitted
+descriptors are unchanged.
 
 # Example
 ```mlir

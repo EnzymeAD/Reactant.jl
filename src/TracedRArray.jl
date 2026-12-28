@@ -357,7 +357,20 @@ function Base.similar(
     return (@opcall fill(zero(T), dims))::TracedRArray{T,N}
 end
 
+# `T(x)` has no method for a traced number, since it would have to return a `T`. Conversions
+# such as `T.(x)`, also inside a larger broadcast, use `TypeCast` instead.
+typecast(x) = x
+function typecast(bc::Broadcasted{Style}) where {Style}
+    f = if bc.f isa Type && bc.f <: Reactant.ReactantPrimitive
+        TracedUtils.TypeCast{bc.f}()
+    else
+        bc.f
+    end
+    return Broadcasted{Style}(f, map(typecast, bc.args), bc.axes)
+end
+
 function Base.copy(bc::Broadcasted{<:AbstractReactantArrayStyle{0}})
+    bc = typecast(bc)
     ElType = Broadcast.combine_eltypes(bc.f, bc.args)
     dest = copyto!(similar(bc, ElType), bc)
     return dest[CartesianIndex()]  # 0D broadcast needs to unwrap results
@@ -371,11 +384,8 @@ first_scalar(x::Broadcast.Extruded) = first_scalar(x.x)
 # we need to override the outer copy method to make sure we never fall back to scalar
 # iteration (see, e.g., CUDA.jl#145)
 function _copy(bc)
-    fn = if bc.f isa Type && bc.f <: Reactant.ReactantPrimitive
-        TracedUtils.TypeCast{bc.f}()
-    else
-        bc.f
-    end
+    bc = typecast(bc)
+    fn = bc.f
     ElType = Broadcast.combine_eltypes(fn, bc.args)
     # Special case a union{} return so we can see the better error message
     if ElType === Union{} || ElType == Any || ElType == TracedRNumber
@@ -1021,8 +1031,12 @@ function overloaded_map(f, x::AbstractArray, xs::AbstractArray...)
     @assert allequal(needs_unrolling) "All inputs to `overloaded_map` must be \
                                        unrolled or none of them. Open an issue."
     if needs_unrolling[1]
-        length(inputs) == 1 && return unrolled_map(f, only(inputs))
-        return unrolled_map(splat(f), zip(inputs...))
+        res = if length(inputs) == 1
+            unrolled_map(f, only(inputs))
+        else
+            unrolled_map(splat(f), zip(inputs...))
+        end
+        return _maybe_reshape(res, first(inputs))
     end
     return TracedUtils.elem_apply(f, inputs...)
 end
@@ -1399,25 +1413,29 @@ function unwrapped_broadcast(f::F, xs, original_dims) where {F}
     return _maybe_reshape(unrolled_map(f, xs), xs), original_dims, __Identity()
 end
 
-# Note: once traced_call supports internal mutations, we can use traced_call here
-function unrolled_map(f::F, itr) where {F}
-    y = Reactant.call_with_reactant(iterate, itr)
-    y === nothing && return []
-
-    first, state = y
-    res_first = Reactant.call_with_reactant(f, first)
-    result = [res_first]
-
+function _unrolled_map_grow!(dest::Vector{T}, f::F, itr, state) where {T,F}
     while true
         y = Reactant.call_with_reactant(iterate, itr, state)
-        y === nothing && break
+        y === nothing && return dest
 
         val, state = y
         res = Reactant.call_with_reactant(f, val)
-        push!(result, res)
+        if res isa T
+            push!(dest, res)
+        else
+            return _unrolled_map_grow!(Base.push_widen(dest, res), f, itr, state)
+        end
     end
+end
 
-    return result
+# Note: once traced_call supports internal mutations, we can use traced_call here
+function unrolled_map(f::F, itr) where {F}
+    y = Reactant.call_with_reactant(iterate, itr)
+    y === nothing && return Any[]
+
+    first, state = y
+    res_first = Reactant.call_with_reactant(f, first)
+    return _unrolled_map_grow!([res_first], f, itr, state)
 end
 
 # permutedims for TracedRArrays and wrappers

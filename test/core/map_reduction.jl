@@ -1,5 +1,5 @@
 # Tests for reduction and mapreduce operations
-using Reactant, Test, Enzyme, Statistics, FileCheck
+using Reactant, Test, Enzyme, Statistics, FileCheck, Functors
 using Reactant: TracedRArray, TracedRNumber
 
 const RunningOnTPU = Reactant.XLA.platform_name(Reactant.XLA.default_backend()) == "tpu"
@@ -530,5 +530,151 @@ mapped_sub(xs...) = stack(map(-, xs...))
 
             @test @jit(mapped_sub(x_ra)) ≈ mapped_sub(x_sliced) atol = 1e-5 rtol = 1e-5
         end
+    end
+end
+
+struct MapTestDense{W,B}
+    weight::W
+    bias::B
+end
+Functors.@functor MapTestDense
+
+struct MapTestAct end
+Functors.@functor MapTestAct
+
+function map_test_chain_loss(ls, inp)
+    h = inp
+    for l in ls
+        if l isa MapTestDense
+            h = sum(l.weight) + sum(l.bias) + h
+        end
+    end
+    return h
+end
+
+function map_test_trainstep(ls, inp)
+    g = Enzyme.gradient(Reverse, map_test_chain_loss, ls, Const(inp))[1]
+    return Functors.fmap(
+        (p, dp) -> (p isa AbstractArray && dp !== nothing) ? p .- 0.1f0 .* dp : p, ls, g
+    )
+end
+
+@testset "map over Vector of traced arrays with heterogeneous return types (#4095)" begin
+    x = Reactant.to_rarray(Float32[1, 2, 3])
+    y = Reactant.to_rarray(Float32[1, 2])
+    z2d = Reactant.to_rarray(Float32[1 2; 3 4])
+    w64 = Reactant.to_rarray(Float64[1, 2])
+
+    @testset "traced and nothing" begin
+        f(v) = map(a -> length(a) == 3 ? sum(a) : nothing, v)[1]
+        @test @jit(f((x, y))) ≈ 6.0f0
+        @test @jit(f([x, y])) ≈ 6.0f0
+
+        g(v) = map(a -> length(a) == 3 ? sum(a) : nothing, v)
+        res = @jit g([x, y])
+        @test res isa Vector{<:Union{Nothing,Reactant.ConcreteRNumber{Float32}}}
+        @test res[1] ≈ 6.0f0
+        @test res[2] === nothing
+
+        res_rev = @jit g([y, x])
+        @test res_rev isa Vector{<:Union{Nothing,Reactant.ConcreteRNumber{Float32}}}
+        @test res_rev[1] === nothing
+        @test res_rev[2] ≈ 6.0f0
+    end
+
+    @testset "host value widening" begin
+        f_host(v) = map(a -> length(a) == 3 ? 1 : 2.5, v)
+        @test @jit(f_host([x, y])) == Real[1, 2.5]
+        @test @jit(f_host([x, y])) isa Vector{Real}
+        @test @jit(f_host([y, x])) == Real[2.5, 1]
+    end
+
+    @testset "mixed traced and host numbers" begin
+        f_mix(v) = map(a -> length(a) == 3 ? sum(a) : 1.0f0, v)
+        res1 = @jit f_mix([x, y])
+        @test res1 isa Vector{Number}
+        @test res1[1] ≈ 6.0f0
+        @test res1[2] === 1.0f0
+
+        res2 = @jit f_mix([y, x])
+        @test res2 isa Vector{Number}
+        @test res2[1] === 1.0f0
+        @test res2[2] ≈ 6.0f0
+
+        f_sum_mix(v) = sum(a -> length(a) == 3 ? sum(a) : 1.0f0, v)
+        @test @jit(f_sum_mix([x, y])) ≈ 7.0f0
+        @test @jit(f_sum_mix([y, x])) ≈ 7.0f0
+    end
+
+    @testset "heterogeneous TracedRArray, SubArray, and NamedTuple results" begin
+        f_arr(v) = map(a -> a === nothing ? nothing : a .+ 1.0f0, v)
+        res_d = @jit f_arr(Any[x, z2d])
+        @test Array(res_d[1]) ≈ Float32[2, 3, 4]
+        @test Array(res_d[2]) ≈ Float32[2 3; 4 5]
+
+        res_opt = @jit f_arr(Any[x, nothing, z2d])
+        @test Array(res_opt[1]) ≈ Float32[2, 3, 4]
+        @test res_opt[2] === nothing
+        @test Array(res_opt[3]) ≈ Float32[2 3; 4 5]
+
+        f_el(v) = map(a -> a .* 2, v)
+        res_el = @jit f_el(Any[z2d, w64])
+        @test Array(res_el[1]) ≈ Float32[2 4; 6 8]
+        @test Array(res_el[2]) ≈ Float64[2, 4]
+
+        f_view(a, m) = map(identity, Any[a, view(m, :, 1)])
+        res_av = @jit f_view(x, z2d)
+        @test Array(res_av[1]) ≈ Float32[1, 2, 3]
+        @test Array(res_av[2]) ≈ Float32[1, 3]
+
+        f_nt1(v) = map(a -> (w=a .+ 1.0f0, b=sum(a)), v)
+        res_nt1 = @jit f_nt1(Any[x, z2d])
+        @test Array(res_nt1[1].w) ≈ Float32[2, 3, 4]
+        @test res_nt1[1].b ≈ 6.0f0
+        @test Array(res_nt1[2].w) ≈ Float32[2 3; 4 5]
+        @test res_nt1[2].b ≈ 10.0f0
+
+        f_nt2(v) = map(a -> a === nothing ? nothing : (ndims(a) == 1 ? (w=a,) : (k=a,)), v)
+        res_nt2 = @jit f_nt2(Any[x, z2d, nothing])
+        @test Array(res_nt2[1].w) ≈ Float32[1, 2, 3]
+        @test Array(res_nt2[2].k) ≈ Float32[1 2; 3 4]
+        @test res_nt2[3] === nothing
+    end
+
+    @testset "multi-arg map and multi-dimensional shape preservation" begin
+        f_two(u, v) = map((a, b) -> b === nothing ? nothing : a .+ b, u, v)
+        res2 = @jit f_two(Any[x, z2d], Any[x, nothing])
+        @test Array(res2[1]) ≈ Float32[2, 4, 6]
+        @test res2[2] === nothing
+
+        m_arr = reshape([x, y, y, x], 2, 2)
+        f_mat(v, s) = map(a -> length(a) == 3 ? sum(a) + s : nothing, v)
+        res_m = @jit f_mat(m_arr, ConcreteRNumber(1.0f0))
+        @test size(res_m) == (2, 2)
+        @test res_m[1, 1] ≈ 7.0f0
+        @test res_m[2, 1] === nothing
+        @test res_m[1, 2] === nothing
+        @test res_m[2, 2] ≈ 7.0f0
+
+        arr3_raw = Float32.(reshape(1:24, 2, 3, 4))
+        arr3 = Reactant.to_rarray(arr3_raw)
+        f_slices(a) = map(sum, eachslice(a; dims=(1, 2)))
+        res_sl = @jit f_slices(arr3)
+        @test size(res_sl) == size(f_slices(arr3_raw))
+        @test map(Float32, res_sl) ≈ f_slices(arr3_raw)
+    end
+
+    @testset "Functors.fmap + Enzyme.gradient over heterogeneous layer Vector" begin
+        y2 = Reactant.to_rarray(Float32[1, 2])
+        layers = Any[MapTestDense(x, y), MapTestAct(), MapTestDense(z2d, y2)]
+        updated = @jit map_test_trainstep(layers, ConcreteRNumber(1.0f0))
+        @test length(updated) == 3
+        @test updated[1] isa MapTestDense
+        @test updated[2] isa MapTestAct
+        @test updated[3] isa MapTestDense
+        @test Array(updated[1].weight) ≈ Float32[0.9, 1.9, 2.9]
+        @test Array(updated[1].bias) ≈ Float32[0.9, 1.9]
+        @test Array(updated[3].weight) ≈ Float32[0.9 1.9; 2.9 3.9]
+        @test Array(updated[3].bias) ≈ Float32[0.9, 1.9]
     end
 end

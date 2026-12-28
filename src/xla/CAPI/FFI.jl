@@ -959,7 +959,7 @@ mutable struct XLA_FFI_Communicator end
 
 struct XLA_FFI_Communicator_Request_Args
     struct_size::Csize_t
-    extension_start::Ptr{XLA_FFI_InternalExtension}
+    extension_start::Ptr{Cvoid}
     group_mode::XLA_FFI_CollectiveGroupMode
     groups::Ptr{XLA_FFI_ReplicaGroup}
     num_groups::Csize_t
@@ -979,7 +979,7 @@ struct XLA_FFI_Communicator_Request_Args
 end
 function Base.getproperty(x::Ptr{XLA_FFI_Communicator_Request_Args}, f::Symbol)
     f === :struct_size && return Ptr{Csize_t}(x + 0)
-    f === :extension_start && return Ptr{Ptr{XLA_FFI_InternalExtension}}(x + 8)
+    f === :extension_start && return Ptr{Ptr{Cvoid}}(x + 8)
     f === :group_mode && return Ptr{XLA_FFI_CollectiveGroupMode}(x + 16)
     f === :groups && return Ptr{Ptr{XLA_FFI_ReplicaGroup}}(x + 24)
     f === :num_groups && return Ptr{Csize_t}(x + 32)
@@ -995,7 +995,7 @@ csizeof(::Type{XLA_FFI_Communicator_Request_Args}) = Csize_t(48)
 
 struct XLA_FFI_Communicator_Get_Args
     struct_size::Csize_t
-    extension_start::Ptr{XLA_FFI_InternalExtension}
+    extension_start::Ptr{Cvoid}
     group_mode::XLA_FFI_CollectiveGroupMode
     groups::Ptr{XLA_FFI_ReplicaGroup}
     num_groups::Csize_t
@@ -1028,7 +1028,7 @@ struct XLA_FFI_Communicator_Get_Args
 end
 function Base.getproperty(x::Ptr{XLA_FFI_Communicator_Get_Args}, f::Symbol)
     f === :struct_size && return Ptr{Csize_t}(x + 0)
-    f === :extension_start && return Ptr{Ptr{XLA_FFI_InternalExtension}}(x + 8)
+    f === :extension_start && return Ptr{Ptr{Cvoid}}(x + 8)
     f === :group_mode && return Ptr{XLA_FFI_CollectiveGroupMode}(x + 16)
     f === :groups && return Ptr{Ptr{XLA_FFI_ReplicaGroup}}(x + 24)
     f === :num_groups && return Ptr{Csize_t}(x + 32)
@@ -1055,7 +1055,7 @@ end
 
 struct XLA_FFI_Window_Request_Args
     struct_size::Csize_t
-    extension_start::Ptr{XLA_FFI_InternalExtension}
+    extension_start::Ptr{Cvoid}
     group_mode::XLA_FFI_CollectiveGroupMode
     groups::Ptr{XLA_FFI_ReplicaGroup}
     num_groups::Csize_t
@@ -1085,7 +1085,7 @@ struct XLA_FFI_Window_Request_Args
 end
 function Base.getproperty(x::Ptr{XLA_FFI_Window_Request_Args}, f::Symbol)
     f === :struct_size && return Ptr{Csize_t}(x + 0)
-    f === :extension_start && return Ptr{Ptr{XLA_FFI_InternalExtension}}(x + 8)
+    f === :extension_start && return Ptr{Ptr{Cvoid}}(x + 8)
     f === :group_mode && return Ptr{XLA_FFI_CollectiveGroupMode}(x + 16)
     f === :groups && return Ptr{Ptr{XLA_FFI_ReplicaGroup}}(x + 24)
     f === :num_groups && return Ptr{Csize_t}(x + 32)
@@ -1103,7 +1103,7 @@ csizeof(::Type{XLA_FFI_Window_Request_Args}) = Csize_t(64)
 
 struct XLA_FFI_Window_Get_Args
     struct_size::Csize_t
-    extension_start::Ptr{XLA_FFI_InternalExtension}
+    extension_start::Ptr{Cvoid}
     group_mode::XLA_FFI_CollectiveGroupMode
     groups::Ptr{XLA_FFI_ReplicaGroup}
     num_groups::Csize_t
@@ -1136,7 +1136,7 @@ struct XLA_FFI_Window_Get_Args
 end
 function Base.getproperty(x::Ptr{XLA_FFI_Window_Get_Args}, f::Symbol)
     f === :struct_size && return Ptr{Csize_t}(x + 0)
-    f === :extension_start && return Ptr{Ptr{XLA_FFI_InternalExtension}}(x + 8)
+    f === :extension_start && return Ptr{Ptr{Cvoid}}(x + 8)
     f === :group_mode && return Ptr{XLA_FFI_CollectiveGroupMode}(x + 16)
     f === :groups && return Ptr{Ptr{XLA_FFI_ReplicaGroup}}(x + 24)
     f === :num_groups && return Ptr{Csize_t}(x + 32)
@@ -1164,14 +1164,13 @@ end
 
 struct XLA_FFI_KernelSpec
     struct_size::Csize_t
-    extension_start::Ptr{XLA_FFI_InternalExtension}
     name::XLA_FFI_ByteSpan
     data::Ptr{Cvoid}
     size::Csize_t
     format::XLA_FFI_SourceFormat
 end
 
-csizeof(::Type{XLA_FFI_KernelSpec}) = Csize_t(52)
+csizeof(::Type{XLA_FFI_KernelSpec}) = Csize_t(44)
 
 struct XLA_FFI_Dim3
     x::Int32
@@ -1203,13 +1202,12 @@ end
 
 struct XLA_FFI_KernelLaunchParams
     struct_size::Csize_t
-    extension_start::Ptr{XLA_FFI_InternalExtension}
     launch_dims::XLA_FFI_LaunchDims
     shared_mem_bytes::UInt32
     args::Ptr{XLA_FFI_KernelArgs}
 end
 
-csizeof(::Type{XLA_FFI_KernelLaunchParams}) = Csize_t(64)
+csizeof(::Type{XLA_FFI_KernelLaunchParams}) = Csize_t(56)
 
 mutable struct XLA_FFI_RecordContext end
 
@@ -1222,11 +1220,10 @@ end
 
 struct XLA_FFI_RecordKernel
     struct_size::Csize_t
-    extension_start::Ptr{XLA_FFI_InternalExtension}
     kernel::Ptr{XLA_FFI_Kernel}
 end
 
-csizeof(::Type{XLA_FFI_RecordKernel}) = Csize_t(24)
+csizeof(::Type{XLA_FFI_RecordKernel}) = Csize_t(16)
 
 struct XLA_FFI_RecordApi
     create_launch::Ptr{Cvoid}
@@ -1263,10 +1260,10 @@ const XLA_FFI_Extension_Collectives = 129
 
 const XLA_FFI_Extension_Collectives_MajorVersion = 0
 
-const XLA_FFI_Extension_Collectives_MinorVersion = 3
+const XLA_FFI_Extension_Collectives_MinorVersion = 4
 
 const XLA_FFI_Extension_Record = 128
 
 const XLA_FFI_Extension_Record_MajorVersion = 0
 
-const XLA_FFI_Extension_Record_MinorVersion = 7
+const XLA_FFI_Extension_Record_MinorVersion = 8

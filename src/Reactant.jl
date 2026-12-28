@@ -9,7 +9,9 @@ using ReactantCore:
     MissingTracedValue,
     materialize_traced_array,
     Periodic,
-    Binomial
+    Binomial,
+    RNumber,
+    RealOrRReal
 
 using LinearAlgebra: LinearAlgebra, RowMaximum, NoPivot
 using Random: Random, AbstractRNG
@@ -60,6 +62,14 @@ end
 
 struct ReactantABI <: EnzymeCore.ABI end
 
+using LLVM: LLVM
+using GPUCompiler: GPUCompiler
+
+# GPUCompiler 2 and LLVM.jl 10 changed some of the interfaces that Reactant extends and calls.
+# Reactant supports both GPUCompiler 1 & 2 and LLVM.jl 9 & 10, selecting with these constants.
+const GPUCOMPILER_2 = pkgversion(GPUCompiler) >= v"2"
+const LLVM_10 = pkgversion(LLVM) >= v"10"
+
 include("PrimitiveTypes.jl")
 include("mlir/MLIR.jl")
 include("xla/XLA.jl")
@@ -81,8 +91,13 @@ function ancestor(T::Type{<:AbstractArray})
         p_T == T && return T
         return ancestor(p_T)
     end
-    @warn "`Adapt.parent_type` is not implemented for $(T). Assuming $T isn't a wrapped \
-           array." maxlog = 1
+    @warn LazyString(
+        "`Adapt.parent_type` is not implemented for ",
+        T,
+        ". Assuming ",
+        T,
+        " isn't a wrapped array.",
+    ) maxlog = 1
     return T
 end
 
@@ -322,10 +337,13 @@ export ConcreteRArray,
     @trace,
     within_compile,
     @annotate,
-    annotate
+    annotate,
+    RealOrRReal
 
 @static if VERSION ≥ v"1.11"
-    @eval $(Expr(:public, :Periodic, :Binomial, :TracedEnum, :ConcreteEnum, :devices))
+    @eval $(Expr(
+        :public, :Periodic, :Binomial, :TracedEnum, :ConcreteEnum, :devices, :RNumber
+    ))
 end
 
 const registry = Ref{Union{Nothing,MLIR.IR.DialectRegistry}}()
@@ -344,7 +362,8 @@ end
 
 const passes_initialized = Ref(false)
 function initialize_dialect()
-    registry[] = MLIR.IR.DialectRegistry()
+    # (lives as long as the process)
+    registry[] = MLIR.IR.mark_untracked(MLIR.IR.DialectRegistry())
     MLIR.API.InitializeRegistry(registry[])
     if !passes_initialized[]
         MLIR.API.InitializePasses(registry[])

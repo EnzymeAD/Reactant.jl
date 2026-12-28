@@ -34,21 +34,25 @@ end
 function XLA.devices(client::Client)
     @assert client.client != C_NULL "Client is null"
     ndevices = Int(XLA.num_devices(client))
-    devices = Ref{NTuple{ndevices,Ptr{Cvoid}}}()
+    # `Device` is an `isbits` wrapper around a single `Ptr{Cvoid}`, so C can populate
+    # `Vector{Device}` directly without a temporary buffer.
+    devices = Vector{Device}(undef, ndevices)
     GC.@preserve client devices begin
-        MLIR.API.ClientGetDevices(client.client, devices)
+        MLIR.API.ClientGetDevices(client.client, Ptr{Ptr{Cvoid}}(pointer(devices)))
     end
-    return [Device(device) for device in devices[]]
+    return devices
 end
 
 function XLA.addressable_devices(client::Client)
     @assert client.client != C_NULL "Client is null"
     naddressable_devices = Int(XLA.num_addressable_devices(client))
-    addressable_devices = Ref{NTuple{naddressable_devices,Ptr{Cvoid}}}()
+    addressable_devices = Vector{Device}(undef, naddressable_devices)
     GC.@preserve client addressable_devices begin
-        MLIR.API.ClientGetAddressableDevices(client.client, addressable_devices)
+        MLIR.API.ClientGetAddressableDevices(
+            client.client, Ptr{Ptr{Cvoid}}(pointer(addressable_devices))
+        )
     end
-    return [Device(device) for device in addressable_devices[]]
+    return addressable_devices
 end
 
 function XLA.process_index(client::Client)

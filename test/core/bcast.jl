@@ -406,3 +406,38 @@ end
     expected_xx = xx_jl .- (m_jl ./ (1 - β1)) ./ (sqrt.(vv_jl ./ (1 - β2)) .+ ϵ) .* η
     @test Array(xx) ≈ expected_xx
 end
+
+@testset "type conversion inside a larger broadcast" begin
+    x, y = rand(Float64, 4), rand(Float32, 4)
+    x_ra, y_ra = Reactant.to_rarray(x), Reactant.to_rarray(y)
+
+    outer(x, y) = y .* Float32.(x)
+    same_type(x, y) = y .* Float64.(x)
+    nested(x, y) = Float64.(Float32.(x) .+ y) ./ (1 .+ Float32.(x .* 2))
+    not_traced(x, y) = y .* Float32.(2.5) .+ Float32.([1.0, 2.0, 3.0, 4.0])
+    function in_place(x, y)
+        z = similar(y)
+        z .= y .* Float32.(x)
+        return z
+    end
+
+    for f in (outer, same_type, nested, not_traced, in_place)
+        res, expected = @jit(f(x_ra, y_ra)), f(x, y)
+        @test Array(res) ≈ expected
+        @test eltype(Array(res)) == eltype(expected)
+    end
+    to_int(x, y) = y .+ Int32.(round.(x))
+    @test Array(@jit(to_int(x_ra, y_ra))) ≈ to_int(x, y)
+
+    n_ra = Reactant.to_rarray(2.5; track_numbers=true)
+    single(n) = 2 .* Float32.(n)
+    @test @jit(single(n_ra)) == 5.0f0
+    @test @jit(single(n_ra)) isa ConcreteRNumber{Float32}
+    mixed(n, y) = y .* Float32.(n)
+    @test Array(@jit(mixed(n_ra, y_ra))) ≈ y .* 2.5f0
+
+    loss(x, y) = sum(y .* Float32.(x))
+    dx, dy = @jit(Enzyme.gradient(Reverse, loss, x_ra, y_ra))
+    @test Array(dx) ≈ y
+    @test Array(dy) ≈ x
+end

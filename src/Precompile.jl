@@ -65,5 +65,6 @@ if Reactant_jll.is_available()
 
         XLA.free_client(client)
         deinitialize_dialect()
+        Base.@lock call_with_reactant_lock empty!(call_with_reactant_cache)
     end
 end

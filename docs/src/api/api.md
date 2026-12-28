@@ -23,6 +23,8 @@ ReactantCore.@annotate
 ReactantCore.annotate
 Binomial
 Periodic
+ReactantCore.RNumber
+ReactantCore.RealOrRReal
 ```
 
 ## Converting Data

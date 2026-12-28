@@ -101,7 +101,9 @@ function register_thunk(
     tag = if body in keys(__thunk_rev_body_cache)
         __thunk_rev_body_cache[body]
     else
-        fname2 = gensym(Symbol(Symbol(f), :_reactant))
+        u = Base.unwrap_unionall(f)
+        fname = u isa Union{Function,DataType} ? nameof(u) : nameof(typeof(f))
+        fname2 = gensym(Symbol(fname, :_reactant))
         __thunk_rev_body_cache[body] = fname2
         __thunk_fwd_body_cache[fname2] = body
         fname2

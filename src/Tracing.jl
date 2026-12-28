@@ -110,7 +110,7 @@ Base.@nospecializeinfer function traced_tuple_type_inner(
                 traced_type_inner(T.body, seen, mode, track_numbers, ndevices, runtime),
             )
         end
-        throw(AssertionError("Type $T is not concrete type or concrete tuple"))
+        throw(AssertionError(lazy"Type $T is not concrete type or concrete tuple"))
     end
     TT = Union{Type,Core.TypeofVararg,TypeVar}[]
     params = (T::DataType).parameters::Core.SimpleVector
@@ -154,11 +154,12 @@ Base.@nospecializeinfer function traced_type_inner(
     if T.lb === Union{} && T.ub === Any
         return T
     else
-        return TypeVar(
-            T.name,
-            traced_type_inner(T.lb, seen, mode, track_numbers, ndevices, runtime),
-            traced_type_inner(T.ub, seen, mode, track_numbers, ndevices, runtime),
-        )
+        lb = traced_type_inner(T.lb, seen, mode, track_numbers, ndevices, runtime)
+        ub = traced_type_inner(T.ub, seen, mode, track_numbers, ndevices, runtime)
+        if lb === T.lb && ub === T.ub
+            return T
+        end
+        return TypeVar(T.name, lb, ub)
     end
 end
 
@@ -170,6 +171,16 @@ Base.@nospecializeinfer function traced_type_inner(
     @nospecialize(ndevices),
     @nospecialize(runtime)
 )
+    if T isa UnionAll
+        v = traced_type_inner(T.var, seen, mode, track_numbers, ndevices, runtime)
+        if v === T.var
+            body = traced_type_inner(T.body, seen, mode, track_numbers, ndevices, runtime)
+            return body === T.body ? T : UnionAll(T.var, body)
+        elseif T.body isa DataType && T.body.parameters[2] === T.var
+            return UnionAll(v, NamedTuple{T.body.parameters[1],v})
+        end
+        return T
+    end
     N = T.parameters[1]
     V = T.parameters[2]
     return NamedTuple{N,traced_type_inner(V, seen, mode, track_numbers, ndevices, runtime)}
@@ -188,7 +199,7 @@ Base.@nospecializeinfer @inline function dict_value(
     elseif T <: Dict && length(T.parameters) >= 2
         T.parameters[2]
     else
-        error("Could not get element type of $T")
+        error(lazy"Could not get element type of $T")
     end
 end
 
@@ -403,16 +414,20 @@ Base.@nospecializeinfer function traced_type_inner(
     if mode == ConcreteToTraced
         throw("TracedRArray cannot be traced")
     elseif mode == TracedToConcrete
+        T´ = Base.unwrap_unionall(T)
+        ElT, N = T´.parameters
         if runtime isa Val{:PJRT}
-            return ConcretePJRTArray{T.parameters[1],T.parameters[2],_unwrap_val(ndevices)}
+            A = ConcretePJRTArray{ElT,N,_unwrap_val(ndevices)}
         elseif runtime isa Val{:IFRT}
-            return ConcreteIFRTArray{
-                T.parameters[1],
-                T.parameters[2],
+            A = ConcreteIFRTArray{
+                ElT,
+                N,
                 Nothing, # TODO(#2251): check if we can ensure no padding??
             }
+        else
+            error("Unsupported runtime $runtime")
         end
-        error("Unsupported runtime $runtime")
+        return Base.rewrap_unionall(A, T)
     elseif mode == TracedToJAX
         return jax_dtype_struct_type(T)
     elseif mode == TracedTrack || mode == NoStopTracedTrack || mode == TracedSetPath
@@ -477,6 +492,13 @@ Base.@nospecializeinfer function traced_type_inner(
         return AbstractArray{
             traced_type_inner(eltype(A), seen, mode, track_numbers, ndevices, runtime)
         }
+    elseif mode == TracedToConcrete
+        if T !== Union{} && T <: TracedRNumber
+            return AbstractArray
+        end
+        return AbstractArray{
+            traced_type_inner(eltype(A), seen, mode, track_numbers, ndevices, runtime)
+        }
     else
         return A
     end
@@ -505,6 +527,13 @@ Base.@nospecializeinfer function traced_type_inner(
         return AbstractArray{
             traced_type_inner(eltype(A), seen, mode, track_numbers, ndevices, runtime),
             ndims(A),
+        }
+    elseif mode == TracedToConcrete
+        if T !== Union{} && T <: TracedRNumber
+            return AbstractArray{S,N} where {S}
+        end
+        return AbstractArray{
+            traced_type_inner(T, seen, mode, track_numbers, ndevices, runtime),N
         }
     else
         return A
@@ -596,16 +625,92 @@ Base.@nospecializeinfer function traced_type_inner(
 end
 
 Base.@nospecializeinfer function traced_type_inner(
-    @nospecialize(OA::Type{SubArray{T,N,P,I,L}}),
+    @nospecialize(RA::Type{<:Base.ReshapedArray}),
     seen,
     mode::TraceMode,
     @nospecialize(track_numbers::Type),
     @nospecialize(ndevices),
     @nospecialize(runtime)
-) where {T,N,P,I,L}
+)
+    if RA isa UnionAll
+        u = Base.unwrap_unionall(RA)::DataType
+        v = if RA.var === u.parameters[4]
+            RA.var
+        else
+            traced_type_inner(RA.var, seen, mode, track_numbers, ndevices, runtime)
+        end
+        if v === RA.var
+            body = traced_type_inner(RA.body, seen, mode, track_numbers, ndevices, runtime)
+            return body === RA.body ? RA : UnionAll(RA.var, body)
+        end
+        return RA
+    end
+    T, N, P, MI = (RA::DataType).parameters
     P2 = traced_type_inner(P, seen, mode, track_numbers, ndevices, runtime)
-    I2 = traced_type_inner(I, seen, mode, track_numbers, ndevices, runtime)
-    T2 = eltype(P2)
+    P_closed =
+        P isa Type &&
+        !Base.has_free_typevars(P) &&
+        P2 isa Type &&
+        !Base.has_free_typevars(P2)
+    T2 = if P_closed && T === eltype(P)
+        eltype(P2)
+    elseif !P_closed &&
+        mode == TracedToConcrete &&
+        T isa Type &&
+        T !== Union{} &&
+        T <: TracedRNumber
+        S = TypeVar(:S)
+        return UnionAll(S, Base.ReshapedArray{S,N,P2,MI})
+    else
+        traced_type_inner(T, seen, mode, track_numbers, ndevices, runtime)
+    end
+    if T2 === T && P2 === P
+        return RA
+    end
+    return Base.ReshapedArray{T2,N,P2,MI}
+end
+
+Base.@nospecializeinfer function traced_type_inner(
+    @nospecialize(OA::Type{<:SubArray}),
+    seen,
+    mode::TraceMode,
+    @nospecialize(track_numbers::Type),
+    @nospecialize(ndevices),
+    @nospecialize(runtime)
+)
+    if OA isa UnionAll
+        u = Base.unwrap_unionall(OA)::DataType
+        var_track_numbers = OA.var === u.parameters[4] ? Union{} : track_numbers
+        v = traced_type_inner(OA.var, seen, mode, var_track_numbers, ndevices, runtime)
+        if v === OA.var
+            body = traced_type_inner(OA.body, seen, mode, track_numbers, ndevices, runtime)
+            return body === OA.body ? OA : UnionAll(OA.var, body)
+        end
+        return OA
+    end
+    T, N, P, I, L = (OA::DataType).parameters
+    P2 = traced_type_inner(P, seen, mode, track_numbers, ndevices, runtime)
+    I2 = traced_type_inner(I, seen, mode, Union{}, ndevices, runtime)
+    P_closed =
+        P isa Type &&
+        !Base.has_free_typevars(P) &&
+        P2 isa Type &&
+        !Base.has_free_typevars(P2)
+    T2 = if P_closed && T === eltype(P)
+        eltype(P2)
+    elseif !P_closed &&
+        mode == TracedToConcrete &&
+        T isa Type &&
+        T !== Union{} &&
+        T <: TracedRNumber
+        S = TypeVar(:S)
+        return UnionAll(S, SubArray{S,N,P2,I2,L})
+    else
+        traced_type_inner(T, seen, mode, track_numbers, ndevices, runtime)
+    end
+    if T2 === T && P2 === P && I2 === I
+        return OA
+    end
     return SubArray{T2,N,P2,I2,L}
 end
 
@@ -752,10 +857,10 @@ Base.@nospecializeinfer function traced_type_inner(
         end
         aT = Base.argument_datatype(T)
         if isnothing(aT)
-            throw(TracedTypeError("Unhandled type $T"))
+            throw(TracedTypeError(lazy"Unhandled type $T"))
         end
         if isnothing(Base.datatype_fieldcount(aT))
-            throw(TracedTypeError("Unhandled type $T, aT=$aT"))
+            throw(TracedTypeError(lazy"Unhandled type $T, aT=$aT"))
         end
         return T
     end
@@ -772,7 +877,7 @@ Base.@nospecializeinfer function traced_type_inner(
         if T isa DataType && length(T.parameters::Core.SimpleVector) == 0 || T <: Type
             return T
         end
-        throw(TracedTypeError("Unhandled abstract type $T"))
+        throw(TracedTypeError(lazy"Unhandled abstract type $T"))
     end
 
     if T <: Tuple
@@ -1147,7 +1252,7 @@ function repromote_parameter_with_bound(
             param <: Base.rewrap_unionall(branch, bound) || continue
             return repromote_parameter_with_bound(param, bound, typevar, resolved, branch)
         end
-        error("$param does not match any branch of $bound")
+        error(lazy"$param does not match any branch of $bound")
     end
 
     d = typevar_dict(body)
@@ -1186,7 +1291,7 @@ end
 abstract type TracedTypeException <: Exception end
 
 struct TracedTypeError <: TracedTypeException
-    msg::String
+    msg::Union{String,LazyString}
 end
 function Base.showerror(io::IO, err::TracedTypeError)
     print(io, "TracedTypeError: ")
@@ -1317,6 +1422,17 @@ Base.@nospecializeinfer function make_tracer_via_immutable_constructor(
     y = TT(flds...)
     seen[prev] = y
     return y
+end
+
+@noinline function _make_tracer_mismatch_error(
+    @nospecialize(RT), @nospecialize(TT), i::Int, @nospecialize(FT), @nospecialize(xi2)
+)
+    name = Base.invokelatest(fieldname, TT, i)
+    throw(
+        AssertionError(
+            lazy"Could not recursively make tracer of object of type $RT into $TT at field $i (named $name), need object of type $FT found object of type $(Core.Typeof(xi2)) ",
+        ),
+    )
 end
 
 Base.@nospecializeinfer function make_tracer_unknown(
@@ -1458,18 +1574,10 @@ Base.@nospecializeinfer function make_tracer_unknown(
                         )
                         changed = true
                     else
-                        throw(
-                            AssertionError(
-                                "Could not recursively make tracer of object of type $RT into $TT at field $i (named $(fieldname(TT, i))), need object of type $FT found object of type $(Core.Typeof(xi2)) ",
-                            ),
-                        )
+                        _make_tracer_mismatch_error(RT, TT, i, FT, xi2)
                     end
                 else
-                    throw(
-                        AssertionError(
-                            "Could not recursively make tracer of object of type $RT into $TT at field $i (named $(fieldname(TT, i))), need object of type $FT found object of type $(Core.Typeof(xi2)) ",
-                        ),
-                    )
+                    _make_tracer_mismatch_error(RT, TT, i, FT, xi2)
                 end
             end
             flds[i] = xi2
@@ -2012,6 +2120,151 @@ Base.@nospecializeinfer function make_tracer(
     else
         return prev
     end
+end
+
+Base.@nospecializeinfer function make_tracer(
+    seen,
+    @nospecialize(prev::Base.ReshapedArray),
+    @nospecialize(path),
+    mode;
+    @nospecialize(track_numbers::Type = Union{}),
+    @nospecialize(sharding = Sharding.NoSharding()),
+    @nospecialize(runtime = nothing),
+    kwargs...,
+)
+    RT = Core.Typeof(prev)
+    if haskey(seen, prev)
+        if mode == TracedToTypes
+            push!(path, seen[prev])
+            return nothing
+        elseif mode != NoStopTracedTrack
+            return seen[prev]
+        end
+    elseif mode == TracedToTypes
+        push!(path, RT)
+        seen[prev] = VisitedObject(length(seen) + 1)
+        make_tracer(
+            seen,
+            prev.parent,
+            path,
+            mode;
+            track_numbers,
+            sharding=Base.getproperty(sharding, 1),
+            runtime,
+            kwargs...,
+        )
+        push!(path, prev.dims, prev.mi)
+        return nothing
+    end
+    parent2 = make_tracer(
+        seen,
+        prev.parent,
+        append_path(path, 1),
+        mode;
+        track_numbers,
+        sharding=Base.getproperty(sharding, 1),
+        runtime,
+        kwargs...,
+    )
+    if parent2 === prev.parent
+        seen[prev] = prev
+        return prev
+    end
+    T = RT.parameters[1]
+    N = RT.parameters[2]
+    res = if T === eltype(prev.parent)
+        Base.ReshapedArray(parent2, prev.dims, prev.mi)
+    else
+        T2 = traced_type(T, Val(mode), track_numbers, sharding, runtime)
+        Base.ReshapedArray{T2,N,Core.Typeof(parent2),Core.Typeof(prev.mi)}(
+            parent2, prev.dims, prev.mi
+        )
+    end
+    seen[prev] = res
+    return res
+end
+
+Base.@nospecializeinfer function make_tracer(
+    seen,
+    @nospecialize(prev::SubArray),
+    @nospecialize(path),
+    mode;
+    @nospecialize(track_numbers::Type = Union{}),
+    @nospecialize(sharding = Sharding.NoSharding()),
+    @nospecialize(runtime = nothing),
+    kwargs...,
+)
+    RT = Core.Typeof(prev)
+    if haskey(seen, prev)
+        if mode == TracedToTypes
+            push!(path, seen[prev])
+            return nothing
+        elseif mode != NoStopTracedTrack
+            return seen[prev]
+        end
+    elseif mode == TracedToTypes
+        push!(path, RT)
+        seen[prev] = VisitedObject(length(seen) + 1)
+        make_tracer(
+            seen,
+            prev.parent,
+            path,
+            mode;
+            track_numbers,
+            sharding=Base.getproperty(sharding, 1),
+            runtime,
+            kwargs...,
+        )
+        make_tracer(
+            seen,
+            prev.indices,
+            path,
+            mode;
+            track_numbers=Union{},
+            sharding=Base.getproperty(sharding, 2),
+            runtime,
+            kwargs...,
+        )
+        push!(path, prev.offset1, prev.stride1)
+        return nothing
+    end
+    parent2 = make_tracer(
+        seen,
+        prev.parent,
+        append_path(path, 1),
+        mode;
+        track_numbers,
+        sharding=Base.getproperty(sharding, 1),
+        runtime,
+        kwargs...,
+    )
+    indices2 = make_tracer(
+        seen,
+        prev.indices,
+        append_path(path, 2),
+        mode;
+        track_numbers=Union{},
+        sharding=Base.getproperty(sharding, 2),
+        runtime,
+        kwargs...,
+    )
+    if parent2 === prev.parent && indices2 === prev.indices
+        seen[prev] = prev
+        return prev
+    end
+    T = RT.parameters[1]
+    N = RT.parameters[2]
+    L = RT.parameters[5]
+    T2 = if T === eltype(prev.parent)
+        eltype(parent2)
+    else
+        traced_type(T, Val(mode), track_numbers, sharding, runtime)
+    end
+    res = SubArray{T2,N,Core.Typeof(parent2),Core.Typeof(indices2),L}(
+        parent2, indices2, prev.offset1, prev.stride1
+    )
+    seen[prev] = res
+    return res
 end
 
 Base.@nospecializeinfer function make_tracer(

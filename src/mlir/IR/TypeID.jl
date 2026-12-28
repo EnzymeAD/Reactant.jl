@@ -17,19 +17,19 @@ Checks if two type ids are equal.
 Base.:(==)(a::TypeID, b::TypeID) = API.mlirTypeIDEqual(a, b)
 
 """
-    hash(typeID)
+    hash(typeID, h::UInt)
 
 Returns the hash value of the type id.
 """
-Base.hash(typeid::TypeID) = API.mlirTypeIDHashValue(typeid)
+Base.hash(typeid::TypeID, h::UInt) = hash(API.mlirTypeIDHashValue(typeid), h)
 
 @checked struct TypeIDAllocator
     ref::API.MlirTypeIDAllocator
 end
 
-TypeIDAllocator() = TypeIDAllocator(mark_alloc(API.mlirTypeIDAllocatorCreate()))
+TypeIDAllocator() = mark_alloc(TypeIDAllocator(API.mlirTypeIDAllocatorCreate()))
 
-dispose(alloc::TypeIDAllocator) = mark_dispose(API.mlirTypeIDAllocatorDestroy(alloc))
+dispose(alloc::TypeIDAllocator) = mark_dispose(API.mlirTypeIDAllocatorDestroy, alloc)
 
 Base.cconvert(::Core.Type{API.MlirTypeIDAllocator}, alloc::TypeIDAllocator) = alloc
 function Base.unsafe_convert(::Core.Type{API.MlirTypeIDAllocator}, alloc::TypeIDAllocator)
@@ -37,5 +37,11 @@ function Base.unsafe_convert(::Core.Type{API.MlirTypeIDAllocator}, alloc::TypeID
 end
 
 function TypeID(alloc::TypeIDAllocator)
-    return TypeID(mark_alloc(API.mlirTypeIDAllocatorAllocateTypeID(alloc)))
+    tid = TypeID(API.mlirTypeIDAllocatorAllocateTypeID(alloc))
+    @static if isdefined(LLVM, :mark_untracked)
+        # LLVM.jl 10+ supports `owner`: the type ID lives as long as its allocator
+        return mark_alloc(tid; owner=alloc)
+    else
+        return tid
+    end
 end

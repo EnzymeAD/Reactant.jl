@@ -196,12 +196,12 @@ for (S, T) in (
     (:Nanosecond, :ReactantNanosecond),
 )
     @eval begin
-        (*)(x::Dates.$S, y::Reactant.RNumber) = $T(value(x) * y)
-        (/)(x::Dates.$S, y::Reactant.RNumber) = $T(value(x) / y)
+        (*)(x::Dates.$S, y::ReactantCore.RNumber) = $T(value(x) * y)
+        (/)(x::Dates.$S, y::ReactantCore.RNumber) = $T(value(x) / y)
 
-        (*)(x::$T, y::Reactant.RNumber) = $T(value(x) * y)
-        (/)(x::$T, y::Reactant.RNumber) = $T(value(x) / y)
+        (*)(x::$T, y::ReactantCore.RNumber) = $T(value(x) * y)
+        (/)(x::$T, y::ReactantCore.RNumber) = $T(value(x) / y)
     end
 end
 
-(*)(y::Reactant.RNumber, x::Period) = x * y
+(*)(y::ReactantCore.RNumber, x::Period) = x * y

@@ -1,5 +1,6 @@
 using Reactant
-using Reactant: MLIR, TracedRNumber, RNumber
+using Reactant: MLIR, TracedRNumber
+using ReactantCore: RNumber
 using Reactant.MLIR: IR
 using MPI
 

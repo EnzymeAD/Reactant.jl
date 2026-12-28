@@ -193,6 +193,13 @@ function cubinFeatures()
     return "+ptx$ptx"
 end
 
+# Architecture-accelerated (`a`-suffixed) targets exist from SM 9.0 / PTX 8.0 onward.
+function cubinChip(major::Integer, minor::Integer, features::AbstractString=cubinFeatures())
+    ptx = something(tryparse(Int, chopprefix(features, "+ptx")), 0)
+    suffix = major >= 9 && ptx >= 80 ? "a" : ""
+    return "sm_$(major)$(minor)$(suffix)"
+end
+
 function activate_raising!(is_raising::Bool)
     stack = get!(task_local_storage(), :reactant_is_raising) do
         return Bool[]
@@ -383,14 +390,15 @@ Base.@nospecializeinfer function compile_mlir!(
         device_properties = XLA.device_properties(XLA.default_device(client))
         cuda_sm_major = device_properties.major
         cuda_sm_minor = device_properties.minor
-        cubinChip = "sm_$(cuda_sm_major)$(cuda_sm_minor)"
+        features = cubinFeatures()
+        chip = cubinChip(cuda_sm_major, cuda_sm_minor, features)
         cuda_get_kernel = div(MLIR.API.ReactantHermeticCudaGetVersion(), 1000) == 12
 
         # `deduplicate-gpu-modules` merges structurally identical kernels before they are compiled to
         # binaries; the host wrappers that launch them then differ only in name, so
         # `remove-duplicate-func-def` merges those before `lower-jit` compiles each one.
         command_buffers = is_kernelad ? "mark-jit-call-command-buffer-compatible," : ""
-        jit = "strip-gpu-info,deduplicate-gpu-modules,$(command_buffers)convert-polygeist-to-llvm{backend=cuda preserve-xla-funcs=true cuda-get-kernel=$(cuda_get_kernel)},nvvm-attach-target{chip=$(cubinChip) features=$(cubinFeatures()) O=$(cuOptLevel[])},enzymexla-gpu-module-to-binary{format=$(cubinFormat[]) toolkit=$toolkit parallel=true$(llvm_opts)},remove-duplicate-func-def,lower-jit,symbol-dce"
+        jit = "strip-gpu-info,deduplicate-gpu-modules,$(command_buffers)convert-polygeist-to-llvm{backend=cuda preserve-xla-funcs=true cuda-get-kernel=$(cuda_get_kernel)},nvvm-attach-target{chip=$(chip) features=$(features) O=$(cuOptLevel[])},enzymexla-gpu-module-to-binary{format=$(cubinFormat[]) toolkit=$toolkit parallel=true$(llvm_opts)},remove-duplicate-func-def,lower-jit,symbol-dce"
     end
 
     recognize_comms = true
@@ -1219,8 +1227,14 @@ Base.@nospecializeinfer function compile_mlir!(
         end
     end
 
-    # drop certain operations from the module if using TPU or Trainium backend
-    if backend == "tpu" || backend == "neuron" || backend == "trainium"
+    # Drop leftover top-level LLVM ops (e.g. `llvm.module_flags`) on backends whose XLA
+    # compiler rejects them, but only after kernel and JIT lowering have run; unlowered
+    # pipelines such as `optimize = false` (`:none`) still reference top-level `llvm.func`
+    # ops from `enzymexla.kernel_call`.
+    if (backend == "tpu" || backend == "neuron" || backend == "trainium") && (
+        is_all ||
+        compile_options.optimization_passes in (:after_enzyme, :probprog, :before_enzyme)
+    )
         for op in collect(MLIR.IR.body(mod))
             if MLIR.IR.dialect(op) == :llvm
                 MLIR.IR.dispose(op)
@@ -1387,8 +1401,13 @@ Reactant.@annotate "compile $(string(f))" function compile_xla(
             mod, f; mlir_fn_res.num_partitions, mlir_fn_res.num_replicas
         )
 
-        # Drop some of our attributes
-        run_pass_pipeline!(mod, "drop-unsupported-attributes", "drop_enzymexla_attributes")
+        # Lower julia callbacks to the backend, and drop some of our attributes
+        run_pass_pipeline!(
+            mod,
+            Reactant.Ops.lower_julia_callback_pass(XLA.platform_name(client)) *
+            ",drop-unsupported-attributes",
+            "drop_enzymexla_attributes",
+        )
 
         # compile MLIR module to XLA executable
         global_device_ids = collect(Int64, mlir_fn_res.global_device_ids)
@@ -1634,16 +1653,17 @@ for cache_type in (:callcache, :sdycache, :sdygroupidcache, :debugcache)
         end
 
         function $(has_fn)()
-            return haskey(task_local_storage(), $(Meta.quot(cache_type))) &&
-                   !Base.isempty(task_local_storage($(Meta.quot(cache_type)))::Vector)
+            stack = get(task_local_storage(), $(Meta.quot(cache_type)), nothing)
+            return stack !== nothing && !Base.isempty(stack::Vector)
         end
 
         function $(cache_type)(; throw_error::Bool=true)
-            if !$(has_fn)()
+            stack = get(task_local_storage(), $(Meta.quot(cache_type)), nothing)
+            if stack === nothing || Base.isempty(stack::Vector)
                 throw_error && error("No cache is active")
                 return nothing
             end
-            return last(task_local_storage($(Meta.quot(cache_type)))::Vector)
+            return last(stack::Vector)
         end
     end
 end
@@ -1686,7 +1706,8 @@ function default_callcache()
 end
 
 function default_debugcache()
-    return Vector{@NamedTuple{f_name::String, file::String, line::Int64}}(undef, 0)
+    ctx = MLIR.IR.has_context() ? MLIR.IR.current_context() : nothing
+    return Reactant.DebugCache(ctx)
 end
 
 struct LLVMFunc{F,tt}

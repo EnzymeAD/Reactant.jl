@@ -131,7 +131,7 @@ const memory_debug_string_cache = WeakKeyIdDict{Memory,String}()
 )::Ptr{CAPI.PJRT_Error}
     memory = unsafe_memory(unsafe_load(args.memory))
     str = get!(memory_debug_string_cache, memory) do
-        debug_string(memory)::String
+        invokelatest(debug_string, memory)::String
     end
     unsafe_store!(args.debug_string, Cstring(pointer(str)))
     unsafe_store!(args.debug_string_size, sizeof(str))
@@ -158,7 +158,7 @@ const memory_to_string_cache = WeakKeyIdDict{Memory,String}()
 )::Ptr{CAPI.PJRT_Error}
     memory = unsafe_memory(unsafe_load(args.memory))
     str = get!(memory_to_string_cache, memory) do
-        sprint(print, memory)
+        invokelatest(sprint, print, memory)::String
     end
     unsafe_store!(args.to_string, Cstring(pointer(str)))
     unsafe_store!(args.to_string_size, sizeof(str))
