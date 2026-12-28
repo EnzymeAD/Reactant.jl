@@ -522,6 +522,8 @@ end
         (Int64, [1.0, -0.0]),
         (UInt8, Int8[-1, 127]),
         (Float16, UInt16[0x3c00, 0x8000]),
+        (UInt64, ComplexF32[1 + 2im, -2.5 + 0im]),
+        (ComplexF32, UInt64[0x400000003f800000, 0xc0200000]),
         (Float32, Float32[1, 2]),
     )
         res = @jit(bits(T, Reactant.to_rarray(x)))
