@@ -182,7 +182,10 @@ function aos_to_soa(x::Array{TracedRNumber{T}}) where {T}
             x[i] = promote_to(TracedRNumber{T}, 0)
         end
     end
-    return @opcall reshape(vcat(x...), size(x)...)
+    # Concatenate the elements directly: `vcat(x...)` is a call with one argument per
+    # element, which the compiler cannot handle for a long array.
+    elems = TracedRArray{T,1}[broadcast_to_size(xᵢ, (1,)) for xᵢ in vec(x)]
+    return @opcall reshape(@opcall(concatenate(elems, 1)), size(x)...)
 end
 
 function aos_to_soa(x::AbstractArray{<:ConcretePJRTNumber{T}}) where {T}
