@@ -919,7 +919,8 @@ end
 # `redub_arguments` is `(typeof(original_function), map(typeof, original_args_tuple)...)`
 # Generate the LLVM IR for a native job. Also returns the address of the Julia value that each
 # global annotated with `julia.constgv` refers to, which `call_llvm_generator` lowers into
-# loads from a `Core.SimpleVector` relocation table passed in at run time.
+# 3-tuple `llvmcall` global slots when Julia supports them, or into writable slots loaded from
+# a `Core.SimpleVector` relocation table passed in at run time.
 @static if GPUCOMPILER_2
     function emit_native_llvm(@nospecialize(job))
         # GPUCompiler 2 describes the references to Julia values with relocation records.
@@ -998,8 +999,20 @@ function _strip_tbaa_on_loads!(val::LLVM.Value, seen::Set{LLVM.Value}=Set{LLVM.V
     return nothing
 end
 
+# Whether `llvmcall` accepts a 3-tuple `(mod, entry, globals)` that binds each
+# `@llvmcall_jl_global_<i>` external declaration in `mod` to a read-only relocatable slot
+# holding `globals[i + 1]` (JuliaLang/julia#66180, backported to 1.13.6 in #66214/#66209).
+# Julia 1.13.6+ and 1.15+ have this; 1.14 does not yet (#66213).
+const LLVMCALL_GLOBAL_SLOTS = (v"1.13.6" <= VERSION < v"1.14-") || VERSION >= v"1.15"
+
+# Returns the Julia values that the module refers to, and the globals that the entry
+# wrapper has to fill in from those values on every call (none when Julia binds them via
+# 3-tuple `llvmcall`).
 function _lower_constgv_relocations!(
-    llvm_module::LLVM.Module, entry_f::LLVM.Function, gmap::Dict{String,Ptr{Cvoid}}
+    llvm_module::LLVM.Module,
+    entry_f::LLVM.Function,
+    gmap::Dict{String,Ptr{Cvoid}};
+    use_llvmcall_slots::Bool=LLVMCALL_GLOBAL_SLOTS,
 )
     # Internalize non-entry definitions and initialized non-constgv globals, then run
     # GlobalDCE so dead functions and dead julia.constgv globals are pruned upfront.
@@ -1065,6 +1078,31 @@ function _lower_constgv_relocations!(
             val_to_idx[obj] = idx
         end
         push!(reloc_gvs, (g, idx))
+    end
+
+    if use_llvmcall_slots
+        # Turn the globals into the declarations that Julia binds to its own slots. The
+        # values stay constants that LLVM can fold, and nothing is stored on a call.
+        slots = LLVM.GlobalVariable[]
+        sizehint!(slots, length(globals_vals))
+        for (g, idx) in reloc_gvs
+            if idx > length(slots)
+                delete!(LLVM.metadata(g), "julia.constgv")
+                LLVM.linkage!(g, LLVM.API.LLVMExternalLinkage)
+                LLVM.initializer!(g, nothing)
+                LLVM.API.LLVMSetGlobalConstant(g, 1)
+                slot_name = "llvmcall_jl_global_$(idx - 1)"
+                LLVM.name!(g, slot_name)
+                LLVM.name(g) == slot_name ||
+                    error("LLVM global name '$slot_name' is already in use")
+                push!(slots, g)
+            else
+                LLVM.replace_uses!(g, slots[idx])
+                LLVM.erase!(g)
+            end
+        end
+        LLVM.linkage!(entry_f, LLVM.API.LLVMInternalLinkage)
+        return Core.svec(globals_vals...), Tuple{LLVM.GlobalVariable,Int}[]
     end
 
     # Make relocated globals writable internal slots and strip !tbaa from loads so
@@ -1345,7 +1383,7 @@ function call_llvm_generator(
 
                 globals, reloc_gvs = _lower_constgv_relocations!(llvm_module, p.entry, gmap)
 
-                wrapper_arg_tys = if isempty(globals)
+                wrapper_arg_tys = if isempty(reloc_gvs)
                     LLVM.LLVMType[jlvaluet, ptrt, LLVM.Int32Type()]
                 else
                     LLVM.LLVMType[jlvaluet, ptrt, LLVM.Int32Type(), jlvaluet]
@@ -1469,11 +1507,11 @@ function call_llvm_generator(
     )
     n_args = length(fn_args)
 
-    llvmcall_expr = if isempty(globals)
+    llvmcall_expr = if isempty(globals) || LLVMCALL_GLOBAL_SLOTS
         Expr(
             :call,
             GlobalRef(Base, :llvmcall),
-            (mod, "entry"),
+            isempty(globals) ? (mod, "entry") : (mod, "entry", Tuple(globals)),
             Any,
             Tuple{Any,Core.LLVMPtr{Any,0},Int32},
             f_arg,
