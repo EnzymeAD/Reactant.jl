@@ -1,4 +1,7 @@
-abstract type AbstractConcreteNumber{T<:ReactantPrimitive} <: RNumber{T} end
+# The parameters of the number types are left unbounded. With a bound such as
+# `T<:ReactantPrimitive`, a method for `TracedRNumber{<:Real}` is no longer more specific
+# than one for `TracedRNumber`, so the generic method is chosen or the call is ambiguous.
+abstract type AbstractConcreteNumber{T} <: RNumber{T} end
 
 abstract type RArray{T,N} <: DenseArray{T,N} end
 
@@ -36,7 +39,7 @@ end
 @leaf MissingTracedValue
 
 ## TracedRNumber
-mutable struct TracedRNumber{T<:ReactantPrimitive} <: RNumber{T}
+mutable struct TracedRNumber{T} <: RNumber{T}
     paths::Tuple
     mlir_data::Union{Nothing,MLIR.IR.Value}
 
