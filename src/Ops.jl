@@ -7,7 +7,7 @@ using ..MLIR.Dialects: stablehlo, chlo, enzyme, enzymexla
 using ..Reactant:
     Reactant, TracedRArray, TracedRNumber, RArray, MissingTracedValue, unwrapped_eltype
 using ReactantCore: ReactantCore, RNumber
-using GPUArraysCore: GPUArraysCore, @allowscalar
+using GPUArraysCore: GPUArraysCore
 
 const GELU_APPROXIMATION_MAP = Dict(
     "NONE" => MLIR.API.ENZYMEXLA_GELU_APPROXIMATION_NONE,

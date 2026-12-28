@@ -24,7 +24,7 @@ function (m::_MutableCallback)(out, x)
 end
 
 const _CALLBACK_SINK_SEEN = Float32[]
-_callback_sink(s) = (push!(_CALLBACK_SINK_SEEN, s); nothing)
+_callback_sink(s) = (push!(_CALLBACK_SINK_SEEN, @allowscalar(s[])); nothing)
 
 function assert_no_cfunction_trampoline(
     f, output_specs, input_specs, backend::Val=RunningOnCUDA ? Val(:cuda) : Val(:cpu)
@@ -73,7 +73,7 @@ if RunningOnCPU || RunningOnCUDA
     end
 
     @testset "scaling" begin
-        function my_scale!(out, x, alpha::Number)
+        function my_scale!(out, x, alpha::AbstractArray{<:Any,0})
             out .= alpha .* x
             return nothing
         end
@@ -113,27 +113,20 @@ if RunningOnCPU || RunningOnCUDA
     end
 
     @testset "scalar outputs" begin
-        function my_scale_and_sum!(out, total, n, x, alpha::Number)
-            out .= alpha .* x
+        function my_sum_and_length!(total, n, x)
             total .= sum(x)
             n .= length(x)
             return nothing
         end
 
-        function traced_scale_and_sum(x, alpha)
+        function traced_sum_and_length(x)
             return Reactant.Ops.julia_callback(
-                my_scale_and_sum!,
-                ((Float32, size(x)), (Float32, ()), (Int64, ())),
-                x,
-                alpha,
+                my_sum_and_length!, ((Float32, ()), (Int64, ())), x
             )
         end
 
-        x = Float32[1.0, 2.0, 3.0, 4.0]
-        out, total, n = @jit traced_scale_and_sum(
-            Reactant.to_rarray(x), Reactant.to_rarray(3.0f0; track_numbers=true)
-        )
-        @test Array(out) ≈ 3 .* x
+        x = Reactant.to_rarray(Float32[1.0, 2.0, 3.0, 4.0])
+        total, n = @jit traced_sum_and_length(x)
         @test Float32(total) ≈ 10
         @test Int64(n) == 4
     end

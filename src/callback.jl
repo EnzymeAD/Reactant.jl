@@ -70,10 +70,6 @@ end
     end
 end
 
-# Scalar inputs are passed as numbers. Outputs stay arrays, so that the callback can write to them.
-@inline _scalar_to_number(x::AbstractArray{<:Any,0}) = @allowscalar x[]
-@inline _scalar_to_number(x::AbstractArray) = x
-
 # Sizeless callables (singleton types such as top-level functions, non-capturing
 # closures, zero-field immutable structs, closures over singletons, and `Type`
 # callables) need no runtime `callback_data` pointer.
@@ -107,9 +103,9 @@ struct _JuliaCallback{F,OutSpecs<:Tuple,InSpecs<:Tuple,Backend} end
 ) where {F,OutSpecs<:Tuple,InSpecs<:Tuple,Backend}
     backend = Val(Backend)
     output_arrays = _wrap_buffers(outputs_ptr, OutSpecs, backend)
-    inputs = map(_scalar_to_number, _wrap_buffers(inputs_ptr, InSpecs, backend))
+    input_arrays = _wrap_buffers(inputs_ptr, InSpecs, backend)
     f = box === nothing ? _sizeless_callable(F) : box[]
-    return f(output_arrays..., inputs...)
+    return f(output_arrays..., input_arrays...)
 end
 
 @inline function _invoke_julia_callback(
@@ -120,8 +116,8 @@ end
     box::Union{Nothing,Base.RefValue{F}},
 )::Bool where {F,OutSpecs<:Tuple,InSpecs<:Tuple,Backend}
     try
-        # Wrapping must happen inside the stream fork: scalar inputs are read
-        # eagerly from the device and need to be ordered after XLA's stream.
+        # `f` must run inside the stream fork, so that it reads its inputs after XLA's
+        # stream has written them.
         if Backend === :cuda
             __with_cuda_stream_fork(
                 _call_julia_callback, stream, cb, inputs_ptr, outputs_ptr, box
@@ -276,8 +272,7 @@ execution time.
   - `f`: A Julia function with signature `f(output_arrays..., input_arrays...)`.
     The function receives N output arrays followed by M input arrays as positional
     arguments.
-    Scalar inputs are passed as numbers. Scalar outputs are zero-dimensional arrays, so
-    write to them with `out .= value`.
+    Scalars are passed as zero-dimensional arrays.
 
   - `result_specs`: A tuple of `(ElementType, shape)` pairs describing each output.
     - `ElementType` is a Julia type (e.g., `Float32`, `Int64`).
