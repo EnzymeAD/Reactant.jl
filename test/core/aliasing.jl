@@ -176,3 +176,55 @@ end
     @test all(w -> w.data === shared, m.wrappers)
     @test all(w -> all(==(2), Array(w.data)), m.wrappers)
 end
+
+@testset "Eager op cache (fill!, copyto!, materialize_traced_array)" begin
+    Reactant.clear_eager_op_cache!()
+
+    a = Reactant.to_rarray(zeros(Float32, 4, 6))
+    @test fill!(a, 1.5f0) === a
+    @test Array(a) == fill(1.5f0, 4, 6)
+    n1 = length(Reactant.EAGER_OP_CACHE)
+    @test fill!(a, -2.25f0) === a
+    @test Array(a) == fill(-2.25f0, 4, 6)
+    @test length(Reactant.EAGER_OP_CACHE) == n1
+
+    v = view(a, 2:3, 2:5)
+    @test Array(v) == fill(-2.25f0, 2, 4)
+    fill!(v, 9.0f0)
+    nv = length(Reactant.EAGER_OP_CACHE)
+    @test nv >= 1
+    fill!(v, 8.0f0)
+    @test length(Reactant.EAGER_OP_CACHE) == nv
+    expected = fill(-2.25f0, 4, 6)
+    expected[2:3, 2:5] .= 8.0f0
+    @test Array(a) == expected
+
+    ac = Reactant.to_rarray(ComplexF32[1+2im 3+4im; 5+6im 7+8im])
+    adj = adjoint(ac)
+    @test Array(adj) == adjoint(ComplexF32[1+2im 3+4im; 5+6im 7+8im])
+    fill!(adj, 2.0f0 + 3.0f0im)
+    @test Array(ac) == fill(2.0f0 - 3.0f0im, 2, 2)
+
+    # Non-aliased and aliased copyto! must not collide in the cache
+    x = Reactant.to_rarray(Float32[1, 2, 3, 4, 5, 6])
+    y = Reactant.to_rarray(Float32[10, 20, 30, 40, 50, 60])
+    copyto!(x, y)
+    @test Array(x) == Float32[10, 20, 30, 40, 50, 60]
+    copyto!(x, x)
+    @test Array(x) == Float32[10, 20, 30, 40, 50, 60]
+
+    Reactant.clear_eager_op_cache!()
+    z1 = Reactant.to_rarray(Float32[1, 2, 3, 4])
+    z2 = Reactant.to_rarray(Float32[9, 8, 7, 6])
+    copyto!(z1, z1)
+    @test Array(z1) == Float32[1, 2, 3, 4]
+    copyto!(z1, z2)
+    @test Array(z1) == Float32[9, 8, 7, 6]
+
+    ov = Reactant.to_rarray(Float32[1, 2, 3, 4, 5, 6])
+    copyto!(view(ov, 1:4), view(ov, 3:6))
+    @test Array(ov) == Float32[3, 4, 5, 6, 5, 6]
+
+    Reactant.clear_eager_op_cache!()
+    @test isempty(Reactant.EAGER_OP_CACHE)
+end

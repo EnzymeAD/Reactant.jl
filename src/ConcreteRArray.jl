@@ -206,10 +206,195 @@ function write_to_host_buffer!(data::Array, X::ConcreteIFRTArray{T,N}) where {T,
     return nothing
 end
 
+const EAGER_OP_CACHE_MAX_SIZE = Ref{Int}(512)
+const EAGER_OP_CACHE_LOCK = Base.ReentrantLock()
+const EAGER_OP_CACHE = OrderedCollections.OrderedDict{Any,Any}()
+
+function clear_eager_op_cache!()
+    lock(EAGER_OP_CACHE_LOCK) do
+        empty!(EAGER_OP_CACHE)
+    end
+    return nothing
+end
+
+function _get_or_compile_eager_op(key, compile_fn)
+    key === nothing && return compile_fn()
+    cached = lock(EAGER_OP_CACHE_LOCK) do
+        if haskey(EAGER_OP_CACHE, key)
+            val = EAGER_OP_CACHE[key]
+            delete!(EAGER_OP_CACHE, key)
+            EAGER_OP_CACHE[key] = val
+            return val
+        end
+        return nothing
+    end
+    cached !== nothing && return cached
+    fn = compile_fn()
+    lock(EAGER_OP_CACHE_LOCK) do
+        if !haskey(EAGER_OP_CACHE, key)
+            max_sz = EAGER_OP_CACHE_MAX_SIZE[]
+            if max_sz > 0
+                while length(EAGER_OP_CACHE) >= max_sz
+                    popfirst!(EAGER_OP_CACHE)
+                end
+                EAGER_OP_CACHE[key] = fn
+            end
+        end
+    end
+    return fn
+end
+
+function _eager_mesh_key(m::Sharding.Mesh)
+    return (Tuple(m.device_ids), Tuple(m.logical_device_ids), m.axis_names, m.axis_sizes)
+end
+
+_eager_sharding_key(::Sharding.NoShardInfo) = :unsharded
+_eager_sharding_key(::Sharding.NoSharding) = :unsharded
+function _eager_sharding_key(s::Sharding.ShardInfo)
+    inner = _eager_sharding_key(s.sharding)
+    inner === nothing && return nothing
+    return (:shardinfo, inner, Tuple(s.device_to_array_slices))
+end
+_eager_sharding_key(s::Sharding.Replicated) = (:replicated, _eager_mesh_key(s.mesh))
+function _eager_sharding_key(s::Sharding.NamedSharding)
+    return (
+        :named,
+        _eager_mesh_key(s.mesh),
+        Tuple(Tuple(x) for x in s.partition_spec),
+        s.is_closed,
+        s.priority,
+        Tuple(Tuple(x) for x in s.subaxes),
+    )
+end
+function _eager_sharding_key(s::Sharding.DimsSharding)
+    return (
+        :dims,
+        _eager_mesh_key(s.mesh),
+        s.dims,
+        Tuple(s.partition_spec),
+        s.is_closed,
+        s.priority,
+    )
+end
+_eager_sharding_key(_) = nothing
+
+function _eager_arg_key(x::ConcreteIFRTArray)
+    skey = _eager_sharding_key(x.sharding)
+    skey === nothing && return nothing
+    return (typeof(x), x.shape, x.padding, skey, XLA.client(x), XLA.device(x))
+end
+
+function _eager_arg_key(x::ConcretePJRTArray)
+    skey = _eager_sharding_key(x.sharding)
+    skey === nothing && return nothing
+    return (typeof(x), x.shape, skey, XLA.client(x), XLA.device(x))
+end
+
+function _eager_arg_key(x::Union{ConcreteIFRTNumber,ConcretePJRTNumber})
+    skey = _eager_sharding_key(x.sharding)
+    skey === nothing && return nothing
+    return (typeof(x), skey, XLA.client(x), XLA.device(x))
+end
+
+function _eager_index_key(idx)
+    if idx isa Union{AbstractUnitRange{<:Integer},Base.Slice,Colon,Integer}
+        return idx
+    end
+    return nothing
+end
+
+function _eager_arg_key(x::SubArray)
+    pkey = _eager_arg_key(parent(x))
+    pkey === nothing && return nothing
+    pidxs = parentindices(x)
+    ikeys = map(_eager_index_key, pidxs)
+    any(isnothing, ikeys) && return nothing
+    return (:subarray, typeof(x), pkey, ikeys)
+end
+
+function _eager_arg_key(x::Base.ReshapedArray)
+    pkey = _eager_arg_key(parent(x))
+    pkey === nothing && return nothing
+    return (:reshaped, typeof(x), size(x), pkey)
+end
+
+function _eager_arg_key(
+    x::Union{PermutedDimsArray,LinearAlgebra.Adjoint,LinearAlgebra.Transpose}
+)
+    pkey = _eager_arg_key(parent(x))
+    pkey === nothing && return nothing
+    return (:wrapped, typeof(x), pkey)
+end
+
+_eager_arg_key(_) = nothing
+
+function _concrete_scalar_for(a::ConcreteIFRTArray{T}, val) where {T}
+    v = convert(T, val isa AbstractConcreteNumber ? to_number(val) : val)
+    sharded = Sharding.is_sharded(a)
+    sharding = sharded ? Sharding.Replicated(a.sharding.mesh) : Sharding.NoSharding()
+    device = sharded ? nothing : XLA.device(a)
+    return ConcreteIFRTNumber{T}(v; client=XLA.client(a), device, sharding)
+end
+
+function _concrete_scalar_for(a::ConcretePJRTArray{T}, val) where {T}
+    v = convert(T, val isa AbstractConcreteNumber ? to_number(val) : val)
+    sharded = Sharding.is_sharded(a)
+    sharding = sharded ? Sharding.Replicated(a.sharding.mesh) : Sharding.NoSharding()
+    device = sharded ? nothing : XLA.device(a)
+    return ConcretePJRTNumber{T}(v; client=XLA.client(a), device, sharding)
+end
+
+function _compile_eager_fill!(x, val_r)
+    ancestor_x = ancestor(x)
+    kx = _eager_arg_key(x)
+    kv = _eager_arg_key(val_r)
+    opt = if kx === nothing || Sharding.is_sharded(ancestor_x) || has_padding(ancestor_x)
+        :all
+    else
+        :canonicalize
+    end
+    key = (kx === nothing || kv === nothing) ? nothing : (:fill!, opt, kx, kv)
+    return _get_or_compile_eager_op(key, () -> compile(fill!, (x, val_r); optimize=opt))
+end
+
+function _compile_eager_copyto!(dest, src)
+    ancestor_dest = ancestor(dest)
+    ancestor_src = ancestor(src)
+    aliased = ancestor_dest === ancestor_src
+    kd = aliased ? nothing : _eager_arg_key(dest)
+    ks = aliased ? nothing : _eager_arg_key(src)
+    opt =
+        if aliased ||
+            kd === nothing ||
+            ks === nothing ||
+            Sharding.is_sharded(ancestor_dest) ||
+            Sharding.is_sharded(ancestor_src) ||
+            has_padding(ancestor_dest) ||
+            has_padding(ancestor_src)
+            :all
+        else
+            :noopt
+        end
+    key = (kd === nothing || ks === nothing) ? nothing : (:mycopyto!, opt, kd, ks)
+    return _get_or_compile_eager_op(
+        key, () -> compile(mycopyto!, (dest, src); optimize=opt)
+    )
+end
+
 function Base.convert(
     ::Type{<:Array}, X::Union{WrappedConcretePJRTArray,WrappedConcreteIFRTArray}
 )
-    fn = compile(TracedUtils.materialize_traced_array, (X,))
+    ancestor_X = ancestor(X)
+    kx = _eager_arg_key(X)
+    opt = if kx === nothing || Sharding.is_sharded(ancestor_X) || has_padding(ancestor_X)
+        :all
+    else
+        :canonicalize
+    end
+    key = kx === nothing ? nothing : (:materialize_traced_array, opt, kx)
+    fn = _get_or_compile_eager_op(
+        key, () -> compile(TracedUtils.materialize_traced_array, (X,); optimize=opt)
+    )
     return convert(Array, fn(X))
 end
 
@@ -734,7 +919,7 @@ for aType in (:ConcretePJRTArray, :ConcreteIFRTArray)
         function Base.copyto!(dest::$(aType), src::$(aType))
             # We can't directly set the data field. it will alias the inner buffers without
             # actually copying them.
-            fn = compile(mycopyto!, (dest, src))
+            fn = _compile_eager_copyto!(dest, src)
             fn(dest, src)
             return dest
         end
@@ -742,7 +927,7 @@ for aType in (:ConcretePJRTArray, :ConcreteIFRTArray)
 end
 
 function Base.copyto!(dest::UnionAnyConcreteRArray, src::AbstractConcreteArray)
-    fn = compile(mycopyto!, (dest, src))
+    fn = _compile_eager_copyto!(dest, src)
     fn(dest, src)
     return dest
 end
@@ -1036,16 +1221,18 @@ function Base.fill!(a::ConcretePJRTArray{T,N}, val) where {T,N}
         return a
     end
 
-    fn = compile(fill!, (a, val))
-    fn(a, val)
+    val_r = _concrete_scalar_for(a, val)
+    fn = _compile_eager_fill!(a, val_r)
+    fn(a, val_r)
     return a
 end
 
 function Base.fill!(a::ConcreteIFRTArray{T,N}, val) where {T,N}
     is_buffer_deleted(a) && throw("Cannot setindex! to empty buffer")
 
-    fn = compile(fill!, (a, val))
-    fn(a, val)
+    val_r = _concrete_scalar_for(a, val)
+    fn = _compile_eager_fill!(a, val_r)
+    fn(a, val_r)
     return a
 end
 
@@ -1054,8 +1241,12 @@ function Base.fill!(a::ConcreteIFRTArray{<:TracedRNumber}, val::TracedRNumber)
 end
 
 function Base.fill!(x::UnionAnyConcreteRArray, val)
-    fn = compile(fill!, (x, val))
-    fn(x, val)
+    ancestor_x = ancestor(x)
+    is_buffer_deleted(ancestor_x) && throw("Cannot setindex! to empty buffer")
+
+    val_r = _concrete_scalar_for(ancestor_x, val)
+    fn = _compile_eager_fill!(x, val_r)
+    fn(x, val_r)
     return x
 end
 
