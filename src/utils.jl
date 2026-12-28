@@ -1002,36 +1002,8 @@ end
 # Whether `llvmcall` accepts a 3-tuple `(mod, entry, globals)` that binds each
 # `@llvmcall_jl_global_<i>` external declaration in `mod` to a read-only relocatable slot
 # holding `globals[i + 1]` (JuliaLang/julia#66180, backported to 1.13.6 in #66214/#66209).
-# Probe at load/precompile time on Julia >= 1.13.6 so this works automatically on 1.13.6+,
-# 1.14 once #66213 lands, and 1.15+, while safely falling back on 1.14.0-rc1/rc2 or
-# `--compile=min`.
-function _has_llvmcall_global_slots()
-    @static if VERSION >= v"1.13.6"
-        try
-            return Core.Intrinsics.llvmcall(
-                (
-                    """
-                    @llvmcall_jl_global_0 = external constant ptr
-                    define ptr addrspace(10) @entry() {
-                        %v = load ptr addrspace(10), ptr @llvmcall_jl_global_0
-                        ret ptr addrspace(10) %v
-                    }
-                    """,
-                    "entry",
-                    (1,),
-                ),
-                Any,
-                Tuple{},
-            ) === 1
-        catch
-            return false
-        end
-    else
-        return false
-    end
-end
-
-const LLVMCALL_GLOBAL_SLOTS = _has_llvmcall_global_slots()
+# Julia 1.13.6+ and 1.15+ have this; 1.14 does not yet (#66213).
+const LLVMCALL_GLOBAL_SLOTS = (v"1.13.6" <= VERSION < v"1.14-") || VERSION >= v"1.15"
 
 # Returns the Julia values that the module refers to, and the globals that the entry
 # wrapper has to fill in from those values on every call (none when Julia binds them via
