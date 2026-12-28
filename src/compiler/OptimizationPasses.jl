@@ -480,6 +480,117 @@ function has_sdy_collectives(op::MLIR.IR.Operation)
     return false
 end
 
+function _sref_startswith(sref::MLIR.API.MlirStringRef, prefix::String)
+    n = sizeof(prefix)
+    sref.length < n && return false
+    ptr = Ptr{UInt8}(pointer(sref.data))
+    @inbounds for i in 1:n
+        unsafe_load(ptr, i) == codeunit(prefix, i) || return false
+    end
+    return true
+end
+
+function _is_triton_custom_call(op::MLIR.IR.Operation)
+    attr = MLIR.IR.getattr(op, "call_target_name")
+    attr === nothing && return false
+    MLIR.API.mlirAttributeIsAString(attr) || return false
+    sref = MLIR.API.mlirStringAttrGetValue(attr)
+    return (
+        sref.length == sizeof("triton_kernel_call") &&
+        _sref_startswith(sref, "triton_kernel_call")
+    ) || (
+        sref.length == sizeof("__gpu\$xla.gpu.triton") &&
+        _sref_startswith(sref, "__gpu\$xla.gpu.triton")
+    )
+end
+
+mutable struct PrePipelineOpFlags
+    has_triton_custom_call::Bool
+    has_enzyme_batch::Bool
+    has_enzyme_ad::Bool
+end
+
+function _scan_pre_pipeline_ops!(
+    flags::PrePipelineOpFlags,
+    op::MLIR.IR.Operation,
+    enzyme_batch_id::MLIR.API.MlirIdentifier,
+    custom_call_id::MLIR.API.MlirIdentifier,
+)
+    id = MLIR.API.mlirOperationGetName(op)
+    is_batch = MLIR.API.mlirIdentifierEqual(id, enzyme_batch_id)
+    if is_batch
+        flags.has_enzyme_batch = true
+    elseif !flags.has_enzyme_ad &&
+        _sref_startswith(MLIR.API.mlirIdentifierStr(id), "enzyme.")
+        flags.has_enzyme_ad = true
+    elseif !flags.has_triton_custom_call &&
+        MLIR.API.mlirIdentifierEqual(id, custom_call_id) &&
+        _is_triton_custom_call(op)
+        flags.has_triton_custom_call = true
+    end
+    if flags.has_triton_custom_call && flags.has_enzyme_batch && flags.has_enzyme_ad
+        return nothing
+    end
+    for region in op, block in region, nested in block
+        _scan_pre_pipeline_ops!(flags, nested, enzyme_batch_id, custom_call_id)
+        if flags.has_triton_custom_call && flags.has_enzyme_batch && flags.has_enzyme_ad
+            return nothing
+        end
+    end
+    return nothing
+end
+
+function scan_pre_pipeline_ops(root::MLIR.IR.Operation)
+    ctx = MLIR.IR.context(root)
+    enzyme_batch_id = MLIR.API.mlirIdentifierGet(ctx, "enzyme.batch")
+    custom_call_id = MLIR.API.mlirIdentifierGet(ctx, "stablehlo.custom_call")
+    flags = PrePipelineOpFlags(false, false, false)
+    _scan_pre_pipeline_ops!(flags, root, enzyme_batch_id, custom_call_id)
+    return flags
+end
+
+mutable struct PostPipelineOpFlags
+    has_transpose::Bool
+    has_reshape::Bool
+    has_triton_ext::Bool
+end
+
+function _scan_post_pipeline_ops!(
+    flags::PostPipelineOpFlags,
+    op::MLIR.IR.Operation,
+    transpose_id::MLIR.API.MlirIdentifier,
+    reshape_id::MLIR.API.MlirIdentifier,
+)
+    id = MLIR.API.mlirOperationGetName(op)
+    if !flags.has_transpose && MLIR.API.mlirIdentifierEqual(id, transpose_id)
+        flags.has_transpose = true
+    elseif !flags.has_reshape && MLIR.API.mlirIdentifierEqual(id, reshape_id)
+        flags.has_reshape = true
+    elseif !flags.has_triton_ext &&
+        _sref_startswith(MLIR.API.mlirIdentifierStr(id), "triton_ext.")
+        flags.has_triton_ext = true
+    end
+    if flags.has_transpose && flags.has_reshape && flags.has_triton_ext
+        return nothing
+    end
+    for region in op, block in region, nested in block
+        _scan_post_pipeline_ops!(flags, nested, transpose_id, reshape_id)
+        if flags.has_transpose && flags.has_reshape && flags.has_triton_ext
+            return nothing
+        end
+    end
+    return nothing
+end
+
+function scan_post_pipeline_ops(root::MLIR.IR.Operation)
+    ctx = MLIR.IR.context(root)
+    transpose_id = MLIR.API.mlirIdentifierGet(ctx, "stablehlo.transpose")
+    reshape_id = MLIR.API.mlirIdentifierGet(ctx, "stablehlo.reshape")
+    flags = PostPipelineOpFlags(false, false, false)
+    _scan_post_pipeline_ops!(flags, root, transpose_id, reshape_id)
+    return flags
+end
+
 # Rewrites each `mhlo.copy` in `op` into the `stablehlo.custom_call @Sharding` that carries
 # its sharding in StableHLO.
 function replace_sharding_mhlo_copies!(op::MLIR.IR.Operation)
