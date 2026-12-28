@@ -1,4 +1,4 @@
-using CUDA, KernelAbstractions, Reactant, Test, FileCheck
+using CUDA, KernelAbstractions, Reactant, Test, FileCheck, Enzyme
 
 # Simple kernel for matrix multiplication
 @kernel function matmul_kernel!(output, a)
@@ -416,4 +416,44 @@ end
         @jit raise = true raise_options = raise_options sweep!(c, a_ra)
         @test Array(c) ≈ expected
     end
+end
+
+@kernel function adjacent_floats_kernel!(y, @Const(x))
+    i = @index(Global)
+    @inbounds y[i] = nextfloat(x[i]) * x[i] + 3 * prevfloat(x[i])
+end
+
+function adjacent_floats!(y, x)
+    adjacent_floats_kernel!(get_backend(x))(y, x; ndrange=length(x))
+    return nothing
+end
+
+function sum_adjacent_floats(y, x)
+    adjacent_floats!(y, x)
+    return sum(y)
+end
+
+function adjacent_floats_gradient(y, dy, x, dx)
+    Enzyme.autodiff(
+        Reverse, sum_adjacent_floats, Active, Duplicated(y, dy), Duplicated(x, dx)
+    )
+    return dx
+end
+
+@testset "nextfloat and prevfloat: $T" for T in (Float32, Float64)
+    # No zero or subnormal inputs: the CPU backend flushes subnormal results to zero.
+    x_init = T[1, -1, 2.5, -7]
+    x = Reactant.to_rarray(x_init)
+    y = Reactant.to_rarray(zero(x_init))
+
+    ir = repr(@code_hlo optimize = false raise = true adjacent_floats!(y, x))
+    @test occursin("@__nv_nextafter", ir)
+
+    @jit raise = true adjacent_floats!(y, x)
+    @test isequal(Array(y), nextfloat.(x_init) .* x_init .+ 3 .* prevfloat.(x_init))
+
+    dx = @jit raise = true raise_first = true adjacent_floats_gradient(
+        y, zero(y), x, zero(x)
+    )
+    @test Array(dx) ≈ x_init .+ nextfloat.(x_init) .+ 3
 end
