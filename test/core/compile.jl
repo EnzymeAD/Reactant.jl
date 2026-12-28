@@ -882,3 +882,61 @@ _issue4083_outer(x, t) = foldl((y, _) -> _issue4083_inner_add(y, x, t), 1:200; i
         end
     end
 end
+
+@testset "Skip no-op passes and op scanners" begin
+    x = Reactant.to_rarray(Float32[1 2; 3 4])
+    y = Reactant.to_rarray(Float32[5 6; 7 8])
+    fwd_op(a, b) = a' * b + a
+    f_fwd = @compile fwd_op(x, y)
+    @test Array(f_fwd(x, y)) ≈ Float32[1 2; 3 4]' * Float32[5 6; 7 8] + Float32[1 2; 3 4]
+
+    loss(a) = sum(abs2, a)
+    grad_fn = @compile (a -> Enzyme.gradient(Reverse, loss, a))(x)
+    @test Array(only(grad_fn(x))) ≈ 2.0f0 .* Float32[1 2; 3 4]
+
+    dx = Reactant.to_rarray(ones(Float32, 2, 2))
+    fwd_ad_op(a, da) = Enzyme.autodiff(Forward, loss, Duplicated(a, da))[1]
+    fwd_ad = @compile fwd_ad_op(x, dx)
+    @test fwd_ad(x, dx) ≈ 2.0f0 * sum(Float32[1 2; 3 4])
+
+    # Slice-to-batch introduces `enzyme.batch` inside `opt_passes`
+    co_s2b = Reactant.CompileOptions(; disable_slice_to_batch_passes=false)
+    f_s2b = Reactant.compile(
+        (a, b) -> (a[1, :] .+ b[1, :], a[2, :] .+ b[2, :]), (x, y); compile_options=co_s2b
+    )
+    r1, r2 = f_s2b(x, y)
+    @test Array(r1) ≈ Float32[6, 8]
+    @test Array(r2) ≈ Float32[10, 12]
+
+    Reactant.MLIR.IR.@with_context Reactant.ReactantContext() begin
+        triton_ir = """
+        module {
+          func.func @f(%arg0: tensor<4xf32>) -> tensor<4xf32> {
+            %0 = stablehlo.custom_call @__gpu\$xla.gpu.triton(%arg0) : (tensor<4xf32>) -> tensor<4xf32>
+            return %0 : tensor<4xf32>
+          }
+        }
+        """
+        m_tri = parse(Reactant.MLIR.IR.Module, triton_ir)
+        pre = Reactant.Compiler.scan_pre_pipeline_ops(Reactant.MLIR.IR.Operation(m_tri))
+        @test pre.has_triton_custom_call === true
+        @test pre.has_enzyme_batch === false
+        @test pre.has_enzyme_ad === false
+
+        plain_ir = """
+        module {
+          func.func @f(%arg0: tensor<2x2xf32>) -> tensor<2x2xf32> {
+            %0 = stablehlo.transpose %arg0, dims = [1, 0] : (tensor<2x2xf32>) -> tensor<2x2xf32>
+            return %0 : tensor<2x2xf32>
+          }
+        }
+        """
+        m_pl = parse(Reactant.MLIR.IR.Module, plain_ir)
+        pre_pl = Reactant.Compiler.scan_pre_pipeline_ops(Reactant.MLIR.IR.Operation(m_pl))
+        @test !pre_pl.has_triton_custom_call &&
+            !pre_pl.has_enzyme_batch &&
+            !pre_pl.has_enzyme_ad
+        post_pl = Reactant.Compiler.scan_post_pipeline_ops(Reactant.MLIR.IR.Operation(m_pl))
+        @test post_pl.has_transpose && !post_pl.has_reshape && !post_pl.has_triton_ext
+    end
+end

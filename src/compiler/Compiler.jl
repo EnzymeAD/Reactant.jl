@@ -511,10 +511,22 @@ Base.@nospecializeinfer function compile_mlir!(
 
     legal_to_run_shardy_passes = is_all
 
+    pre_ops = scan_pre_pipeline_ops(MLIR.IR.Operation(mod))
+    # Slice-to-batch patterns in `opt_passes` can introduce `enzyme.batch` ops.
+    run_enzyme_batch =
+        pre_ops.has_enzyme_batch || !compile_options.disable_slice_to_batch_passes
+    run_enzyme_ad = pre_ops.has_enzyme_ad || is_kernelad
+    enzyme_batch_opt = run_enzyme_batch ? String["enzyme-batch", opt_passes2] : String[]
+    enzyme_ad_opt = if run_enzyme_ad
+        String[enzyme_pass, opt_passes2, "canonicalize", "remove-unnecessary-enzyme-ops"]
+    else
+        String[]
+    end
+
     # Raise any triton kernel that might exist as a custom call
     # We will lower them back later on, but having the full triton IR enables
-    # optimizations / differentiation, so we unconditionally do it
-    if compile_options.raise_triton_custom_call
+    # optimizations / differentiation, so we do it whenever Triton calls exist.
+    if compile_options.raise_triton_custom_call && pre_ops.has_triton_custom_call
         run_pass_pipeline!(mod, "raise-triton-custom-call", "raise_triton_custom_call")
     end
 
@@ -526,19 +538,17 @@ Base.@nospecializeinfer function compile_mlir!(
                 vcat(
                     String["mark-func-memory-effects", opt_passes],
                     compile_options.raise_first ? raise_pass_list : String[],
-                    String["enzyme-batch"],
-                    if compile_options.optimization_passes === :after_enzyme
-                        String[]
+                    if run_enzyme_batch
+                        if compile_options.optimization_passes === :after_enzyme
+                            String["enzyme-batch"]
+                        else
+                            String["enzyme-batch", opt_passes2]
+                        end
                     else
-                        String[opt_passes2]
+                        String[]
                     end,
                     is_kernelad ? String[kernelad_pre_enzyme_passes] : String[],
-                    String[
-                        enzyme_pass,
-                        opt_passes2,
-                        "canonicalize",
-                        "remove-unnecessary-enzyme-ops",
-                    ],
+                    enzyme_ad_opt,
                     is_kernelad ? String[kernelad_post_enzyme_passes] : String[],
                     String[
                         "enzyme-simplify-math", legalize_chlo_to_stablehlo..., opt_passes2
@@ -563,19 +573,16 @@ Base.@nospecializeinfer function compile_mlir!(
                 if compile_options.raise_first
                     ["mark-func-memory-effects", opt_passes]
                 else
-                    [
-                        "mark-func-memory-effects",
-                        opt_passes,
-                        "enzyme-batch",
-                        opt_passes2,
-                        enzyme_pass,
-                        opt_passes2,
-                        "canonicalize",
-                        "remove-unnecessary-enzyme-ops",
-                        "enzyme-simplify-math",
-                        legalize_chlo_to_stablehlo...,
-                        opt_passes2,
-                    ]
+                    vcat(
+                        String["mark-func-memory-effects", opt_passes],
+                        enzyme_batch_opt,
+                        enzyme_ad_opt,
+                        String[
+                            "enzyme-simplify-math",
+                            legalize_chlo_to_stablehlo...,
+                            opt_passes2,
+                        ],
+                    )
                 end,
                 ',',
             ),
@@ -586,37 +593,29 @@ Base.@nospecializeinfer function compile_mlir!(
             mod,
             join(
                 if compile_options.raise_first
-                    [
-                        "mark-func-memory-effects",
-                        opt_passes,
-                        kern,
-                        raise_passes,
-                        "enzyme-batch",
-                        opt_passes2,
-                        enzyme_pass,
-                        opt_passes2,
-                        "canonicalize",
-                        "remove-unnecessary-enzyme-ops",
-                        "enzyme-simplify-math",
-                        legalize_chlo_to_stablehlo...,
-                        opt_passes2,
-                    ]
+                    vcat(
+                        String["mark-func-memory-effects", opt_passes, kern, raise_passes],
+                        enzyme_batch_opt,
+                        enzyme_ad_opt,
+                        String[
+                            "enzyme-simplify-math",
+                            legalize_chlo_to_stablehlo...,
+                            opt_passes2,
+                        ],
+                    )
                 else
-                    [
-                        "mark-func-memory-effects",
-                        opt_passes,
-                        "enzyme-batch",
-                        opt_passes2,
-                        enzyme_pass,
-                        opt_passes2,
-                        "canonicalize",
-                        "remove-unnecessary-enzyme-ops",
-                        "enzyme-simplify-math",
-                        legalize_chlo_to_stablehlo...,
-                        opt_passes2,
-                        kern,
-                        raise_passes,
-                    ]
+                    vcat(
+                        String["mark-func-memory-effects", opt_passes],
+                        enzyme_batch_opt,
+                        enzyme_ad_opt,
+                        String[
+                            "enzyme-simplify-math",
+                            legalize_chlo_to_stablehlo...,
+                            opt_passes2,
+                            kern,
+                            raise_passes,
+                        ],
+                    )
                 end,
                 ',',
             ),
@@ -629,20 +628,17 @@ Base.@nospecializeinfer function compile_mlir!(
                 if compile_options.raise_first
                     ["mark-func-memory-effects", opt_passes]
                 else
-                    [
-                        "mark-func-memory-effects",
-                        opt_passes,
-                        "enzyme-batch",
-                        opt_passes2,
-                        enzyme_pass,
-                        opt_passes2,
-                        "canonicalize",
-                        "remove-unnecessary-enzyme-ops",
-                        "enzyme-simplify-math",
-                        legalize_chlo_to_stablehlo...,
-                        opt_passes2,
-                        kern,
-                    ]
+                    vcat(
+                        String["mark-func-memory-effects", opt_passes],
+                        enzyme_batch_opt,
+                        enzyme_ad_opt,
+                        String[
+                            "enzyme-simplify-math",
+                            legalize_chlo_to_stablehlo...,
+                            opt_passes2,
+                            kern,
+                        ],
+                    )
                 end,
                 ',',
             ),
@@ -652,19 +648,14 @@ Base.@nospecializeinfer function compile_mlir!(
         run_pass_pipeline!(
             mod,
             join(
-                [
-                    "mark-func-memory-effects",
-                    opt_passes,
-                    "enzyme-batch",
-                    opt_passes2,
-                    enzyme_pass,
-                    opt_passes2,
-                    "canonicalize",
-                    "remove-unnecessary-enzyme-ops",
-                    "enzyme-simplify-math",
-                    legalize_chlo_to_stablehlo...,
-                    opt_passes2,
-                ],
+                vcat(
+                    String["mark-func-memory-effects", opt_passes],
+                    enzyme_batch_opt,
+                    enzyme_ad_opt,
+                    String[
+                        "enzyme-simplify-math", legalize_chlo_to_stablehlo..., opt_passes2
+                    ],
+                ),
                 ',',
             ),
             "no_enzyme",
@@ -754,50 +745,51 @@ Base.@nospecializeinfer function compile_mlir!(
         run_pass_pipeline!(
             mod,
             join(
-                [
-                    "mark-func-memory-effects",
-                    "enzyme-batch",
-                    enzyme_pass,
-                    "canonicalize",
-                    "remove-unnecessary-enzyme-ops",
-                    "enzyme-simplify-math",
-                    lower_enzymexla_passes,
-                    jit,
-                ],
+                vcat(
+                    String["mark-func-memory-effects"],
+                    run_enzyme_batch ? String["enzyme-batch"] : String[],
+                    if run_enzyme_ad
+                        String[
+                            enzyme_pass, "canonicalize", "remove-unnecessary-enzyme-ops"
+                        ]
+                    else
+                        String[]
+                    end,
+                    String["enzyme-simplify-math", lower_enzymexla_passes, jit],
+                ),
                 ',',
             ),
             "only_enzyme",
         )
     elseif compile_options.optimization_passes === :before_enzyme
+        enzyme_ad_no_opt = if run_enzyme_ad
+            String[enzyme_pass, "canonicalize,remove-unnecessary-enzyme-ops"]
+        else
+            String[]
+        end
         run_pass_pipeline!(
             mod,
             join(
                 if compile_options.raise_first
-                    [
-                        "mark-func-memory-effects",
-                        opt_passes,
-                        kern,
-                        raise_passes,
-                        "enzyme-batch",
-                        opt_passes2,
-                        enzyme_pass,
-                        "canonicalize,remove-unnecessary-enzyme-ops,enzyme-simplify-math",
-                        lower_enzymexla_passes,
-                        jit,
-                    ]
+                    vcat(
+                        String["mark-func-memory-effects", opt_passes, kern, raise_passes],
+                        enzyme_batch_opt,
+                        enzyme_ad_no_opt,
+                        String["enzyme-simplify-math", lower_enzymexla_passes, jit],
+                    )
                 else
-                    [
-                        "mark-func-memory-effects",
-                        opt_passes,
-                        "enzyme-batch",
-                        opt_passes2,
-                        enzyme_pass,
-                        "canonicalize,remove-unnecessary-enzyme-ops,enzyme-simplify-math",
-                        kern,
-                        raise_passes,
-                        lower_enzymexla_passes,
-                        jit,
-                    ]
+                    vcat(
+                        String["mark-func-memory-effects", opt_passes],
+                        enzyme_batch_opt,
+                        enzyme_ad_no_opt,
+                        String[
+                            "enzyme-simplify-math",
+                            kern,
+                            raise_passes,
+                            lower_enzymexla_passes,
+                            jit,
+                        ],
+                    )
                 end,
                 ',',
             ),
@@ -811,9 +803,20 @@ Base.@nospecializeinfer function compile_mlir!(
         run_pass_pipeline!(mod, compile_options.optimization_passes, "custom_pass")
     end
 
-    if is_all && (
-        compile_options.transpose_propagate === :up ||
-        compile_options.reshape_propagate === :up
+    check_post_tr =
+        is_all && (
+            compile_options.transpose_propagate === :up ||
+            compile_options.reshape_propagate === :up
+        )
+    post_ops = if check_post_tr || compile_options.lower_triton
+        scan_post_pipeline_ops(MLIR.IR.Operation(mod))
+    else
+        PostPipelineOpFlags(false, false, false)
+    end
+
+    if check_post_tr && (
+        (compile_options.transpose_propagate === :up && post_ops.has_transpose) ||
+        (compile_options.reshape_propagate === :up && post_ops.has_reshape)
     )
         # We tried propagating reshapes and transposes up. If at this point we are left
         # with them, we propagate them down to minimize the number of Ops in the IR.
@@ -837,7 +840,7 @@ Base.@nospecializeinfer function compile_mlir!(
         run_pass_pipeline!(mod, "enzymexla-cudnn-hlo-opt", "cudnn-hlo-opt")
     end
 
-    if compile_options.lower_triton
+    if compile_options.lower_triton && post_ops.has_triton_ext
         run_pass_pipeline!(mod, "lower-triton", "lower_triton")
     end
 
