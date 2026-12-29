@@ -811,6 +811,85 @@ function assert_mismatched_sharding(
     ) "Sharding provided by the user ($(string(hlo_sharding_from_input))) does not match the sharding computed by XLA ($(string(hlo_sharding_from_executable))). This generally means that Reactant.jl made an error in generating the executable. Please open an issue with the error message and an MWE."
 end
 
+# Prefix trie for deduplicating shared `traced_getfield` chains across paths within a
+# single codegen phase. Only nodes with >= 2 uses (distinct children + leaf endpoints) are
+# bound to a temporary variable, avoiding extra locals on unshared suffixes.
+mutable struct PathTrieNode
+    children::Union{Nothing,Dict{Tuple{Any,Any},PathTrieNode}}
+    leaf_uses::Int
+    sym::Union{Nothing,Symbol}
+end
+
+PathTrieNode() = PathTrieNode(nothing, 0, nothing)
+
+mutable struct PathTrie
+    const root::PathTrieNode
+    const prefix::Symbol
+    counter::Int
+end
+
+PathTrie(prefix::Symbol) = PathTrie(PathTrieNode(), prefix, 1)
+
+function add_path!(trie::PathTrie, path::Tuple, stop::Int=length(path))
+    node = trie.root
+    for i in 2:stop
+        p = path[i]
+        children = node.children
+        if children === nothing
+            children = Dict{Tuple{Any,Any},PathTrieNode}()
+            node.children = children
+        end
+        key = (Core.Typeof(p), p)
+        child = get(children, key, nothing)
+        if child === nothing
+            child = PathTrieNode()
+            children[key] = child
+        end
+        node = child
+    end
+    node.leaf_uses += 1
+    return node
+end
+
+function emit_path!(
+    out_code::Vector{Expr}, trie::PathTrie, path::Tuple, stop::Int=length(path)
+)
+    node = trie.root
+    start_node = node
+    start_idx = 2
+    expr::Any = nothing
+    for i in 2:stop
+        p = path[i]
+        node = (node.children::Dict{Tuple{Any,Any},PathTrieNode})[(Core.Typeof(p), p)]
+        if node.sym !== nothing
+            start_node = node
+            start_idx = i + 1
+            expr = node.sym
+        end
+    end
+
+    node = start_node
+    for i in start_idx:stop
+        p = path[i]
+        node = (node.children::Dict{Tuple{Any,Any},PathTrieNode})[(Core.Typeof(p), p)]
+        expr = if i == 2
+            :(getindex(args, $(p)))
+        else
+            :(traced_getfield($expr, $(Meta.quot(p))))
+        end
+        nchildren = node.children === nothing ? 0 : length(node.children)
+        if nchildren + node.leaf_uses >= 2
+            sym = Symbol(trie.prefix, trie.counter)
+            trie.counter += 1
+            push!(out_code, :($sym = $expr))
+            node.sym = sym
+            expr = sym
+        end
+    end
+
+    return expr
+end
+
 """
     codegen_flatten!
 
@@ -855,6 +934,8 @@ function codegen_flatten!(
 
     xla_parameter_sharding_sym = missing
 
+    arg_paths = Vector{Tuple}(undef, length(linear_args))
+    flatten_trie = PathTrie(:_flatten_path_)
     for (i, arg) in enumerate(linear_args)
         paths = ((p for p in get_paths(arg) if length(p) > 0 && p[1] == :args)...,)
         path = if length(paths) == 1
@@ -862,14 +943,17 @@ function codegen_flatten!(
         else
             error(lazy"Invalid path duplication $(get_paths(arg)) into $(paths)")
         end
+        arg_paths[i] = path
+        add_path!(flatten_trie, path)
+    end
+
+    for (i, arg) in enumerate(linear_args)
+        path = arg_paths[i]
 
         carg_sym = Symbol(:carg_, i)
         usbuf = Symbol(:usbuf_, i)
 
-        flatcode = :(getindex(args, $(path[2])))
-        for j in 3:length(path)
-            flatcode = :(traced_getfield($flatcode, $(Meta.quot(path[j]))))
-        end
+        flatcode = emit_path!(flatten_code, flatten_trie, path)
 
         if runtime isa Val{:PJRT}
             push!(flatten_code, :($carg_sym = $flatcode))
@@ -1232,6 +1316,9 @@ function codegen_unflatten!(
     resprefix::Symbol = :result
     resargprefix::Symbol = :resargs
 
+    unflatten_trie = PathTrie(:_unflatten_path_)
+    unflatten_writes = Tuple{Symbol,Tuple,Int,Bool,Any}[]
+
     for (concrete_res_name, result, shard_info) in
         zip(concretized_res_names, linear_results, linear_result_shard_info)
         paths = (
@@ -1243,7 +1330,6 @@ function codegen_unflatten!(
         for path in paths
             path = path::Tuple
             if path[1] == resprefix
-                unflatcode = :result
                 path = path[2:end]
 
                 if Reactant.TracedUtils.has_idx(result, argprefix)
@@ -1260,7 +1346,6 @@ function codegen_unflatten!(
                 continue
             else
                 @assert path[1] == resargprefix
-                unflatcode = :(args[$(path[2])])
 
                 need_to_unreshard = get(resharded_inputs, (:args, path[2:end]...), nothing)
                 if need_to_unreshard !== nothing
@@ -1268,74 +1353,86 @@ function codegen_unflatten!(
                                                     instead."
                 end
 
-                argidx = path[2]
-                path = path[3:end]
-                if length(path) > 0 && is_redundant_write!(
+                # Only a TracedRNumber at field index 1 can be the payload of a TracedEnum
+                # that must be replaced at its parent; all other paths descend one level
+                # further so intermediate structs at `path[end - 1]` participate in CSE.
+                tail_len = length(path) - 2
+                may_be_enum = tail_len > 1 && result isa TracedRNumber && path[end] === 1
+                stop = max(2, length(path) - (may_be_enum ? 2 : 1))
+                if tail_len > 0 && is_redundant_write!(
                     written,
                     concrete_args,
-                    (argidx, path[1:max(0, end - 2)]...),
-                    (path[max(1, end - 1):end]..., concrete_res_name),
+                    path[2:stop],
+                    (path[(stop + 1):end]..., concrete_res_name),
                 )
                     continue
                 end
-                for p in path[1:max(0, end - 2)]
-                    unflatcode = :(traced_getfield($unflatcode, $(Meta.quot(p))))
-                end
-
-                concrete_res_name_final = concrete_res_name
-                if need_to_unreshard !== nothing
-                    if !haskey(unresharded_arrays_cache, concrete_res_name)
-                        unreshard_sym = gensym(:unresharded_buffer)
-                        push!(
-                            unresharded_code,
-                            :(
-                                $unreshard_sym = generate_unresharded_ifrt_array(
-                                    $(concrete_res_name),
-                                    $(need_to_unreshard[1]),
-                                    $(need_to_unreshard[2]),
-                                    global_mesh,
-                                )
-                            ),
-                        )
-                        unresharded_arrays_cache[concrete_res_name] = unreshard_sym
-                    end
-                    concrete_res_name_final = unresharded_arrays_cache[concrete_res_name]
-                end
-
-                if length(path) > 1
-                    needs_cache_dict = true
-                    unflatcode = quote
-                        traced_setfield_buffer_at_parent!(
-                            $(runtime),
-                            $(cache_dict),
-                            $(concrete_res_name_final),
-                            $(unflatcode),
-                            $(Meta.quot(path[end - 1])),
-                            $(Meta.quot(path[end])),
-                            $(path),
-                        )
-                    end
-                elseif length(path) > 0
-                    needs_cache_dict = true
-                    # TODO(#2233): we might need to handle sharding here
-                    unflatcode = quote
-                        traced_setfield_buffer!(
-                            $(runtime),
-                            $(cache_dict),
-                            $(concrete_res_name_final),
-                            $(unflatcode),
-                            $(Meta.quot(path[end])),
-                            $(path),
-                        )
-                    end
-                else
-                    unflatcode = :(traced_setfield!(
-                        $(unflatcode), :data, $(concrete_res_name_final), $(path)
-                    ))
-                end
-                push!(unflatten_code, unflatcode)
+                add_path!(unflatten_trie, path, stop)
+                push!(
+                    unflatten_writes,
+                    (concrete_res_name, path, stop, may_be_enum, need_to_unreshard),
+                )
             end
         end
+    end
+
+    for (concrete_res_name, full_path, stop, may_be_enum, need_to_unreshard) in
+        unflatten_writes
+        unflatcode = emit_path!(unflatten_code, unflatten_trie, full_path, stop)
+        path = full_path[3:end]
+
+        concrete_res_name_final = concrete_res_name
+        if need_to_unreshard !== nothing
+            if !haskey(unresharded_arrays_cache, concrete_res_name)
+                unreshard_sym = gensym(:unresharded_buffer)
+                push!(
+                    unresharded_code,
+                    :(
+                        $unreshard_sym = generate_unresharded_ifrt_array(
+                            $(concrete_res_name),
+                            $(need_to_unreshard[1]),
+                            $(need_to_unreshard[2]),
+                            global_mesh,
+                        )
+                    ),
+                )
+                unresharded_arrays_cache[concrete_res_name] = unreshard_sym
+            end
+            concrete_res_name_final = unresharded_arrays_cache[concrete_res_name]
+        end
+
+        if may_be_enum
+            needs_cache_dict = true
+            unflatcode = quote
+                traced_setfield_buffer_at_parent!(
+                    $(runtime),
+                    $(cache_dict),
+                    $(concrete_res_name_final),
+                    $(unflatcode),
+                    $(Meta.quot(path[end - 1])),
+                    $(Meta.quot(path[end])),
+                    $(path),
+                )
+            end
+        elseif length(path) > 0
+            needs_cache_dict = true
+            # TODO(#2233): we might need to handle sharding here
+            unflatcode = quote
+                traced_setfield_buffer!(
+                    $(runtime),
+                    $(cache_dict),
+                    $(concrete_res_name_final),
+                    $(unflatcode),
+                    $(Meta.quot(path[end])),
+                    $(path),
+                )
+            end
+        else
+            unflatcode = :(traced_setfield!(
+                $(unflatcode), :data, $(concrete_res_name_final), $(path)
+            ))
+        end
+        push!(unflatten_code, unflatcode)
     end
 
     if needs_cache_dict
@@ -1353,6 +1450,9 @@ function codegen_unflatten!(
     result_cache = IdDict{Any,Symbol}()
     var_idx = Ref(0)
     resultgen_code = Expr[]
+
+    resultgen_trie = PathTrie(:_resultgen_path_)
+    preserved_result_reads = Tuple{Symbol,Tuple}[]
 
     for (result, arg_idx) in preserved_args
         paths = ((p for p in get_paths(result) if length(p) > 0 && (p[1] == :result))...,)
@@ -1375,23 +1475,22 @@ function codegen_unflatten!(
                 error("TODO(#2234): Not yet Implemented. Open an issue on Reactant.jl.")
             end
 
-            argres = :(args[$(argpath[2])])
-            for p in argpath[3:end]
-                argres = :(traced_getfield($argres, $(Meta.quot(p))))
-            end
-
             sym = Symbol("result", var_idx[])
             var_idx[] += 1
-
-            push!(
-                resultgen_code,
-                quote
-                    $sym = $argres.data
-                end,
-            )
-
             result_stores[path] = sym
+            add_path!(resultgen_trie, argpath)
+            push!(preserved_result_reads, (sym, argpath))
         end
+    end
+
+    for (sym, argpath) in preserved_result_reads
+        argres = emit_path!(resultgen_code, resultgen_trie, argpath)
+        push!(
+            resultgen_code,
+            quote
+                $sym = $argres.data
+            end,
+        )
     end
 
     result_code = create_result(
@@ -1469,6 +1568,13 @@ function codegen_unflatten_aliased_args!(
     concrete_args=nothing,
     written=new_written_set(),
 )
+    pre_read_trie = PathTrie(:_preread_path_)
+    post_read_trie = PathTrie(:_postread_path_)
+    write_trie = PathTrie(:_alias_write_path_)
+    pre_reads = Tuple{Symbol,Tuple,Bool}[]
+    post_reads = Tuple{Symbol,Tuple,Bool}[]
+    alias_writes = Tuple{Tuple,Symbol}[]
+
     for (pi, (result, arg_idx)) in enumerate(preserved_args)
         paths = (
             (
@@ -1479,7 +1585,7 @@ function codegen_unflatten_aliased_args!(
         isempty(paths) && continue
 
         arg = linear_args[arg_idx + 1]
-        argpath = only((p for p in get_paths(arg) if length(p) > 0 && p[1] == :args))
+        argpath = only((p for p in get_paths(arg) if length(p) > 0 && p[1] == :args))::Tuple
         argpath_value = nothing
 
         if any(parg -> parg[2] == arg_idx, preserved_args)
@@ -1490,10 +1596,9 @@ function codegen_unflatten_aliased_args!(
         # source buffer must be captured before the execution results overwrite the
         # arguments. Otherwise it is a pure mutation and the post-execution value is used.
         aliases_input = any(p -> p[1] == :args, paths)
-        read_code = aliases_input ? pre_execution_read_code : post_execution_read_code
 
         seen_dsts = Set{Any}()
-        argpath_tail = Base.tail(argpath::Tuple)
+        argpath_tail = Base.tail(argpath)
         for path in paths
             path = path::Tuple
             initial_path = path
@@ -1511,13 +1616,6 @@ function codegen_unflatten_aliased_args!(
             # Another path to the same object already received this value.
             is_redundant_write!(written, concrete_args, path_tail, (:data, pi)) && continue
 
-            res = :(args[$(path[2])])
-
-            path = path[3:end]
-            for p in path
-                res = :(traced_getfield($res, $(Meta.quot(p))))
-            end
-
             need_to_unreshard = get(resharded_inputs, (:args, argpath_tail...), nothing)
             if need_to_unreshard !== nothing
                 # TODO(@avik-pal): I need an MWE to debug this codepath
@@ -1533,29 +1631,51 @@ function codegen_unflatten_aliased_args!(
                     !orig_buffer_available[arg_idx + 1]
                 orig_buffer_available[arg_idx + 1] = false
 
-                argres = :(args[$(argpath[2])])
-                for p in argpath[3:end]
-                    argres = :(traced_getfield($argres, $(Meta.quot(p))))
-                end
                 argpath_value = Symbol(:argpath_value_, pi)
-                argres_data = :($(argres).data)
-                if needs_copy
-                    if runtime isa Val{:PJRT}
-                        argres_data = :(map(copy, $argres_data))
-                    elseif runtime isa Val{:IFRT}
-                        argres_data = :(copy($argres_data))
-                    else
-                        error(lazy"unknown runtime $runtime")
-                    end
+                if aliases_input
+                    add_path!(pre_read_trie, argpath)
+                    push!(pre_reads, (argpath_value, argpath, needs_copy))
+                else
+                    add_path!(post_read_trie, argpath)
+                    push!(post_reads, (argpath_value, argpath, needs_copy))
                 end
-                # Capture the source buffer into a temporary so the actual write can be
-                # applied later without re-reading the (possibly overwritten) argument.
-                push!(read_code, :($argpath_value = $argres_data))
             end
 
-            push!(write_code, :(traced_setfield!($res, :data, $argpath_value, $(path))))
+            add_path!(write_trie, initial_path)
+            push!(alias_writes, (initial_path, argpath_value))
         end
     end
+
+    for (read_code, read_trie, reads) in (
+        (pre_execution_read_code, pre_read_trie, pre_reads),
+        (post_execution_read_code, post_read_trie, post_reads),
+    )
+        for (argpath_value, argpath, needs_copy) in reads
+            argres = emit_path!(read_code, read_trie, argpath)
+            argres_data = :($(argres).data)
+            if needs_copy
+                if runtime isa Val{:PJRT}
+                    argres_data = :(map(copy, $argres_data))
+                elseif runtime isa Val{:IFRT}
+                    argres_data = :(copy($argres_data))
+                else
+                    error(lazy"unknown runtime $runtime")
+                end
+            end
+            # Capture the source buffer into a temporary so the actual write can be
+            # applied later without re-reading the (possibly overwritten) argument.
+            push!(read_code, :($argpath_value = $argres_data))
+        end
+    end
+
+    for (initial_path, argpath_value) in alias_writes
+        res = emit_path!(write_code, write_trie, initial_path)
+        push!(
+            write_code,
+            :(traced_setfield!($res, :data, $argpath_value, $(initial_path[3:end]))),
+        )
+    end
+
     return pre_execution_read_code, post_execution_read_code, write_code
 end
 
