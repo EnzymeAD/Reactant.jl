@@ -105,7 +105,8 @@ end
 end
 
 @inline function traced_setfield!(@nospecialize(obj::Dict), field, val, _path)
-    return Base.setindex!(obj, field, val)
+    # `field` is the dictionary key (as in `traced_getfield(::Dict, field)`)
+    return Base.setindex!(obj, val, field)
 end
 
 # fallback

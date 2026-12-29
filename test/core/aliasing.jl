@@ -398,3 +398,10 @@ end
         end
     end
 end
+
+@testset "traced_setfield! on Dict stores under the key" begin
+    d = Dict{Symbol,Any}(:a => 1)
+    Reactant.Compiler.traced_setfield!(d, :a, 2, ())
+    @test d == Dict{Symbol,Any}(:a => 2)
+    @test Reactant.Compiler.traced_getfield(d, :a) == 2
+end
