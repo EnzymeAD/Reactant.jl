@@ -25,10 +25,9 @@ Base.:(==)(a::Location, b::Location) = API.mlirLocationEqual(a, b)
 context(location::Location) = Context(API.mlirLocationGetContext(location))
 
 function Base.show(io::IO, location::Location)
-    c_print_callback = @cfunction(print_callback, Cvoid, (API.MlirStringRef, Any))
-    ref = Ref(io)
+    cb, data = c_print_callback(io)
     print(io, "Location(#= ")
-    API.mlirLocationPrint(location, c_print_callback, ref)
+    API.mlirLocationPrint(location, cb, data)
     return print(io, " =#)")
 end
 

@@ -32,10 +32,8 @@ function _sprint_leaf_location(loc::MLIR.IR.Location)
         return "unknown"
     else
         io = IOBuffer()
-        c_print_callback = @cfunction(
-            MLIR.IR.print_callback, Cvoid, (MLIR.API.MlirStringRef, Any)
-        )
-        MLIR.API.mlirLocationPrint(loc, c_print_callback, Ref(io))
+        cb, data = MLIR.IR.c_print_callback(io)
+        MLIR.API.mlirLocationPrint(loc, cb, data)
         return String(take!(io))
     end
 end

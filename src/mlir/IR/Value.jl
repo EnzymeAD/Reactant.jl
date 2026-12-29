@@ -112,9 +112,8 @@ function settype!(value, type)
 end
 
 function Base.show(io::IO, value::Value)
-    c_print_callback = @cfunction(print_callback, Cvoid, (API.MlirStringRef, Any))
-    ref = Ref(io)
-    GC.@preserve value ref begin
-        API.mlirValuePrint(value, c_print_callback, ref)
+    cb, data = c_print_callback(io)
+    GC.@preserve value data begin
+        API.mlirValuePrint(value, cb, data)
     end
 end

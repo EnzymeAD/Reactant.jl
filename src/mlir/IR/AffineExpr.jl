@@ -234,8 +234,7 @@ rhs(expr::AffineExpr) = AffineExpr(API.mlirAffineBinaryOpExprGetRHS(expr))
 
 function Base.show(io::IO, affineExpr::AffineExpr)
     print(io, "AffineExpr(#= ")
-    c_print_callback = @cfunction(print_callback, Cvoid, (API.MlirStringRef, Any))
-    ref = Ref(io)
-    API.mlirAffineExprPrint(affineExpr, c_print_callback, ref)
+    cb, data = c_print_callback(io)
+    API.mlirAffineExprPrint(affineExpr, cb, data)
     return print(io, " =#)")
 end

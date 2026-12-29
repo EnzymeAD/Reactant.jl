@@ -67,9 +67,8 @@ function Base.iterate(::Block, op)
 end
 
 function Base.show(io::IO, block::Block)
-    c_print_callback = @cfunction(print_callback, Cvoid, (API.MlirStringRef, Any))
-    ref = Ref(io)
-    return API.mlirBlockPrint(block, c_print_callback, ref)
+    cb, data = c_print_callback(io)
+    return API.mlirBlockPrint(block, cb, data)
 end
 
 """

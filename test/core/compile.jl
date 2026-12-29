@@ -1110,3 +1110,63 @@ end
         @test !occursin("llvmcall_jl_global_", host_ir)
     end
 end
+
+const _TEST_EXTERNAL_PASS_RUNS = Threads.Atomic{Int}(0)
+
+struct _TestCountingPass <: Reactant.MLIR.IR.AbstractPass end
+
+function Reactant.MLIR.IR.pass_run(
+    ::Reactant.MLIR.IR.Context, ::_TestCountingPass, ::Reactant.MLIR.IR.Operation
+)
+    Threads.atomic_add!(_TEST_EXTERNAL_PASS_RUNS, 1)
+    return nothing
+end
+
+@testset "MLIR callback wrappers" begin
+    Reactant.MLIR.IR.@dispose ctx = Reactant.ReactantContext() begin
+        Reactant.MLIR.IR.@with_context ctx begin
+            Reactant.MLIR.IR.@dispose mod = parse(Reactant.MLIR.IR.Module, "module {}") begin
+                op = Reactant.MLIR.IR.Operation(mod)
+                @test occursin("module", string(op))
+                @test !isempty(Reactant.MLIR.IR.bytecode(op))
+
+                messages = String[]
+                handler = Reactant.MLIR.IR.attach_diagnostic_handler!(; context=ctx) do diag
+                    push!(messages, string(diag))
+                    return true
+                end
+                try
+                    Reactant.MLIR.IR.emit_error(
+                        Reactant.MLIR.IR.Location(; context=ctx), "callback-test-diagnostic"
+                    )
+                finally
+                    Reactant.MLIR.IR.detach_diagnostic_handler!(handler)
+                end
+                @test length(messages) == 1
+                @test occursin("callback-test-diagnostic", only(messages))
+
+                Reactant.MLIR.IR.@dispose pm = Reactant.MLIR.IR.PassManager(; context=ctx) begin
+                    opm = Reactant.MLIR.IR.OpPassManager(pm)
+                    parse(opm, "builtin.module(canonicalize)")
+                    @test occursin(
+                        "canonicalize", sprint(Reactant.MLIR.IR.print_pass_pipeline, opm)
+                    )
+                end
+
+                _TEST_EXTERNAL_PASS_RUNS[] = 0
+                Reactant.MLIR.IR.@dispose pm = Reactant.MLIR.IR.PassManager(; context=ctx) begin
+                    ext = Reactant.MLIR.IR.create_external_pass!(
+                        pm,
+                        _TestCountingPass(),
+                        "test-counting-pass",
+                        "test-counting-pass",
+                        "counts runs",
+                    )
+                    Reactant.MLIR.IR.add_owned_pass!(pm, ext)
+                    Reactant.MLIR.IR.run!(pm, mod)
+                end
+                @test _TEST_EXTERNAL_PASS_RUNS[] >= 1
+            end
+        end
+    end
+end

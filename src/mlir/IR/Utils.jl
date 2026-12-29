@@ -8,6 +8,23 @@ function print_callback(str::API.MlirStringRef, userdata)
     return Cvoid()
 end
 
+mutable struct _PrintCallbackData
+    callback::API.MlirStringCallback
+    userdata::Any
+end
+
+Base.cconvert(::Core.Type{Ptr{Cvoid}}, data::_PrintCallbackData) = data
+function Base.unsafe_convert(::Core.Type{Ptr{Cvoid}}, data::_PrintCallbackData)
+    return Base.pointer_from_objref(data)
+end
+
+function c_print_callback(io)
+    # Create @cfunction and fetch the trampoline at call time (never at module
+    # top level) so pointers remain valid after precompilation.
+    cb = @cfunction(print_callback, Cvoid, (API.MlirStringRef, Any))
+    return API.reactant_mlir_string_callback_trampoline(), _PrintCallbackData(cb, io)
+end
+
 # MlirStringRef is a non-owning reference to a string,
 # we thus need to ensure that the Julia string remains alive
 # over the use. For that we use the cconvert/unsafe_convert mechanism
