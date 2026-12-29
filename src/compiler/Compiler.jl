@@ -1604,8 +1604,8 @@ function compile(ctx, f, args; kwargs...)
     end
 
     if DEBUG_PRINT_CODEGEN[] && Reactant.Distributed.local_rank() == 0
-        display(body)
-        display(mlir_fn_res.donated_args_mask)
+        Base.invokelatest(display, body)
+        Base.invokelatest(display, mlir_fn_res.donated_args_mask)
     end
 
     fname = if body in keys(__thunk_rev_body_cache)

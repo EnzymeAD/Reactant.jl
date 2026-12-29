@@ -3587,6 +3587,27 @@ We return a NamedTuple with the following fields:
     return result
 end
 
+function _collect_int64_vec(xs::AbstractVector{Int64})::Vector{Int64}
+    xs isa Vector{Int64} && return xs
+    if xs isa UnitRange{Int64}
+        n = length(xs)
+        out = Vector{Int64}(undef, n)
+        lo = first(xs)
+        for i in 1:n
+            @inbounds out[i] = lo + (i - 1)
+        end
+        return out
+    end
+    n = length(xs)::Int
+    out = Vector{Int64}(undef, n)
+    i = 0
+    for x in xs
+        i += 1
+        out[i] = x::Int64
+    end
+    return out
+end
+
 @noinline function mesh(
     mesh_axes::Vector{<:Pair{<:Union{String,Symbol},Int64}},
     logical_device_ids::AbstractVector{Int64};
@@ -3602,13 +3623,14 @@ end
         @assert !(axis in seen_axes) "mesh_axes must be unique"
         push!(seen_axes, axis)
     end
-    @assert ndevices == length(logical_device_ids) "length(logical_device_ids) should be \
-                                                    same as prod(last, mesh_axes)"
-    for id in logical_device_ids
+    logical_ids = _collect_int64_vec(logical_device_ids)
+    @assert ndevices == length(logical_ids) "length(logical_device_ids) should be \
+                                             same as prod(last, mesh_axes)"
+    for id in logical_ids
         @assert id >= 0 "logical_device_ids must be non-negative"
     end
 
-    sorted_logical_device_ids = Base.sort(logical_device_ids)
+    sorted_logical_device_ids = Base.sort(logical_ids)
     @assert sorted_logical_device_ids == 0:(ndevices - 1) LazyString(
         "sorted logical_device_ids must be the same as iota(product(axes)), got ",
         sorted_logical_device_ids,
@@ -3616,7 +3638,7 @@ end
 
     # error: if the ordered device ids are the same as iota(product(axes)), no need to
     # specify them for simplicity
-    logical_device_ids == sorted_logical_device_ids && (logical_device_ids = Int64[])
+    logical_ids == sorted_logical_device_ids && (logical_ids = Vector{Int64}(undef, 0))
 
     ctx = MLIR.IR.current_context()
     mesh_axis_attrs = [
@@ -3626,8 +3648,8 @@ end
         ctx,
         Int64(length(mesh_axis_attrs)),
         mesh_axis_attrs,
-        Int64(length(logical_device_ids)),
-        collect(Int64, logical_device_ids),
+        Int64(length(logical_ids)),
+        logical_ids,
     )
 
     sym_name = Reactant.TracedUtils.__lookup_unique_name_in_module(mod, sym_name)
