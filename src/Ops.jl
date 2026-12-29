@@ -3598,7 +3598,14 @@ function _collect_int64_vec(xs::AbstractVector{Int64})::Vector{Int64}
         end
         return out
     end
-    return Base.invokelatest(collect, Int64, xs)::Vector{Int64}
+    n = length(xs)::Int
+    out = Vector{Int64}(undef, n)
+    i = 0
+    for x in xs
+        i += 1
+        out[i] = x::Int64
+    end
+    return out
 end
 
 @noinline function mesh(
@@ -3631,7 +3638,7 @@ end
 
     # error: if the ordered device ids are the same as iota(product(axes)), no need to
     # specify them for simplicity
-    logical_ids == sorted_logical_device_ids && (logical_ids = Int64[])
+    logical_ids == sorted_logical_device_ids && (logical_ids = Vector{Int64}(undef, 0))
 
     ctx = MLIR.IR.current_context()
     mesh_axis_attrs = [
