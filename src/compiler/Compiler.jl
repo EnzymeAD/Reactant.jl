@@ -1172,7 +1172,7 @@ Base.@nospecializeinfer function compile_mlir!(
     end
 
     if result_shardings !== missing
-        result_shardings_after_masking = eltype(result_shardings)[]
+        result_shardings_after_masking = Vector{eltype(result_shardings)}(undef, 0)
         for (i, present) in enumerate(results_mask)
             if present
                 push!(result_shardings_after_masking, result_shardings[i])

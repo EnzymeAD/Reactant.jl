@@ -1086,7 +1086,7 @@ function codegen_flatten!(
 
     # We reorder how the buffers are passed to the XLA call
     if is_sharded && runtime isa Val{:PJRT}
-        flatten_names = vcat(eachrow(reshape(flatten_names, ndevices, :))...)
+        flatten_names = vec(permutedims(reshape(flatten_names, ndevices, :)))
     end
 
     return flatten_names, flatten_code, resharded_inputs
@@ -1571,7 +1571,7 @@ Generate Julia code to call the XLA executable.
 - `is_pure`: Whether the function being compiled is pure (i.e., has no side effects)
 """
 function codegen_xla_call(
-    flatten_names, nresults, is_sharded::Bool, ndevices::Int, is_pure::Bool
+    flatten_names::Vector{Symbol}, nresults, is_sharded::Bool, ndevices::Int, is_pure::Bool
 )
     flatten_buffer_refs = map(n -> :($n.buffer), flatten_names)
 
