@@ -583,7 +583,12 @@ function Base.similar(
         Base.@_inline_meta
         similar(a.data[i], S, Dims(length.(device_to_array_slices[i])))
     end
-    return ConcretePJRTArray{S,length(dims),D}(sdata, dims, a.sharding)
+    shardinfo = if Sharding.is_sharded(a)
+        Sharding.ShardInfo(sharding, device_to_array_slices)
+    else
+        a.sharding
+    end
+    return ConcretePJRTArray{S,length(dims),D}(sdata, dims, shardinfo)
 end
 
 Base.similar(a::ConcretePJRTArray, dims::Dims) = similar(a, eltype(a), dims)

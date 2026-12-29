@@ -95,6 +95,17 @@ end
     end
 end
 
+@testset "similar of a sharded array with other dimensions" begin
+    if length(addressable_devices) ≥ 2
+        mesh = Sharding.Mesh(reshape(Reactant.devices()[1:2], 2), (:x,))
+        x = Reactant.to_rarray(ones(4); sharding=Sharding.NamedSharding(mesh, (:x,)))
+        y = similar(x, Float64, (40,))
+        @test y.sharding.device_to_array_slices == [(1:20,), (21:40,)]
+        copyto!(y, collect(1.0:40.0))
+        @test Array(y) == 1:40
+    end
+end
+
 @testset "Sharding Across 2 Devices" begin
     if length(addressable_devices) ≥ 2
         mesh = Sharding.Mesh([0 1;], ("x", "y"))
