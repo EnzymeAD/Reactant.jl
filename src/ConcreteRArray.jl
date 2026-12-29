@@ -575,18 +575,29 @@ end
 function Base.similar(
     a::ConcretePJRTArray{T,N,D}, ::Type{S}=T, dims::Dims=size(a)
 ) where {S,T,N,D}
-    device_to_array_slices, sharding = Sharding.sharding_to_array_slices(
-        a.sharding, dims; return_updated_sharding=Val(true), client=XLA.client(a)
-    )
-    @assert length(device_to_array_slices) == D
+    if D == 1 && !Sharding.is_sharded(a.sharding)
+        return ConcretePJRTArray{S,length(dims),1}(
+            (similar(only(a.data), S, dims),), dims, a.sharding
+        )
+    end
+    shardinfo = if dims == size(a)
+        a.sharding
+    else
+        base_sharding = if length(dims) == N
+            a.sharding
+        else
+            Sharding.Replicated(a.sharding.mesh)
+        end
+        device_to_array_slices, sharding = Sharding.sharding_to_array_slices(
+            base_sharding, dims; return_updated_sharding=Val(true), client=XLA.client(a)
+        )
+        Sharding.ShardInfo(sharding, device_to_array_slices)
+    end
+    slices = shardinfo.device_to_array_slices
+    @assert length(slices) == D
     sdata = ntuple(Val(D)) do i
         Base.@_inline_meta
-        similar(a.data[i], S, Dims(length.(device_to_array_slices[i])))
-    end
-    shardinfo = if Sharding.is_sharded(a)
-        Sharding.ShardInfo(sharding, device_to_array_slices)
-    else
-        a.sharding
+        similar(a.data[i], S, Dims(length.(slices[i])))
     end
     return ConcretePJRTArray{S,length(dims),D}(sdata, dims, shardinfo)
 end
@@ -604,9 +615,16 @@ function Base.similar(AT::Type{<:ConcretePJRTArray{T}}, dims::Dims; kwargs...) w
     return similar(AT, T, dims; kwargs...)
 end
 
-function Base.similar(a::ConcreteIFRTArray{T}, ::Type{S}=T, dims::Dims=size(a)) where {T,S}
+function Base.similar(
+    a::ConcreteIFRTArray{T,N}, ::Type{S}=T, dims::Dims=size(a)
+) where {T,N,S}
+    sharding = if Sharding.is_sharded(a.sharding) && length(dims) != N
+        Sharding.Replicated(a.sharding.mesh)
+    else
+        a.sharding
+    end
     return ConcreteIFRTArray(
-        Array{S}(undef, dims); client=XLA.client(a), device=XLA.device(a), a.sharding
+        Array{S}(undef, dims); client=XLA.client(a), device=XLA.device(a), sharding
     )
 end
 function Base.similar(::ConcreteIFRTArray, ::Type{S}, dims::Dims) where {S<:TracedRNumber}
