@@ -74,7 +74,9 @@ mutable struct TracedRArray{T,N} <: RArray{TracedRNumber{T},N}
     ) where {T,N}
         shape = Tuple(shape)
         if !isnothing(mlir_data)
-            @assert size(MLIR.IR.type(mlir_data)) == shape "Expected: $(shape), got: $(size(MLIR.IR.type(mlir_data)))"
+            @assert size(MLIR.IR.type(mlir_data)) == shape LazyString(
+                "Expected: ", shape, ", got: ", size(MLIR.IR.type(mlir_data))
+            )
         end
         return new{T,N}(paths, mlir_data, shape)
     end
@@ -412,7 +414,9 @@ function ConcreteIFRTArray(
 
     sharding = Sharding.replicate_singleton_dims(sharding, array_size)
     (; hlo_sharding) = Sharding.HloSharding(sharding, array_size)
-    all_devices = XLA.get_device.((client,), sharding.mesh.device_ids)
+    all_devices = XLA.IFRT.Device[
+        XLA.get_device(client, id) for id in sharding.mesh.device_ids::Vector{Int64}
+    ]
     ifrt_sharding = XLA.IFRT.Sharding(all_devices, hlo_sharding)
 
     # Validate that all the slices are as we expected them to be
@@ -425,9 +429,9 @@ function ConcreteIFRTArray(
     for (i, slice) in enumerate(addressable_slices)
         idx = findfirst(Base.Fix1(in, i), data_to_addressable_shard)
         @assert idx !== nothing
-        @assert size(data[idx]) == length.(slice) "Expected data[$idx] to be at \
-                                                   $(slice), but got size \
-                                                   $(size(data[idx]))"
+        @assert size(data[idx]) == length.(slice) LazyString(
+            "Expected data[", idx, "] to be at ", slice, ", but got size ", size(data[idx])
+        )
     end
 
     # Make the mapping 0-indexed
@@ -460,7 +464,9 @@ function InterpolateArray(
     client = client === nothing ? XLA.default_backend() : client
     @assert client isa XLA.IFRT.Client "InterpolateArray currently only supports IFRT client"
     (; hlo_sharding) = Sharding.HloSharding(sharding, final_grid_size)
-    all_devices = XLA.get_device.((client,), sharding.mesh.device_ids)
+    all_devices = XLA.IFRT.Device[
+        XLA.get_device(client, id) for id in sharding.mesh.device_ids::Vector{Int64}
+    ]
 
     addressable_device_indices = [
         i - 1 for (i, device) in enumerate(all_devices) if XLA.is_addressable(device)

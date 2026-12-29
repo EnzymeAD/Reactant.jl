@@ -252,16 +252,25 @@ Base.@nospecializeinfer function transpose_val(
     return MLIR.IR.result(MLIR.Dialects.stablehlo.transpose(val; permutation=attr), 1)
 end
 
+@inline _dim_at(x::Tuple, i::Int)::Int = x[i]::Int
+@inline _dim_at(x::Vector{Int}, i::Int)::Int = @inbounds x[i]
+
 Base.@nospecializeinfer function unpad_val_op(
     @nospecialize(val::MLIR.IR.Value), padding, sz
 )::MLIR.IR.Operation
-    start_indices = zeros(Int64, length(padding))
-    limit_indices = collect(Int64, sz) .- padding
+    pad = padding::Tuple
+    szt = sz::Union{Tuple,Vector{Int}}
+    n = length(pad)
+    start_indices = zeros(Int64, n)
+    limit_indices = Vector{Int64}(undef, n)
+    for i in 1:n
+        @inbounds limit_indices[i] = Int64(_dim_at(szt, i)) - Int64(pad[i]::Int)
+    end
     return MLIR.Dialects.stablehlo.slice(
         val;
         start_indices=MLIR.IR.DenseArrayAttribute(start_indices),
         limit_indices=MLIR.IR.DenseArrayAttribute(limit_indices),
-        strides=MLIR.IR.DenseArrayAttribute(ones(Int64, length(padding))),
+        strides=MLIR.IR.DenseArrayAttribute(ones(Int64, n)),
     )
 end
 
@@ -550,7 +559,12 @@ Base.@nospecializeinfer function prepare_mlir_fn_args(
             sz = collect(Int, size(arg))
             if !optimize_then_pad
                 carg = inv_map[arg]
-                Reactant.has_padding(carg) && (sz .+= Reactant.get_padding(carg))
+                if Reactant.has_padding(carg)
+                    pad = Reactant.get_padding(carg)::Tuple
+                    for d in 1:length(sz)
+                        @inbounds sz[d] += pad[d]::Int
+                    end
+                end
             end
 
             typ = MLIR.IR.TensorType(sz, elT)
@@ -653,11 +667,16 @@ function process_linear_args!(linear_args, fnbody, do_transpose, optimize_then_p
         if !optimize_then_pad
             carg = inv_map[arg]
             if Reactant.has_padding(carg)
-                padding = Reactant.get_padding(carg)
-                sz = size(carg) .+ padding
+                padding = Reactant.get_padding(carg)::Tuple
+                csz = size(carg)::Tuple
+                n = length(padding)
+                sz = Vector{Int}(undef, n)
+                for d in 1:n
+                    @inbounds sz[d] = csz[d]::Int + padding[d]::Int
+                end
                 if !do_transpose
                     padding = reverse(padding)
-                    sz = reverse(sz)
+                    reverse!(sz)
                 end
                 row_maj_arg = MLIR.IR.result(unpad_val_op(row_maj_arg, padding, sz), 1)
             end
@@ -923,17 +942,20 @@ Base.@nospecializeinfer function finalize_mlir_fn(
         for (i, res) in enumerate(linear_results)
             if !optimize_then_pad && haskey(inv_map, res) && Reactant.has_padding(inv_map[res])
                 carg = inv_map[res]
-                padding = Reactant.get_padding(carg)
-                sz = size(carg) .+ padding
+                padding = Reactant.get_padding(carg)::Tuple
                 if !do_transpose
                     padding = reverse(padding)
-                    sz = reverse(sz)
+                end
+                n = length(padding)
+                high = Vector{Int}(undef, n)
+                for d in 1:n
+                    @inbounds high[d] = padding[d]::Int
                 end
 
                 res = @opcall pad(
                     res,
                     promote_to(TracedRNumber{Reactant.unwrapped_eltype(res)}, 0);
-                    high=collect(Int, padding),
+                    high,
                 )
             end
 
