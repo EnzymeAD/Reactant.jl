@@ -1139,12 +1139,15 @@ function _lower_constgv_relocations!(
     return Core.svec(globals_vals...), reloc_gvs
 end
 
+# Julia 1.14 reports type-valued arguments as Core.TypeEgal singletons.
+# Accept these as Type and pass them through unchanged. Rebuilding Type{T}
+# here loses the specialization used by GPUCompiler.
 function call_llvm_generator(
     world::UInt,
     source,
     self,
     ::Type{typeof(call_with_reactant)},
-    @nospecialize(args::Tuple{Vararg{DataType}})
+    @nospecialize(args::Tuple{Vararg{Type}})
 )
     RT = nothing
     ensure_return_type = false
