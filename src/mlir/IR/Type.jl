@@ -104,6 +104,27 @@ function Type(T::Core.Type{<:Unsigned}; context::Context=current_context())
 end
 
 """
+    IntegerType(width::Integer; signed::Union{Nothing,Bool}=nothing, context::Context=current_context())
+
+Creates an integer type of the given bitwidth in `context`. The type is owned by the context.
+- If `signed === nothing` (default), creates a signless integer type (e.g., `i4`, `i8`).
+- If `signed === true`, creates a signed integer type (e.g., `si4`, `si8`).
+- If `signed === false`, creates an unsigned integer type (e.g., `ui4`, `ui8`).
+"""
+function IntegerType(
+    width::Integer; signed::Union{Nothing,Bool}=nothing, context::Context=current_context()
+)
+    @assert width >= 0 "expected non-negative bitwidth, got $width"
+    if signed === nothing
+        return Type(API.mlirIntegerTypeGet(context, width))
+    elseif signed
+        return Type(API.mlirIntegerTypeSignedGet(context, width))
+    else
+        return Type(API.mlirIntegerTypeUnsignedGet(context, width))
+    end
+end
+
+"""
     isinteger(type)
 
 Checks whether the given type is an integer type.
@@ -113,9 +134,15 @@ isinteger(type::Type) = API.mlirTypeIsAInteger(type)
 """
     issigned(type)
 
-Checks whether the given integer type is signed.
+Checks whether the given integer or quantized type is signed.
 """
-issigned(type::Type) = API.mlirIntegerTypeIsSigned(type)
+function issigned(type::Type)
+    if isquantized(type)
+        return API.mlirQuantizedTypeIsSigned(type)
+    else
+        return API.mlirIntegerTypeIsSigned(type)
+    end
+end
 
 """
     issignless(type)
@@ -762,6 +789,525 @@ namespace(type::Type) = String(API.mlirOpaqueTypeGetDialectNamespace(type))
 Returns the raw data as a string reference. The data remains live as long as the context in which the type lives.
 """
 data(type::Type) = String(API.mlirOpaqueTypeGetData(type))
+
+# Quantized types
+"""
+    isquantized(type)
+
+Checks whether the given type is a Quant dialect type (`!quant.*`).
+"""
+isquantized(type::Type) = API.mlirTypeIsAQuantizedType(type)
+
+"""
+    isanyquantized(type)
+
+Checks whether the given type is an `AnyQuantizedType` (`!quant.any<...>`).
+"""
+isanyquantized(type::Type) = API.mlirTypeIsAAnyQuantizedType(type)
+
+"""
+    isuniformquantized(type)
+
+Checks whether the given type is a `UniformQuantizedType` (`!quant.uniform<...>` without per-axis or sub-channel parameters).
+"""
+isuniformquantized(type::Type) = API.mlirTypeIsAUniformQuantizedType(type)
+
+"""
+    isuniformquantizedperaxis(type)
+
+Checks whether the given type is a `UniformQuantizedPerAxisType`.
+"""
+isuniformquantizedperaxis(type::Type) = API.mlirTypeIsAUniformQuantizedPerAxisType(type)
+
+"""
+    isuniformquantizedsubchannel(type)
+
+Checks whether the given type is a `UniformQuantizedSubChannelType`.
+"""
+function isuniformquantizedsubchannel(type::Type)
+    return API.mlirTypeIsAUniformQuantizedSubChannelType(type)
+end
+
+"""
+    iscalibratedquantized(type)
+
+Checks whether the given type is a `CalibratedQuantizedType` (`!quant.calibrated<...>`).
+"""
+iscalibratedquantized(type::Type) = API.mlirTypeIsACalibratedQuantizedType(type)
+
+_quant_flags(signed::Bool) = signed ? API.mlirQuantizedTypeGetSignedFlag() : Cuint(0)
+
+"""
+    default_quant_min(signed::Bool, width::Integer)
+
+Returns the default minimum storage value for an integer quantized type with the given
+`signed`ness and bit `width`.
+"""
+function default_quant_min(signed::Bool, width::Integer)
+    @assert width >= 0 "expected non-negative bitwidth, got $width"
+    return API.mlirQuantizedTypeGetDefaultMinimumForInteger(signed, Cuint(width))
+end
+
+"""
+    default_quant_max(signed::Bool, width::Integer)
+
+Returns the default maximum storage value for an integer quantized type with the given
+`signed`ness and bit `width`.
+"""
+function default_quant_max(signed::Bool, width::Integer)
+    @assert width >= 0 "expected non-negative bitwidth, got $width"
+    return API.mlirQuantizedTypeGetDefaultMaximumForInteger(signed, Cuint(width))
+end
+
+"""
+    storage_type(type)
+
+Returns the underlying storage type of the given quantized type.
+"""
+function storage_type(type::Type)
+    @assert isquantized(type) "expected a quantized type, got $type"
+    return Type(API.mlirQuantizedTypeGetStorageType(type))
+end
+
+"""
+    expressed_type(type)
+
+Returns the expressed (original floating-point) type approximated by the given quantized type.
+"""
+function expressed_type(type::Type)
+    @assert isquantized(type) "expected a quantized type, got $type"
+    return Type(API.mlirQuantizedTypeGetExpressedType(type))
+end
+
+"""
+    storage_type_min(type)
+
+Returns the minimum value that the storage type of the given quantized type can take.
+"""
+function storage_type_min(type::Type)
+    @assert isquantized(type) "expected a quantized type, got $type"
+    return API.mlirQuantizedTypeGetStorageTypeMin(type)
+end
+
+"""
+    storage_type_max(type)
+
+Returns the maximum value that the storage type of the given quantized type can take.
+"""
+function storage_type_max(type::Type)
+    @assert isquantized(type) "expected a quantized type, got $type"
+    return API.mlirQuantizedTypeGetStorageTypeMax(type)
+end
+
+"""
+    storage_integral_width(type)
+
+Returns the integral bitwidth that the storage type of the given quantized type can represent
+exactly.
+"""
+function storage_integral_width(type::Type)
+    @assert isquantized(type) "expected a quantized type, got $type"
+    return API.mlirQuantizedTypeGetStorageTypeIntegralWidth(type)
+end
+
+"""
+    quant_flags(type)
+
+Returns the raw flags associated with the given quantized type.
+"""
+function quant_flags(type::Type)
+    @assert isquantized(type) "expected a quantized type, got $type"
+    return API.mlirQuantizedTypeGetFlags(type)
+end
+
+"""
+    cast_from_storage_type(type, candidate)
+
+Casts from a `candidate` type based on the storage type of `type` to a corresponding type
+based on `type`. Returns `nothing` if the cast is not valid.
+"""
+function cast_from_storage_type(type::Type, candidate::Type)
+    @assert isquantized(type) "expected a quantized type, got $type"
+    res = API.mlirQuantizedTypeCastFromStorageType(type, candidate)
+    return mlirIsNull(res) ? nothing : Type(res)
+end
+
+"""
+    cast_to_storage_type(type)
+
+Casts from a quantized type (or shaped type with quantized element type) `type` to a
+corresponding type based on its storage type. Returns `nothing` if the cast is not valid.
+"""
+function cast_to_storage_type(type::Type)
+    res = API.mlirQuantizedTypeCastToStorageType(type)
+    return mlirIsNull(res) ? nothing : Type(res)
+end
+
+"""
+    cast_from_expressed_type(type, candidate)
+
+Casts from a `candidate` type based on the expressed type of `type` to a corresponding type
+based on `type`. Returns `nothing` if the cast is not valid.
+"""
+function cast_from_expressed_type(type::Type, candidate::Type)
+    @assert isquantized(type) "expected a quantized type, got $type"
+    res = API.mlirQuantizedTypeCastFromExpressedType(type, candidate)
+    return mlirIsNull(res) ? nothing : Type(res)
+end
+
+"""
+    cast_to_expressed_type(type)
+
+Casts from a quantized type (or shaped type with quantized element type) `type` to a
+corresponding type based on its expressed type. Returns `nothing` if the cast is not valid.
+"""
+function cast_to_expressed_type(type::Type)
+    res = API.mlirQuantizedTypeCastToExpressedType(type)
+    return mlirIsNull(res) ? nothing : Type(res)
+end
+
+"""
+    cast_expressed_to_storage_type(type, candidate)
+
+Casts from a `candidate` type based on the expressed type of `type` to an equivalent type
+based on the storage type of `type`. Returns `nothing` if the cast is not valid.
+"""
+function cast_expressed_to_storage_type(type::Type, candidate::Type)
+    @assert isquantized(type) "expected a quantized type, got $type"
+    res = API.mlirQuantizedTypeCastExpressedToStorageType(type, candidate)
+    return mlirIsNull(res) ? nothing : Type(res)
+end
+
+"""
+    UniformQuantizedType(
+        storage_type::Type,
+        expressed_type::Type,
+        scale::Real,
+        zero_point::Integer;
+        signed::Bool=true,
+        storage_type_min=default_quant_min(signed, bitwidth(storage_type)),
+        storage_type_max=default_quant_max(signed, bitwidth(storage_type)),
+    )
+
+Creates a per-tensor `UniformQuantizedType` in the same context as `storage_type`.
+`signed` defaults to `true` because MLIR `quant` uses signless integer storage types
+(e.g. `i8`, `i4`) where signedness of the quantized range is controlled by the quant signed
+flag rather than `issigned(storage_type)`.
+"""
+function UniformQuantizedType(
+    storage_type::Type,
+    expressed_type::Type,
+    scale::Real,
+    zero_point::Integer;
+    signed::Bool=true,
+    storage_type_min::Integer=default_quant_min(signed, bitwidth(storage_type)),
+    storage_type_max::Integer=default_quant_max(signed, bitwidth(storage_type)),
+)
+    return Type(
+        API.mlirUniformQuantizedTypeGet(
+            _quant_flags(signed),
+            storage_type,
+            expressed_type,
+            Float64(scale),
+            Int64(zero_point),
+            Int64(storage_type_min),
+            Int64(storage_type_max),
+        ),
+    )
+end
+
+"""
+    scale(type)
+
+Returns the scale of a `UniformQuantizedType`.
+"""
+function scale(type::Type)
+    @assert isuniformquantized(type) "expected a UniformQuantizedType, got $type"
+    return API.mlirUniformQuantizedTypeGetScale(type)
+end
+
+"""
+    zero_point(type)
+
+Returns the zero point of a `UniformQuantizedType`.
+"""
+function zero_point(type::Type)
+    @assert isuniformquantized(type) "expected a UniformQuantizedType, got $type"
+    return API.mlirUniformQuantizedTypeGetZeroPoint(type)
+end
+
+"""
+    isfixedpoint(type)
+
+Returns `true` if the given `UniformQuantizedType` or `UniformQuantizedPerAxisType` is
+fixed-point (i.e., zero point is 0).
+"""
+function isfixedpoint(type::Type)
+    if isuniformquantized(type)
+        return API.mlirUniformQuantizedTypeIsFixedPoint(type)
+    elseif isuniformquantizedperaxis(type)
+        return API.mlirUniformQuantizedPerAxisTypeIsFixedPoint(type)
+    else
+        throw(
+            ArgumentError(
+                "expected a UniformQuantizedType or UniformQuantizedPerAxisType, got $type",
+            ),
+        )
+    end
+end
+
+"""
+    UniformQuantizedPerAxisType(
+        storage_type::Type,
+        expressed_type::Type,
+        scales::AbstractVector{<:Real},
+        zero_points::AbstractVector{<:Integer},
+        quantized_dim::Integer;
+        signed::Bool=true,
+        storage_type_min=default_quant_min(signed, bitwidth(storage_type)),
+        storage_type_max=default_quant_max(signed, bitwidth(storage_type)),
+    )
+
+Creates a per-axis `UniformQuantizedPerAxisType` in the same context as `storage_type`.
+Following the 1-indexed `MLIR.IR.Type` convention (consistent with `size(type, i)` and
+`isdyndim(type, i)`), `quantized_dim` is 1-indexed and converted to MLIR's 0-indexed axis
+(`quantized_dim - 1`).
+"""
+function UniformQuantizedPerAxisType(
+    storage_type::Type,
+    expressed_type::Type,
+    scales::AbstractVector{<:Real},
+    zero_points::AbstractVector{<:Integer},
+    quantized_dim::Integer;
+    signed::Bool=true,
+    storage_type_min::Integer=default_quant_min(signed, bitwidth(storage_type)),
+    storage_type_max::Integer=default_quant_max(signed, bitwidth(storage_type)),
+)
+    @assert length(scales) == length(zero_points) "scales and zero_points must have the same length (got $(length(scales)) and $(length(zero_points)))"
+    @assert quantized_dim >= 1 "quantized_dim is 1-indexed and must be >= 1, got $quantized_dim"
+    scales_f64 = Float64[Float64(s) for s in scales]
+    zps_i64 = Int64[Int64(zp) for zp in zero_points]
+    return GC.@preserve scales_f64 zps_i64 begin
+        scales_ptr = isempty(scales_f64) ? Ptr{Cdouble}(C_NULL) : pointer(scales_f64)
+        zps_ptr = isempty(zps_i64) ? Ptr{Int64}(C_NULL) : pointer(zps_i64)
+        Type(
+            API.mlirUniformQuantizedPerAxisTypeGet(
+                _quant_flags(signed),
+                storage_type,
+                expressed_type,
+                length(scales_f64),
+                scales_ptr,
+                zps_ptr,
+                Int32(quantized_dim - 1),
+                Int64(storage_type_min),
+                Int64(storage_type_max),
+            ),
+        )
+    end
+end
+
+"""
+    scales(type)
+
+Returns a 1-indexed `Vector{Float64}` of per-axis scales for a `UniformQuantizedPerAxisType`.
+"""
+function scales(type::Type)
+    @assert isuniformquantizedperaxis(type) "expected a UniformQuantizedPerAxisType, got $type"
+    n = API.mlirUniformQuantizedPerAxisTypeGetNumDims(type)
+    return Float64[API.mlirUniformQuantizedPerAxisTypeGetScale(type, i - 1) for i in 1:n]
+end
+
+"""
+    zero_points(type)
+
+Returns a 1-indexed `Vector{Int64}` of per-axis zero points for a
+`UniformQuantizedPerAxisType`.
+"""
+function zero_points(type::Type)
+    @assert isuniformquantizedperaxis(type) "expected a UniformQuantizedPerAxisType, got $type"
+    n = API.mlirUniformQuantizedPerAxisTypeGetNumDims(type)
+    return Int64[API.mlirUniformQuantizedPerAxisTypeGetZeroPoint(type, i - 1) for i in 1:n]
+end
+
+"""
+    quantized_dimension(type)
+
+Returns the 1-indexed quantized dimension axis for a `UniformQuantizedPerAxisType`
+(following the 1-indexed `MLIR.IR.Type` convention, i.e., MLIR 0-indexed axis `+ 1`).
+"""
+function quantized_dimension(type::Type)
+    @assert isuniformquantizedperaxis(type) "expected a UniformQuantizedPerAxisType, got $type"
+    return Int(API.mlirUniformQuantizedPerAxisTypeGetQuantizedDimension(type)) + 1
+end
+
+"""
+    UniformQuantizedSubChannelType(
+        storage_type::Type,
+        expressed_type::Type,
+        scales::Attribute,
+        zero_points::Attribute,
+        quantized_dims::AbstractVector{<:Integer},
+        block_sizes::AbstractVector{<:Integer};
+        signed::Bool=true,
+        storage_type_min=default_quant_min(signed, bitwidth(storage_type)),
+        storage_type_max=default_quant_max(signed, bitwidth(storage_type)),
+    )
+
+Creates a sub-channel `UniformQuantizedSubChannelType` in the same context as
+`storage_type`. `scales` and `zero_points` must be `DenseElementsAttribute`s. Following the
+1-indexed `MLIR.IR.Type` convention, entries in `quantized_dims` are 1-indexed and converted
+to MLIR's 0-indexed axes (`d - 1`).
+"""
+function UniformQuantizedSubChannelType(
+    storage_type::Type,
+    expressed_type::Type,
+    scales,
+    zero_points,
+    quantized_dims::AbstractVector{<:Integer},
+    block_sizes::AbstractVector{<:Integer};
+    signed::Bool=true,
+    storage_type_min::Integer=default_quant_min(signed, bitwidth(storage_type)),
+    storage_type_max::Integer=default_quant_max(signed, bitwidth(storage_type)),
+)
+    @assert scales isa Attribute && isdenseelements(scales) "expected scales to be a DenseElementsAttribute"
+    @assert zero_points isa Attribute && isdenseelements(zero_points) "expected zero_points to be a DenseElementsAttribute"
+    @assert length(quantized_dims) == length(block_sizes) "quantized_dims and block_sizes must have the same length (got $(length(quantized_dims)) and $(length(block_sizes)))"
+    @assert all(>=(1), quantized_dims) "quantized_dims are 1-indexed and must all be >= 1, got $quantized_dims"
+    qdims_i32 = Int32[Int32(d - 1) for d in quantized_dims]
+    bsizes_i64 = Int64[Int64(b) for b in block_sizes]
+    return GC.@preserve qdims_i32 bsizes_i64 begin
+        qdims_ptr = isempty(qdims_i32) ? Ptr{Int32}(C_NULL) : pointer(qdims_i32)
+        bsizes_ptr = isempty(bsizes_i64) ? Ptr{Int64}(C_NULL) : pointer(bsizes_i64)
+        Type(
+            API.mlirUniformQuantizedSubChannelTypeGet(
+                _quant_flags(signed),
+                storage_type,
+                expressed_type,
+                scales,
+                zero_points,
+                length(qdims_i32),
+                qdims_ptr,
+                bsizes_ptr,
+                Int64(storage_type_min),
+                Int64(storage_type_max),
+            ),
+        )
+    end
+end
+
+"""
+    quantized_dimensions(type)
+
+Returns a `Vector{Int}` of 1-indexed quantized dimensions for a
+`UniformQuantizedSubChannelType` (following the 1-indexed `MLIR.IR.Type` convention, i.e.,
+MLIR 0-indexed axes `+ 1`).
+"""
+function quantized_dimensions(type::Type)
+    @assert isuniformquantizedsubchannel(type) "expected a UniformQuantizedSubChannelType, got $type"
+    n = API.mlirUniformQuantizedSubChannelTypeGetNumBlockSizes(type)
+    return Int[
+        Int(API.mlirUniformQuantizedSubChannelTypeGetQuantizedDimension(type, i - 1)) + 1 for
+        i in 1:n
+    ]
+end
+
+"""
+    block_sizes(type)
+
+Returns a `Vector{Int64}` of block sizes for a `UniformQuantizedSubChannelType`.
+"""
+function block_sizes(type::Type)
+    @assert isuniformquantizedsubchannel(type) "expected a UniformQuantizedSubChannelType, got $type"
+    n = API.mlirUniformQuantizedSubChannelTypeGetNumBlockSizes(type)
+    return Int64[
+        API.mlirUniformQuantizedSubChannelTypeGetBlockSize(type, i - 1) for i in 1:n
+    ]
+end
+
+"""
+    scales_attr(type)
+
+Returns the `DenseElementsAttribute` storing the scales of a
+`UniformQuantizedSubChannelType`.
+"""
+function scales_attr(type::Type)
+    @assert isuniformquantizedsubchannel(type) "expected a UniformQuantizedSubChannelType, got $type"
+    return Attribute(API.mlirUniformQuantizedSubChannelTypeGetScales(type))
+end
+
+"""
+    zero_points_attr(type)
+
+Returns the `DenseElementsAttribute` storing the zero points of a
+`UniformQuantizedSubChannelType`.
+"""
+function zero_points_attr(type::Type)
+    @assert isuniformquantizedsubchannel(type) "expected a UniformQuantizedSubChannelType, got $type"
+    return Attribute(API.mlirUniformQuantizedSubChannelTypeGetZeroPoints(type))
+end
+
+"""
+    AnyQuantizedType(
+        storage_type::Type,
+        expressed_type::Type;
+        signed::Bool=true,
+        storage_type_min=default_quant_min(signed, bitwidth(storage_type)),
+        storage_type_max=default_quant_max(signed, bitwidth(storage_type)),
+    )
+
+Creates an `AnyQuantizedType` (`!quant.any<...>`) in the same context as `storage_type`.
+"""
+function AnyQuantizedType(
+    storage_type::Type,
+    expressed_type::Type;
+    signed::Bool=true,
+    storage_type_min::Integer=default_quant_min(signed, bitwidth(storage_type)),
+    storage_type_max::Integer=default_quant_max(signed, bitwidth(storage_type)),
+)
+    return Type(
+        API.mlirAnyQuantizedTypeGet(
+            _quant_flags(signed),
+            storage_type,
+            expressed_type,
+            Int64(storage_type_min),
+            Int64(storage_type_max),
+        ),
+    )
+end
+
+"""
+    CalibratedQuantizedType(expressed_type::Type, min_val::Real, max_val::Real)
+
+Creates a `CalibratedQuantizedType` (`!quant.calibrated<...>`) in the same context as
+`expressed_type`.
+"""
+function CalibratedQuantizedType(expressed_type::Type, min_val::Real, max_val::Real)
+    return Type(
+        API.mlirCalibratedQuantizedTypeGet(
+            expressed_type, Float64(min_val), Float64(max_val)
+        ),
+    )
+end
+
+"""
+    min_val(type)
+
+Returns the minimum calibrated value of a `CalibratedQuantizedType`.
+"""
+function min_val(type::Type)
+    @assert iscalibratedquantized(type) "expected a CalibratedQuantizedType, got $type"
+    return API.mlirCalibratedQuantizedTypeGetMin(type)
+end
+
+"""
+    max_val(type)
+
+Returns the maximum calibrated value of a `CalibratedQuantizedType`.
+"""
+function max_val(type::Type)
+    @assert iscalibratedquantized(type) "expected a CalibratedQuantizedType, got $type"
+    return API.mlirCalibratedQuantizedTypeGetMax(type)
+end
 
 function Base.eltype(type::Type)
     if isshaped(type)
