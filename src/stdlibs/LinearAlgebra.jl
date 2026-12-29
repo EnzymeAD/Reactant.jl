@@ -846,7 +846,7 @@ function LinearAlgebra.normalize(a::AnyTracedRArray{T}, p::Real=2) where {T}
         aa = LinearAlgebra.copymutable_oftype(a, typeof(zero(T) / nrm))
         return LinearAlgebra.__normalize!(aa, nrm)
     else
-        return typeof(zero(T) / nrm)[]
+        return Vector{typeof(zero(T) / nrm)}(undef, 0)
     end
 end
 

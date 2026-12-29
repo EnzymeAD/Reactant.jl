@@ -54,7 +54,7 @@ function Array(
     )
 
     seen_slice = Dict{NTuple{N,UnitRange{Int64}},Int}()
-    host_buffers = Base.Array{T,N}[]
+    host_buffers = Vector{Base.Array{T,N}}(undef, 0)
     addressable_shard_indices = Vector{Int64}[]
 
     cur_shard = 0
