@@ -817,6 +817,66 @@ end
     end
 end
 
+function add_and_double!(fields)
+    u, v = fields
+    u.data .+= v.data
+    v.data .*= 2
+    return nothing
+end
+
+double_and_pass(x, y) = (2 .* x, y)
+
+function assign_and_increment!(a, b, c)
+    a .= b
+    c .+= 1
+    return nothing
+end
+
+@testset "Unmodified Resharded Inputs (#2234)" begin
+    if length(addressable_devices) ≥ 4
+        mesh = Sharding.Mesh(reshape(Reactant.devices()[1:4], 2, 2), (:x, :y))
+        sharding = Sharding.DimsSharding(mesh, (1, 2), (:x, :y))
+        x = Reactant.TestUtils.construct_test_array(Float32, 8, 8)
+        y = x .+ 1
+
+        @testset "reachable through two arguments" begin
+            metric = Reactant.to_rarray(y)
+            u = (; data=Reactant.to_rarray(x; sharding), metric)
+            v = (; data=Reactant.to_rarray(y; sharding), metric)
+            @jit add_and_double!((u, v))
+            @test Array(u.data) ≈ x .+ y
+            @test Array(v.data) ≈ 2 .* y
+            @test Array(metric) ≈ y
+        end
+
+        @testset "returned" begin
+            y_ra = Reactant.to_rarray(y)
+            doubled, passed = @jit double_and_pass(Reactant.to_rarray(x; sharding), y_ra)
+            @test Array(doubled) ≈ 2 .* x
+            @test Array(passed) ≈ y
+            @test !Sharding.is_sharded(passed)
+        end
+
+        @testset "assigned to another argument" begin
+            a_ra = Reactant.to_rarray(x)
+            b_ra = Reactant.to_rarray(y)
+            c_ra = Reactant.to_rarray(x; sharding)
+            @jit assign_and_increment!(a_ra, b_ra, c_ra)
+            @test Array(a_ra) ≈ y
+            @test Array(b_ra) ≈ y
+            @test Array(c_ra) ≈ x .+ 1
+
+            # Assigning between a sharded and an unsharded argument needs a reshard of the
+            # value, which is not implemented
+            d_ra = Reactant.to_rarray(y; sharding)
+            @test_throws "TODO(#2234)" @jit assign_and_increment!(d_ra, b_ra, c_ra)
+            @test_throws "TODO(#2234)" @jit assign_and_increment!(a_ra, d_ra, c_ra)
+        end
+    else
+        @warn "Not enough addressable devices to run sharding tests"
+    end
+end
+
 function inplace_sub!(x, y)
     x .-= y
     return nothing

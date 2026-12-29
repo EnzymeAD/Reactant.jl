@@ -1390,6 +1390,8 @@ function codegen_unflatten!(
     var_idx = Ref(0)
     resultgen_code = Expr[]
 
+    # A preserved argument is returned unchanged, so its result aliases the buffer the
+    # caller passed in. That buffer is intact even if the argument was resharded on entry.
     result_paths = PathVars(:result_path_)
     for (result, arg_idx) in preserved_args
         paths = ((p for p in get_paths(result) if length(p) > 0 && (p[1] == :result))...,)
@@ -1404,12 +1406,6 @@ function codegen_unflatten!(
 
             if in(path, keys(result_stores))
                 continue
-            end
-
-            need_to_unreshard = get(resharded_inputs, (:args, argpath[2:end]...), nothing)
-            if need_to_unreshard !== nothing
-                # TODO(@avik-pal): I need an MWE to debug this codepath
-                error("TODO(#2234): Not yet Implemented. Open an issue on Reactant.jl.")
             end
 
             argres = codegen_path!(resultgen_code, result_paths, argpath)
@@ -1466,7 +1462,6 @@ function codegen_unflatten!(
         alias_write_code,
         preserved_args,
         linear_args,
-        resharded_inputs,
         orig_buffer_available,
         runtime;
         concrete_args,
@@ -1497,7 +1492,6 @@ function codegen_unflatten_aliased_args!(
     write_code,
     preserved_args,
     linear_args,
-    resharded_inputs,
     orig_buffer_available,
     runtime;
     concrete_args=nothing,
@@ -1532,6 +1526,9 @@ function codegen_unflatten_aliased_args!(
 
         seen_dsts = Set{Any}()
         argpath_tail = Base.tail(argpath::Tuple)
+        # The argument itself already holds this value, so a write through another path to
+        # the same object is redundant.
+        is_redundant_write!(written, concrete_args, argpath_tail, (:data, pi))
         for path in paths
             path = path::Tuple
             initial_path = path
@@ -1552,10 +1549,15 @@ function codegen_unflatten_aliased_args!(
             res = codegen_path!(write_code, write_paths, path)
             path = path[3:end]
 
-            need_to_unreshard = get(resharded_inputs, (:args, argpath_tail...), nothing)
-            if need_to_unreshard !== nothing
-                # TODO(@avik-pal): I need an MWE to debug this codepath
-                error("TODO(#2234): Not yet Implemented. Open an issue on Reactant.jl.")
+            # The destination takes over the source's buffer(s), which is only valid if
+            # both are laid out over the devices in the same way.
+            src = resolve_path(concrete_args, argpath_tail)
+            dst = resolve_path(concrete_args, path_tail)
+            if src !== UNRESOLVED_PATH &&
+                dst !== UNRESOLVED_PATH &&
+                Sharding.is_sharded(src) != Sharding.is_sharded(dst)
+                error("TODO(#2234): Not yet Implemented. Assigning between an argument \
+                       that is sharded and one that is not. Open an issue on Reactant.jl.")
             end
 
             if isnothing(argpath_value)
