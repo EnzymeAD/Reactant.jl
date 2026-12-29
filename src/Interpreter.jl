@@ -17,83 +17,49 @@ import Core.Compiler:
     NoCallInfo,
     MethodResultPure
 
-# Julia 1.14 adds vtypes after si in abstract_call and abstract_call_known.
-# The handler still receives only the inference frame.
+# Julia 1.14 adds `vtypes` after `si` in `abstract_call` and `abstract_call_known`,
+# and parameterizes `InferenceState{I}` on the interpreter type `I`.
 const HAS_CALL_VTYPES = hasmethod(
     Core.Compiler.abstract_call_known,
     Tuple{AbstractInterpreter,Any,ArgInfo,StmtInfo,Nothing,AbsIntState,Int},
 )
+const HAS_PARAMETERIZED_INFERENCESTATE = Core.Compiler.InferenceState isa UnionAll
 
-@static if HAS_CALL_VTYPES
-    # Use each slot's reaching definition at the current statement. The
-    # handler has no statement-local types, so use the block entry for
-    # the remaining fields.
-    function _handler_vtypes(sv::Core.Compiler.InferenceState)
-        nslots = length(sv.slottypes)
-        entry = sv.bb_states[Core.Compiler.block_for_inst(sv.cfg, sv.currpc)]
-        vtypes = Core.Compiler.VarTable(undef, nslots)
-        for i in 1:nslots
-            ssadef = Core.Compiler.slot_ssadef_before(sv, Core.SlotNumber(i), sv.currpc)
-            if entry === nothing
-                vtypes[i] = Core.Compiler.VarState(Any, ssadef, true)
-            else
-                e = entry.vartable[i]
-                vtypes[i] = Core.Compiler.VarState(e.typ, ssadef, e.undef)
-            end
-        end
-        return vtypes
-    end
-    _handler_vtypes(sv::AbsIntState) = nothing
-
-    @inline function _forward_abstract_call(
-        interp::AbstractInterpreter,
-        arginfo::ArgInfo,
-        si::StmtInfo,
-        sv::AbsIntState,
-        max_methods::Int,
-    )
-        return Core.Compiler.abstract_call(
-            interp, arginfo, si, _handler_vtypes(sv), sv, max_methods
-        )
-    end
-
-    @inline function _forward_abstract_call_known(
-        interp::AbstractInterpreter,
-        @nospecialize(f),
-        arginfo::ArgInfo,
-        si::StmtInfo,
-        sv::AbsIntState,
-        max_methods::Int,
-    )
-        return Base.@invoke abstract_call_known(
-            interp::AbstractInterpreter,
-            f::Any,
-            arginfo::ArgInfo,
-            si::StmtInfo,
-            _handler_vtypes(sv)::Union{Core.Compiler.VarTable,Nothing},
-            sv::AbsIntState,
-            max_methods::Int,
-        )
-    end
-else
-    @inline function _forward_abstract_call(
-        interp::AbstractInterpreter,
-        arginfo::ArgInfo,
-        si::StmtInfo,
-        sv::AbsIntState,
-        max_methods::Int,
-    )
+@inline function _call_abstract_call(
+    interp::AbstractInterpreter,
+    arginfo::ArgInfo,
+    si::StmtInfo,
+    @nospecialize(vtypes),
+    sv::AbsIntState,
+    max_methods::Int,
+)
+    @static if HAS_CALL_VTYPES
+        return Core.Compiler.abstract_call(interp, arginfo, si, vtypes, sv, max_methods)
+    else
         return Core.Compiler.abstract_call(interp, arginfo, si, sv, max_methods)
     end
+end
 
-    @inline function _forward_abstract_call_known(
-        interp::AbstractInterpreter,
-        @nospecialize(f),
-        arginfo::ArgInfo,
-        si::StmtInfo,
-        sv::AbsIntState,
-        max_methods::Int,
-    )
+@inline function _invoke_abstract_call_known(
+    interp::AbstractInterpreter,
+    @nospecialize(f),
+    arginfo::ArgInfo,
+    si::StmtInfo,
+    @nospecialize(vtypes),
+    sv::AbsIntState,
+    max_methods::Int,
+)
+    @static if HAS_CALL_VTYPES
+        return Base.@invoke abstract_call_known(
+            interp::AbstractInterpreter,
+            f::Any,
+            arginfo::ArgInfo,
+            si::StmtInfo,
+            vtypes::Union{Core.Compiler.VarTable,Nothing},
+            sv::AbsIntState,
+            max_methods::Int,
+        )
+    else
         return Base.@invoke abstract_call_known(
             interp::AbstractInterpreter,
             f::Any,
@@ -102,6 +68,137 @@ else
             sv::AbsIntState,
             max_methods::Int,
         )
+    end
+end
+
+@static if HAS_PARAMETERIZED_INFERENCESTATE
+    const _NATIVE_CALL_STUB_MI = Base.method_instance(identity, Tuple{Nothing})
+
+    function _match_raw_rt(info::Core.Compiler.MethodMatchInfo, idx::Int)
+        cr = info.call_results[idx]
+        if cr !== nothing
+            if cr isa Core.Compiler.LocalInferenceResult
+                return cr.result.result
+            elseif cr isa Core.Compiler.ConcreteResult
+                return isdefined(cr, :result) ? Core.Const(cr.result) : Union{}
+            end
+            return nothing
+        end
+        edge = info.edges[idx]
+        if edge isa Core.CodeInstance
+            return Core.Compiler.cached_return_type(edge)
+        end
+        return nothing
+    end
+
+    # Native inference ran on a detached stub frame without `sv`'s `fargs`, so
+    # `from_interprocedural!` widened `InterConditional` / `InterMustAlias`.
+    # Re-apply it on `sv` so `@skip_rewrite_func` calls like `Base.isnothing`
+    # and `Base.getproperty` keep slot/field narrowing.
+    function _reapply_interprocedural(
+        interp::AbstractInterpreter,
+        meta::CallMeta,
+        sv::Core.Compiler.InferenceState,
+        arginfo::ArgInfo,
+        @nospecialize(vtypes),
+    )
+        if meta.rt === Union{} || meta.rt isa Core.Const
+            return meta
+        end
+        info = meta.info
+        if info isa Core.Compiler.MethodMatchInfo && length(info.results) == 1
+            raw_rt = _match_raw_rt(info, 1)
+            raw_rt === nothing && return meta
+            raw_rt = Core.Compiler.ignorelimited(raw_rt)
+            if raw_rt isa Core.InterConditional || raw_rt isa Core.InterMustAlias
+                new_rt = Core.Compiler.from_interprocedural!(
+                    interp, raw_rt, sv, arginfo, info.results[1].spec_types, vtypes
+                )
+                return CallMeta(
+                    new_rt, meta.exct, meta.effects, meta.info, meta.refinements
+                )
+            end
+        elseif (
+                info isa Core.Compiler.MethodMatchInfo ||
+                info isa Core.Compiler.UnionSplitInfo
+            ) &&
+            Core.Compiler.has_conditional(Core.Compiler.ipo_lattice(interp), sv) &&
+            Core.Compiler.is_lattice_bool(Core.Compiler.ipo_lattice(interp), meta.rt)
+            𝕃ᵢ = Core.Compiler.typeinf_lattice(interp)
+            ⊔ᵢ = Core.Compiler.join(𝕃ᵢ)
+            argtypes = arginfo.argtypes
+            nargs = length(argtypes)
+            conditionals = (Any[Union{} for _ in 1:nargs], Any[Union{} for _ in 1:nargs])
+            mmis = info isa Core.Compiler.UnionSplitInfo ? info.split : (info,)
+            for mmi in mmis
+                for j in 1:length(mmi.results)
+                    raw_rt = _match_raw_rt(mmi, j)
+                    raw_rt === nothing && return meta
+                    this_cond = Core.Compiler.ignorelimited(raw_rt)
+                    this_cond === Union{} && continue
+                    spec = mmi.results[j].spec_types
+                    for i in 1:nargs
+                        cnd = Core.Compiler.conditional_argtype(
+                            𝕃ᵢ, this_cond, spec, argtypes, i
+                        )
+                        conditionals[1][i] = conditionals[1][i] ⊔ᵢ cnd.thentype
+                        conditionals[2][i] = conditionals[2][i] ⊔ᵢ cnd.elsetype
+                    end
+                end
+            end
+            new_rt = Core.Compiler.from_interprocedural!(
+                interp, meta.rt, sv, arginfo, conditionals, vtypes
+            )
+            return CallMeta(new_rt, meta.exct, meta.effects, meta.info, meta.refinements)
+        end
+        return meta
+    end
+
+    # On Julia 1.14+, `InferenceState{I}` enforces a single interpreter type per
+    # callstack, so a `NativeInterpreter` child cannot be attached to `sv`. Run the
+    # native call on a detached `:no`-cached frame and transfer its worlds/edges.
+    function _native_abstract_call_known(
+        interp::AbstractInterpreter,
+        @nospecialize(f),
+        arginfo::ArgInfo,
+        si::StmtInfo,
+        @nospecialize(vtypes),
+        sv::AbsIntState,
+        max_methods::Int,
+    )
+        ninterp = Core.Compiler.NativeInterpreter(interp.world)
+        nsv = Core.Compiler.InferenceState(
+            Core.Compiler.InferenceResult(_NATIVE_CALL_STUB_MI), :no, ninterp
+        )
+        empty!(nsv.ip)
+        argtypes = arginfo.argtypes
+        nargtypes = argtypes
+        for i in eachindex(argtypes)
+            t = argtypes[i]
+            w = Core.Compiler.widenslotwrapper(t)
+            if w !== t
+                if nargtypes === argtypes
+                    nargtypes = copy(argtypes)
+                end
+                nargtypes[i] = w
+            end
+        end
+        fut = _invoke_abstract_call_known(
+            ninterp, f, ArgInfo(nothing, nargtypes), si, nothing, nsv, max_methods
+        )
+        if !isready(fut) || !isempty(nsv.tasks) || !isempty(nsv.callstack)
+            reverse!(nsv.tasks)
+            Core.Compiler.typeinf(ninterp, nsv)
+        end
+        meta = fut[]::CallMeta
+        Core.Compiler.update_valid_age!(sv, interp.world, nsv.valid_worlds)
+        append!(sv.edges, nsv.edges)
+        if sv isa Core.Compiler.InferenceState &&
+            arginfo.fargs !== nothing &&
+            vtypes !== nothing
+            meta = _reapply_interprocedural(interp, meta, sv, arginfo, vtypes)
+        end
+        return Core.Compiler.Future{CallMeta}(meta)
     end
 end
 
@@ -151,11 +248,64 @@ macro reactant_overlay(def)
     )
 end
 
+function set_reactant_abi end
+
+@static if HAS_CALL_VTYPES
+    # `EnzymeInterpreter`'s `abstract_call_known` drops `vtypes` when calling
+    # `interp.handler`. Intercept on `EnzymeInterpreter{typeof(set_reactant_abi)}`
+    # so `set_reactant_abi` receives the real `vtypes`, forwarding Enzyme's two
+    # non-AD rewrites (`FunctionWrappers.#do_ccall` and `MemoryRef` `unsafe_copyto!`).
+    function abstract_call_known(
+        interp::Enzyme.Compiler.Interpreter.EnzymeInterpreter{typeof(set_reactant_abi)},
+        @nospecialize(f),
+        arginfo::ArgInfo,
+        si::StmtInfo,
+        @nospecialize(vtypes::Union{Core.Compiler.VarTable,Nothing}),
+        sv::AbsIntState,
+        max_methods::Int=Core.Compiler.get_max_methods(interp, f, sv),
+    )
+        argtypes = arginfo.argtypes
+        ft = Core.Compiler.widenconst(argtypes[1])
+        if (
+            ft isa DataType &&
+            ft.name.name === Symbol("#do_ccall") &&
+            nameof(ft.name.module) === :FunctionWrappers
+        ) || (
+            f === Base.unsafe_copyto! &&
+            length(argtypes) == 4 &&
+            Core.Compiler.widenconst(argtypes[2]) <: Core.MemoryRef
+        )
+            return Base.@invoke abstract_call_known(
+                interp::Enzyme.Compiler.Interpreter.EnzymeInterpreter,
+                f::Any,
+                arginfo::ArgInfo,
+                si::StmtInfo,
+                vtypes::Union{Core.Compiler.VarTable,Nothing},
+                sv::AbsIntState,
+                max_methods::Int,
+            )
+        end
+        return set_reactant_abi(interp, f, arginfo, si, vtypes, sv, max_methods)
+    end
+end
+
 @inline function set_reactant_abi(
     interp::Enzyme.Compiler.Interpreter.EnzymeInterpreter{typeof(set_reactant_abi)},
     @nospecialize(f),
     arginfo::ArgInfo,
     si::StmtInfo,
+    sv::AbsIntState,
+    max_methods::Int,
+)
+    return set_reactant_abi(interp, f, arginfo, si, nothing, sv, max_methods)
+end
+
+@inline function set_reactant_abi(
+    interp::Enzyme.Compiler.Interpreter.EnzymeInterpreter{typeof(set_reactant_abi)},
+    @nospecialize(f),
+    arginfo::ArgInfo,
+    si::StmtInfo,
+    @nospecialize(vtypes),
     sv::AbsIntState,
     max_methods::Int,
 )
@@ -234,7 +384,9 @@ end
             else
                 StmtInfo(true, false)
             end
-            ret = _forward_abstract_call(interp, arginfo2::ArgInfo, si2, sv, max_methods)
+            ret = _call_abstract_call(
+                interp, arginfo2::ArgInfo, si2, vtypes, sv, max_methods
+            )
             @static if isdefined(Core.Compiler, :Future)
                 return Core.Compiler.Future{Core.Compiler.CallMeta}(
                     _wrap_call_with_reactant_meta, ret, interp, sv
@@ -245,43 +397,56 @@ end
         end
     end
 
+    # Builtins other than `Core.invoke` do not need a native-interpreter handoff
+    # (`Core._apply_iterate` and callback-taking builtins dispatch back through
+    # `abstract_call`, while pure builtins need `sv`/`vtypes` for narrowing).
+    if f isa Core.Builtin && f !== Core.invoke
+        return _invoke_abstract_call_known(
+            interp, f, arginfo::ArgInfo, si::StmtInfo, vtypes, sv, max_methods
+        )
+    end
+
     # `Core.invoke` is a builtin, but it calls the method it names, which has to be
     # inferred with Reactant's interpreter like any other call: inferring it natively
     # skips Reactant's overlays, and lets the optimizer inline that native code here.
-    # On 1.14 the handoff is impossible (`assign_parentchild!` requires one shared
-    # interpreter parameter) and the call runs under the current interpreter.
     ft = if f === Core.invoke && length(argtypes) >= 2
         Core.Compiler.widenconst(argtypes[2])
     else
         Core.Typeof(f)
     end
-    if !Core._call_in_world_total(interp.world, should_rewrite_call, ft) && !HAS_CALL_VTYPES
-        ninterp = Core.Compiler.NativeInterpreter(interp.world)
-        # Note: mildly sus, but gabe said this was fine?
-        @static if VERSION >= v"1.12"
-            if hasproperty(sv, :interp)
-                sv.interp = ninterp
-                # sv2 = Compiler.OptimizationState(sv.result.linfo, ninterp)
+    if !Core._call_in_world_total(interp.world, should_rewrite_call, ft)
+        @static if HAS_PARAMETERIZED_INFERENCESTATE
+            return _native_abstract_call_known(
+                interp, f, arginfo::ArgInfo, si::StmtInfo, vtypes, sv, max_methods
+            )
+        else
+            ninterp = Core.Compiler.NativeInterpreter(interp.world)
+            # Note: mildly sus, but gabe said this was fine?
+            @static if VERSION >= v"1.12"
+                if hasproperty(sv, :interp)
+                    sv.interp = ninterp
+                    # sv2 = Compiler.OptimizationState(sv.result.linfo, ninterp)
+                end
             end
-        end
 
-        result = Base.@invoke abstract_call_known(
-            ninterp::Core.Compiler.NativeInterpreter,
-            f::Any,
-            arginfo::ArgInfo,
-            si::StmtInfo,
-            sv::AbsIntState,
-            max_methods::Int,
-        )
-        @static if VERSION >= v"1.12"
-            if hasproperty(sv, :interp)
-                sv.interp = interp
+            result = Base.@invoke abstract_call_known(
+                ninterp::Core.Compiler.NativeInterpreter,
+                f::Any,
+                arginfo::ArgInfo,
+                si::StmtInfo,
+                sv::AbsIntState,
+                max_methods::Int,
+            )
+            @static if VERSION >= v"1.12"
+                if hasproperty(sv, :interp)
+                    sv.interp = interp
+                end
             end
+            return result
         end
-        return result
     else
-        return _forward_abstract_call_known(
-            interp, f, arginfo::ArgInfo, si::StmtInfo, sv, max_methods
+        return _invoke_abstract_call_known(
+            interp, f, arginfo::ArgInfo, si::StmtInfo, vtypes, sv, max_methods
         )
     end
 end

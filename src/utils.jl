@@ -1139,9 +1139,7 @@ function _lower_constgv_relocations!(
     return Core.svec(globals_vals...), reloc_gvs
 end
 
-# Julia 1.14 reports type-valued arguments as Core.TypeEgal singletons.
-# Accept these as Type and pass them through unchanged. Rebuilding Type{T}
-# here loses the specialization used by GPUCompiler.
+# Julia 1.14 reports type-valued arguments as Core.TypeEgal singletons (`<: Type`, not `DataType`).
 function call_llvm_generator(
     world::UInt,
     source,
