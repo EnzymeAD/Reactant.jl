@@ -1241,7 +1241,7 @@ end
 function _find_unadapted_traced(
     @nospecialize(T::Type), seen::Set{Any}=Set{Any}(), path::String=""
 )
-    T isa DataType || return nothing
+    T isa UnionAll && return nothing
     # A type passed as an argument (`Type{Float32}`) is a constant: GPUCompiler drops it
     # from the kernel
     Core.Compiler.isconstType(T) && return nothing
@@ -1250,9 +1250,13 @@ function _find_unadapted_traced(
     T <: TracedRNumber && return isempty(path) ? "<arg>" : path
     T <: TracedRArray && return isempty(path) ? "<arg>" : path
     isbitstype(T) && return nothing
-    for i in 1:fieldcount(T)
+    n = fieldcount(T)
+    n == 0 && return nothing
+    fnames = fieldnames(T)
+    for i in 1:n
         FT = fieldtype(T, i)
-        subpath = isempty(path) ? string(fieldname(T, i)) : "$path.$(fieldname(T, i))"
+        fname = fnames[i]
+        subpath = isempty(path) ? string(fname) : "$path.$fname"
         !isconcretetype(FT) && return (subpath, FT)
         FT === T && continue  # avoid infinite recursion on self-referential types
         result = _find_unadapted_traced(FT, seen, subpath)
