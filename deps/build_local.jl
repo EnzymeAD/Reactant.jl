@@ -1,5 +1,5 @@
 # Invoke with
-# `julia --project=deps deps/build_local.jl [--debug] [--backend=auto/cpu/cuda]`
+# `julia --project=deps deps/build_local.jl [--debug] [--backend=auto/cpu/cuda/rocm]`
 
 # the pre-built ReactantExtra_jll might not be loadable on this platform
 Reactant_jll = Base.UUID("0192cb87-2b54-54ad-80e0-3be72ad8a3c0")
@@ -7,6 +7,8 @@ Reactant_jll = Base.UUID("0192cb87-2b54-54ad-80e0-3be72ad8a3c0")
 using ArgParse
 
 using Libdl
+
+using Preferences
 
 # adapted from `cudaRuntimeGetVersion` in CUDA_Runtime_jll
 function cuDriverGetVersion(library_handle)
@@ -83,7 +85,7 @@ s = ArgParseSettings()
         help = "Build with debug mode (-c dbg)."
         action = :store_true
     "--backend"
-        help = "Build with the specified backend (auto, cpu, cuda)."
+        help = "Build with the specified backend (auto, cpu, cuda, rocm). A ROCm build uses the installation at ROCM_PATH, or else the distribution that ROCm_Runtime provides for the GPUs of this machine."
         default = "auto"
         arg_type = String
     "--gcc_host_compiler_path"
@@ -257,6 +259,41 @@ if !isempty(arg)
     push!(build_cmd_list, arg)
     push!(build_cmd_list, "--config=cuda_static")
 end
+if build_backend isa ROCMBackend
+    # With its "local" preference set, ROCm_Runtime detects the GPUs of this
+    # machine without downloading the ROCm distribution for them.
+    use_local_rocm = haskey(ENV, "ROCM_PATH")
+    set_preferences!(
+        Base.UUID("3129f4d2-de71-4ff3-9833-76037e3ea355"),
+        "local" => use_local_rocm;
+        force=true,
+    )
+    @eval using ROCm_Runtime
+    rocm_archs = Base.invokelatest(ROCm_Runtime.rocm_arch)
+
+    if !use_local_rocm
+        Base.invokelatest(ROCm_Runtime.is_available) || error(
+            "ROCm_Runtime provides no ROCm distribution for this machine (detected GPU " *
+            "architectures: $(join(rocm_archs, ", "))). Point ROCM_PATH at a ROCm " *
+            "installation to build against it instead.",
+        )
+        rocm_path = ROCm_Runtime.artifact_dir
+        @info "Building against the ROCm distribution of ROCm_Runtime" rocm_path
+        push!(build_cmd_list, "--repo_env=ROCM_PATH=$(rocm_path)")
+        # hipcc reads these to find its clang and the device libraries.
+        push!(build_cmd_list, "--repo_env=HIP_CLANG_PATH=$(rocm_path)/lib/llvm/bin")
+        push!(build_cmd_list, "--repo_env=DEVICE_LIB_PATH=$(rocm_path)/amdgcn/bitcode")
+    end
+
+    # Compile device code for the GPUs of this machine, e.g. "gfx1100".
+    amdgpu_targets = [first(split(arch, r"[_-]")) for arch in rocm_archs]
+    if !isempty(amdgpu_targets)
+        push!(
+            build_cmd_list,
+            "--action_env=TF_ROCM_AMDGPU_TARGETS=$(join(amdgpu_targets, ","))",
+        )
+    end
+end
 if parsed_args["cache"]
     push!(build_cmd_list, "--config=public_cache")
 end
@@ -395,8 +432,6 @@ if build_backend isa CUDABackend
 end
 
 # Tell ReactantExtra_jll to load our library instead of the default artifact one
-using Preferences
-
 set_preferences!(
     joinpath(dirname(@__DIR__), "LocalPreferences.toml"),
     "Reactant_jll",
