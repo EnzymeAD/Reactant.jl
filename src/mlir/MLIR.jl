@@ -45,45 +45,6 @@ module API
         end
         @ccall Reactant_jll.libReactantExtra.registerEnzymeJaXXLAFFI()::Cvoid
     end
-
-    function reactant_mlir_string_callback_trampoline()
-        @ccall Reactant_jll.libReactantExtra.reactant_mlir_string_callback_trampoline()::MlirStringCallback
-    end
-
-    function reactant_mlir_context_attach_diagnostic_handler(
-        context, handler, userData, deleteUserData
-    )
-        @ccall Reactant_jll.libReactantExtra.reactant_mlir_context_attach_diagnostic_handler(
-            context::MlirContext,
-            handler::MlirDiagnosticHandler,
-            userData::Ptr{Cvoid},
-            deleteUserData::Ptr{Cvoid},
-        )::MlirDiagnosticHandlerID
-    end
-
-    function reactant_mlir_create_external_pass(
-        passID,
-        name,
-        argument,
-        description,
-        opName,
-        nDependentDialects,
-        dependentDialects,
-        callbacks,
-        userData,
-    )
-        @ccall Reactant_jll.libReactantExtra.reactant_mlir_create_external_pass(
-            passID::MlirTypeID,
-            name::MlirStringRef,
-            argument::MlirStringRef,
-            description::MlirStringRef,
-            opName::MlirStringRef,
-            nDependentDialects::Cptrdiff_t,
-            dependentDialects::Ptr{MlirDialectHandle},
-            callbacks::MlirExternalPassCallbacks,
-            userData::Ptr{Cvoid},
-        )::MlirPass
-    end
 end # module API
 
 include("IR/IR.jl")
