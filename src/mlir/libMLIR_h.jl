@@ -26155,7 +26155,7 @@ function enzymeSymbolAttrGet(ctx, ptr)
 end
 
 struct NoCfiDiagnosticHandler
-    handler::Cint
+    handler::MlirDiagnosticHandler
     userData::Cint
 end
 
@@ -26428,10 +26428,10 @@ function reactant_mlir_context_attach_diagnostic_handler(
 )
     @ccall Reactant_jll.libReactantExtra.reactant_mlir_context_attach_diagnostic_handler(
         context::MlirContext,
-        handler::Cint,
+        handler::MlirDiagnosticHandler,
         userData::Ptr{Cvoid},
         deleteUserData::Ptr{Cvoid},
-    )::Cint
+    )::MlirDiagnosticHandlerID
 end
 
 function reactant_mlir_create_external_pass(
