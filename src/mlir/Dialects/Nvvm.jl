@@ -2558,8 +2558,8 @@ The `multicastMask` operand is optional and can be used only when the
 destination is shared::cluster memory. When it is present, this Op copies
 data from global memory to shared memory of multiple CTAs in the cluster.
 Operand `multicastMask` specifies the destination CTAs in the cluster such
-that each bit position in the 16-bit `multicastMask` operand corresponds to
-the `nvvm.read.ptx.sreg.ctaid` of the destination CTA. 
+that each bit position in the 16-bit or 32-bit `multicastMask` operand
+corresponds to the `nvvm.read.ptx.sreg.ctaid` of the destination CTA.
 
 The `l2CacheHint` operand is optional, and it is used to specify cache
 eviction policy that may be used during the memory access.
@@ -2751,8 +2751,8 @@ the load modes specified in `TMALoadMode`.
 The `multicastMask` operand is optional. When it is present, the Op copies
 data from global memory to shared memory of multiple CTAs in the cluster.
 Operand `multicastMask` specifies the destination CTAs in the cluster such 
-that each bit position in the 16-bit `multicastMask` operand corresponds to
-the `nvvm.read.ptx.sreg.ctaid` of the destination CTA.     
+that each bit position in the 16-bit or 32-bit `multicastMask` operand
+corresponds to the `nvvm.read.ptx.sreg.ctaid` of the destination CTA.
 
 The `l2CacheHint` operand is optional, and it is used to specify cache 
 eviction policy that may be used during the memory access.
