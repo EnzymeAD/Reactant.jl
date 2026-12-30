@@ -135,6 +135,9 @@ if RUN_PYTHON_TEST || RUN_ENZYMEJAX_TEST || RUN_NUMPYRO_TEST
                 end
             end
             CondaPkg.add("python"; version="<3.14,>=3.9,<4", resolve=false)
+            # TensorFlow 2.22 fails to import on NumPy 2.6+ because `np.issubdtype`
+            # became a C builtin function (no `__dict__` for `tf_export` attributes).
+            CondaPkg.add_pip("numpy"; version="<2.6", resolve=false)
             CondaPkg.add_pip("tensorflow"; version=">=2.17", resolve=false)
         end
         if RUN_ENZYMEJAX_TEST || RUN_NUMPYRO_TEST
