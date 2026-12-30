@@ -290,36 +290,170 @@ accum_fn(x, y) = abs2(x) + abs2(y)
 
     @testset "accumulate" begin
         @test @jit(accumulate(accum_fn, a_ra; init=0.0f0)) ≈
-            accumulate(accum_fn, a; init=0.0f0) broken = RunningOnTPU
+            accumulate(accum_fn, a; init=0.0f0)
 
         @test @jit(accumulate(accum_fn, b_ra; init=0.0f0, dims=1)) ≈
-            accumulate(accum_fn, b; dims=1, init=0.0f0) broken = RunningOnTPU
+            accumulate(accum_fn, b; dims=1, init=0.0f0)
         @test @jit(accumulate(accum_fn, b_ra; init=0.0f0, dims=2)) ≈
-            accumulate(accum_fn, b; dims=2, init=0.0f0) broken = RunningOnTPU
+            accumulate(accum_fn, b; dims=2, init=0.0f0)
         @test @jit(accumulate(accum_fn, b_ra; init=0.0f0, dims=3)) ≈
-            accumulate(accum_fn, b; dims=3, init=0.0f0) broken = RunningOnTPU
+            accumulate(accum_fn, b; dims=3, init=0.0f0)
 
         @test begin
             z = similar(a_ra)
             @jit(accumulate!(accum_fn, z, a_ra; init=0.0f0))
             z
-        end ≈ accumulate(accum_fn, a; init=0.0f0) broken = RunningOnTPU
+        end ≈ accumulate(accum_fn, a; init=0.0f0)
 
         @test begin
             z = similar(b_ra)
             @jit(accumulate!(accum_fn, z, b_ra; init=0.0f0, dims=1))
             z
-        end ≈ accumulate(accum_fn, b; dims=1, init=0.0f0) broken = RunningOnTPU
+        end ≈ accumulate(accum_fn, b; dims=1, init=0.0f0)
         @test begin
             z = similar(b_ra)
             @jit(accumulate!(accum_fn, z, b_ra; init=0.0f0, dims=2))
             z
-        end ≈ accumulate(accum_fn, b; dims=2, init=0.0f0) broken = RunningOnTPU
+        end ≈ accumulate(accum_fn, b; dims=2, init=0.0f0)
         @test begin
             z = similar(b_ra)
             @jit(accumulate!(accum_fn, z, b_ra; init=0.0f0, dims=3))
             z
-        end ≈ accumulate(accum_fn, b; dims=3, init=0.0f0) broken = RunningOnTPU
+        end ≈ accumulate(accum_fn, b; dims=3, init=0.0f0)
+    end
+
+    @testset "accumulate with init and length > 16 (#4071)" begin
+        # Length > 16 triggers XLA's ReduceWindowRewriter tree scan, which requires
+        # `reduce_window` to receive the identity element and an associative-commutative op.
+        for n in (1, 16, 17, 100)
+            x = ones(Float32, n)
+            @test Array(@jit(accumulate(+, Reactant.to_rarray(x); init=5.0f0))) ==
+                accumulate(+, x; init=5.0f0)
+        end
+
+        x25 = ones(Float32, 25)
+        x25_ra = Reactant.to_rarray(x25)
+        hlo_add = repr(@code_hlo optimize = false accumulate(+, x25_ra; init=5.0f0))
+        @test @filecheck begin
+            @check "stablehlo.reduce_window"
+            @check_not "stablehlo.while"
+            hlo_add
+        end
+
+        # Other associative-commutative ops with non-identity init and length > 16
+        xm = fill(1.1f0, 25)
+        @test Array(@jit(accumulate(*, Reactant.to_rarray(xm); init=3.0f0))) ≈
+            accumulate(*, xm; init=3.0f0)
+        @test Array(@jit(accumulate(Base.FastMath.add_fast, x25_ra; init=5.0f0))) ≈
+            accumulate(Base.FastMath.add_fast, x25; init=5.0f0)
+        @test Array(
+            @jit(accumulate(Base.FastMath.mul_fast, Reactant.to_rarray(xm); init=3.0f0))
+        ) ≈ accumulate(Base.FastMath.mul_fast, xm; init=3.0f0)
+
+        xs = Float32.(sin.(1:25))
+        xs_ra = Reactant.to_rarray(xs)
+        @test Array(@jit(accumulate(min, xs_ra; init=0.0f0))) ==
+            accumulate(min, xs; init=0.0f0)
+        @test Array(@jit(accumulate(max, xs_ra; init=0.0f0))) ==
+            accumulate(max, xs; init=0.0f0)
+
+        xb = [isodd(i) for i in 1:25]
+        xb_ra = Reactant.to_rarray(xb)
+        @test Array(@jit(accumulate(&, xb_ra; init=false))) == accumulate(&, xb; init=false)
+        @test Array(@jit(accumulate(|, xb_ra; init=true))) == accumulate(|, xb; init=true)
+        @test Array(@jit(accumulate(xor, xb_ra; init=true))) ==
+            accumulate(xor, xb; init=true)
+
+        xi = Int32.(1:25)
+        xi_ra = Reactant.to_rarray(xi)
+        @test Array(@jit(accumulate(&, xi_ra; init=Int32(15)))) ==
+            accumulate(&, xi; init=Int32(15))
+        @test Array(@jit(accumulate(|, xi_ra; init=Int32(32)))) ==
+            accumulate(|, xi; init=Int32(32))
+        @test Array(@jit(accumulate(xor, xi_ra; init=Int32(7)))) ==
+            accumulate(xor, xi; init=Int32(7))
+
+        xc = ComplexF32.(1:25, 25:-1:1)
+        @test Array(@jit(accumulate(+, Reactant.to_rarray(xc); init=1.0f0 + 2.0f0im))) ≈
+            accumulate(+, xc; init=1.0f0 + 2.0f0im)
+
+        # 2D dims=1, dims=2, and dims=nothing with init
+        M = reshape(collect(Float32, 1:(4 * 25)), 4, 25)
+        M_ra = Reactant.to_rarray(M)
+        @test Array(@jit(accumulate(+, M_ra; dims=1, init=5.0f0))) ≈
+            accumulate(+, M; dims=1, init=5.0f0)
+        @test Array(@jit(accumulate(+, M_ra; dims=2, init=5.0f0))) ≈
+            accumulate(+, M; dims=2, init=5.0f0)
+        @test Array(@jit(accumulate(+, M_ra; init=5.0f0))) ≈ accumulate(+, M; init=5.0f0)
+
+        # Non-associative / non-commutative ops fall back to a sequential while loop
+        op_ema(s, e) = s / 2 + e
+        x17 = Float32.(1:17)
+        x17_ra = Reactant.to_rarray(x17)
+        hlo_ema = repr(@code_hlo optimize = false accumulate(op_ema, x17_ra; init=0.0f0))
+        @test @filecheck begin
+            @check "stablehlo.while"
+            @check_not "stablehlo.reduce_window"
+            hlo_ema
+        end
+        @test Array(@jit(accumulate(op_ema, x17_ra; init=0.0f0))) ≈
+            accumulate(op_ema, x17; init=0.0f0)
+        @test Array(@jit(accumulate(op_ema, x17_ra))) ≈ accumulate(op_ema, x17)
+        @test Array(@jit(accumulate(accum_fn, Reactant.to_rarray(x17 ./ 17); init=0.0f0))) ≈
+            accumulate(accum_fn, x17 ./ 17; init=0.0f0)
+        @test Array(@jit(accumulate(-, x17_ra; init=100.0f0))) ≈
+            accumulate(-, x17; init=100.0f0)
+        @test Array(@jit(accumulate(-, x17_ra))) ≈ accumulate(-, x17)
+        op_last(x, y) = y
+        @test Array(@jit(accumulate(op_last, x17_ra; init=99.0f0))) ==
+            accumulate(op_last, x17; init=99.0f0)
+
+        # Closure capturing a traced scalar
+        f_cap(x, alpha, init) = accumulate((s, e) -> alpha * s + e, x; init)
+        @test Array(@jit(f_cap(x17_ra, ConcreteRNumber(0.5f0), ConcreteRNumber(3.0f0)))) ≈
+            f_cap(x17, 0.5f0, 3.0f0)
+
+        # Type widening, heterogeneous init, empty, 0D, and aliasing
+        @test Array(@jit(cumsum(Reactant.to_rarray([true, false, true, true])))) ==
+            cumsum([true, false, true, true])
+        @test Array(@jit(cumsum(Reactant.to_rarray(Int8[100, 28, 10])))) ==
+            cumsum(Int8[100, 28, 10])
+        @test Array(
+            @jit(accumulate(+, Reactant.to_rarray(Int8[100, 28]); init=Int64(0)))
+        ) == accumulate(+, Int8[100, 28]; init=Int64(0))
+        got_f64 = Array(@jit(accumulate(+, x25_ra; init=5.0)))
+        @test eltype(got_f64) === Float64
+        @test got_f64 == accumulate(+, x25; init=5.0)
+        @test isempty(Array(@jit(accumulate(+, Reactant.to_rarray(Float32[]); init=5.0f0))))
+        @test Array(@jit(accumulate(+, Reactant.to_rarray(fill(3.0f0)); init=5.0f0))) ==
+            accumulate(+, fill(3.0f0); init=5.0f0)
+
+        x_alias = collect(Float32, 1:20)
+        x_alias_ra = Reactant.to_rarray(copy(x_alias))
+        @jit accumulate!(+, x_alias_ra, x_alias_ra; init=5.0f0)
+        @test Array(x_alias_ra) == accumulate(+, x_alias; init=5.0f0)
+
+        # Autodiff wrt both input and init on both reduce_window and while paths
+        x20 = collect(Float32, 1:20) ./ 20
+        w20 = collect(Float32, 20:-1:1) ./ 20
+        x20_ra = Reactant.to_rarray(x20)
+        w20_ra = Reactant.to_rarray(w20)
+
+        loss_add(x, c, w) = sum(accumulate(+, x; init=c) .* w)
+        g_add(x, c, w) = Enzyme.gradient(Reverse, loss_add, x, c, Const(w))
+        dx_ref, dc_ref, _ = Enzyme.gradient(Reverse, loss_add, x20, 5.0f0, Const(w20))
+        dx_got, dc_got, _ = @jit g_add(x20_ra, ConcreteRNumber(5.0f0), w20_ra)
+        @test Array(dx_got) ≈ dx_ref
+        @test dc_got ≈ dc_ref
+
+        loss_ema(x, c, w) = sum(accumulate(op_ema, x; init=c) .* w)
+        g_ema(x, c, w) = Enzyme.gradient(Reverse, loss_ema, x, c, Const(w))
+        dx_ema_ref, dc_ema_ref, _ = Enzyme.gradient(
+            Reverse, loss_ema, x20, 2.0f0, Const(w20)
+        )
+        dx_ema_got, dc_ema_got, _ = @jit g_ema(x20_ra, ConcreteRNumber(2.0f0), w20_ra)
+        @test Array(dx_ema_got) ≈ dx_ema_ref
+        @test dc_ema_got ≈ dc_ema_ref
     end
 end
 
