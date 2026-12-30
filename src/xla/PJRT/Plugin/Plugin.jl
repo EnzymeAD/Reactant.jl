@@ -199,7 +199,7 @@ function pjrt_elsize(T::CAPI.PJRT_Buffer_Type)
 end
 
 # TODO move `pjrt_eltype` to specialized pkg exts
-pjrt_eltype(T::Type) = error("PJRT does not have a type mapping for $T")
+pjrt_eltype(T::Type) = error(lazy"PJRT does not have a type mapping for $T")
 pjrt_eltype(::Type{Bool}) = CAPI.PJRT_Buffer_Type_PRED
 pjrt_eltype(::Type{Int8}) = CAPI.PJRT_Buffer_Type_S8
 pjrt_eltype(::Type{UInt8}) = CAPI.PJRT_Buffer_Type_U8
@@ -386,9 +386,11 @@ function make_api(plugin::P; extensions=()) where {P<:AbstractPlugin}
     extensions = collect(Type{<:Extension}, extensions)
     types = map(extension_type, extensions)
     allunique(types) ||
-        throw(ArgumentError("each extension type can be given only once, got $types"))
+        throw(ArgumentError(lazy"each extension type can be given only once, got $types"))
     Base.issingletontype(P) || throw(
-        ArgumentError("plugin must be stateless (a `struct` without fields), got a `$P`"),
+        ArgumentError(
+            lazy"plugin must be stateless (a `struct` without fields), got a `$P`"
+        ),
     )
 
     # build the chain back to front, so that each extension gets the pointer to the next one
@@ -397,8 +399,9 @@ function make_api(plugin::P; extensions=()) where {P<:AbstractPlugin}
     for i in reverse(eachindex(extensions))
         E = extensions[i]
         ext = E(plugin, extension_start)
-        ext isa E || throw(ArgumentError("constructor of $E returned a `$(typeof(ext))`"))
-        ismutable(ext) || throw(ArgumentError("$E must be a mutable struct"))
+        ext isa E ||
+            throw(ArgumentError(lazy"constructor of $E returned a `$(typeof(ext))`"))
+        ismutable(ext) || throw(ArgumentError(lazy"$E must be a mutable struct"))
         exts[i] = ext
         extension_start = Ptr{CAPI.PJRT_Extension_Base}(pointer_from_objref(ext))
     end

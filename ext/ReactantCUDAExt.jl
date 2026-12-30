@@ -1256,9 +1256,13 @@ function _find_unadapted_traced(
     T <: TracedRNumber && return isempty(path) ? "<arg>" : path
     T <: TracedRArray && return isempty(path) ? "<arg>" : path
     isbitstype(T) && return nothing
-    for i in 1:fieldcount(T)
+    n = fieldcount(T)
+    n == 0 && return nothing
+    fnames = fieldnames(T)
+    for i in 1:n
         FT = fieldtype(T, i)
-        subpath = isempty(path) ? string(fieldname(T, i)) : "$path.$(fieldname(T, i))"
+        fname = fnames[i]
+        subpath = isempty(path) ? string(fname) : "$path.$fname"
         !isconcretetype(FT) && return (subpath, FT)
         FT === T && continue  # avoid infinite recursion on self-referential types
         result = _find_unadapted_traced(FT, seen, subpath)
@@ -1285,10 +1289,7 @@ function _explain_nonbitstype(@nospecialize(dt), depth=1; maxdepth=10)
     return msg
 end
 
-function _check_no_traced_in_kernel_arg(@nospecialize(T::Type))
-    bad = _find_unadapted_traced(T)
-    bad === nothing && return nothing
-
+@noinline function _throw_unadapted_traced_error(@nospecialize(T::Type), bad)
     if bad isa Tuple  # (path, non-concrete-type)
         path, FT = bad
         explanation = _explain_nonbitstype(T)
@@ -1321,6 +1322,12 @@ contain no references to other values, can be used in GPU kernels.
       field at the path above.
   """
     )
+end
+
+function _check_no_traced_in_kernel_arg(@nospecialize(T::Type))
+    bad = _find_unadapted_traced(T)
+    bad === nothing && return nothing
+    return invokelatest(_throw_unadapted_traced_error, T, bad)
 end
 
 # Emit the `ptx_kernelcc` function which takes the buffers as arguments, builds the kernel
