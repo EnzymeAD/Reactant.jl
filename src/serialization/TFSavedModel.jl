@@ -190,17 +190,15 @@ function export_as_saved_model(
                                                                         locations must match the \
                                                                         number of input signatures."
 
-            c_print_callback = @cfunction(
-                MLIR.IR.print_callback, Cvoid, (MLIR.API.MlirStringRef, Any)
-            )
-            ref = Ref(IOBuffer())
+            io = IOBuffer()
+            cb, data = MLIR.IR.c_print_callback(io)
             result = MLIR.IR.LogicalResult(
                 MLIR.API.stablehloSerializePortableArtifactFromModule(
-                    mlir_mod, string(target_version), c_print_callback, ref, true
+                    mlir_mod, string(target_version), cb, data, true
                 ),
             )
             MLIR.IR.isfailure(result) && error("Couldn't serialize the module")
-            serialized_module = codeunits(String(take!(ref[])))
+            serialized_module = codeunits(String(take!(io)))
 
             return to_tf_saved_model(
                 ReactantFunctionSpec(

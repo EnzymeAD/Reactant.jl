@@ -40,9 +40,9 @@ end
 Returns the operation encoded in MLIR bytecode format.
 """
 function bytecode(op::Operation)
-    c_print_callback = @cfunction(print_callback, Cvoid, (API.MlirStringRef, Any))
     io = IOBuffer()
-    API.mlirOperationWriteBytecode(op, c_print_callback, Ref(io))
+    cb, data = c_print_callback(io)
+    API.mlirOperationWriteBytecode(op, cb, data)
     return take!(io)
 end
 
@@ -63,15 +63,13 @@ function Base.show(io::IO, operation::Operation)
         return write(io, "Operation(NULL)")
     end
 
-    c_print_callback = @cfunction(print_callback, Cvoid, (API.MlirStringRef, Any))
-
     buffer = IOBuffer()
-    ref = Ref(buffer)
+    cb, data = c_print_callback(buffer)
 
     flags = API.mlirOpPrintingFlagsCreate()
 
     API.mlirOpPrintingFlagsEnableDebugInfo(flags, get(io, :debug, false), false)
-    API.mlirOperationPrintWithFlags(operation, flags, c_print_callback, ref)
+    API.mlirOperationPrintWithFlags(operation, flags, cb, data)
     API.mlirOpPrintingFlagsDestroy(flags)
 
     return write(io, rstrip(String(take!(buffer))))

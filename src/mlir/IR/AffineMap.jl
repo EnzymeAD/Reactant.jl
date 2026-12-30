@@ -31,9 +31,8 @@ context(map::AffineMap) = Context(API.mlirAffineMapGetContext(map))
 
 function Base.show(io::IO, map::AffineMap)
     print(io, "AffineMap(#= ")
-    c_print_callback = @cfunction(print_callback, Cvoid, (API.MlirStringRef, Any))
-    ref = Ref(io)
-    API.mlirAffineMapPrint(map, c_print_callback, ref)
+    cb, data = c_print_callback(io)
+    API.mlirAffineMapPrint(map, cb, data)
     return print(io, " =#)")
 end
 

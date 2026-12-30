@@ -42,9 +42,8 @@ note(diagnostic::Diagnostic, pos) =
     Diagnostic(API.mlirDiagnosticGetNote(diagnostic, pos - one(pos)))
 
 function Base.show(io::IO, diagnostic::Diagnostic)
-    c_print_callback = @cfunction(print_callback, Cvoid, (API.MlirStringRef, Any))
-    ref = Ref(io)
-    return API.mlirDiagnosticPrint(diagnostic, c_print_callback, ref)
+    cb, data = c_print_callback(io)
+    return API.mlirDiagnosticPrint(diagnostic, cb, data)
 end
 
 # Global registry: maps a UInt64 key → Julia callback.
@@ -105,7 +104,9 @@ function attach_diagnostic_handler!(f; context::Context=current_context())
         API.MlirLogicalResult,
         (API.MlirDiagnostic, Ptr{Cvoid})
     )
-    id = API.mlirContextAttachDiagnosticHandler(context, c_trampoline, userdata, C_NULL)
+    id = API.reactant_mlir_context_attach_diagnostic_handler(
+        context, c_trampoline, userdata, C_NULL
+    )
     return DiagnosticHandler(id, context, key)
 end
 

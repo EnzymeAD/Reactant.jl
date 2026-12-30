@@ -3,13 +3,14 @@ struct JuliaPlugin <: AbstractPlugin end
 create_client(::JuliaPlugin, ::Dict{String,Any}) = JuliaClient()
 
 function attributes(::JuliaPlugin)
-    callback = @cfunction(IR.print_callback, Cvoid, (API.MlirStringRef, Any))
     current = let io = IOBuffer()
-        API.stablehloGetCurrentVersion(callback, Ref(io))
+        cb, data = IR.c_print_callback(io)
+        API.stablehloGetCurrentVersion(cb, data)
         parse.(Int64, split(String(take!(io)), '.'))
     end
     minimum = let io = IOBuffer()
-        API.stablehloGetMinimumVersion(callback, Ref(io))
+        cb, data = IR.c_print_callback(io)
+        API.stablehloGetMinimumVersion(cb, data)
         parse.(Int64, split(String(take!(io)), '.'))
     end
     return ("stablehlo_current_version" => current, "stablehlo_minimum_version" => minimum)
