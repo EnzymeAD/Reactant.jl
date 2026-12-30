@@ -64,11 +64,12 @@ macro reactant_overlay(def)
 end
 
 # Julia 1.14 (JuliaLang/julia commit 62ca97f6) adds a `vtypes` argument after
-# `si` to `abstract_call` and `abstract_call_known`.
-const HAS_CALL_VTYPES = hasmethod(
-    CC.abstract_call_known,
-    Tuple{AbstractInterpreter,Any,ArgInfo,StmtInfo,Nothing,AbsIntState,Int},
-)
+# `si` to `abstract_call` and `abstract_call_known`. Follow Enzyme's flag
+# (guarded by `isdefined` for older Enzyme releases) rather than probing
+# `Core.Compiler` independently.
+const HAS_CALL_VTYPES =
+    isdefined(Enzyme.Compiler.Interpreter, :HAS_CALL_VTYPES) &&
+    Enzyme.Compiler.Interpreter.HAS_CALL_VTYPES
 
 @static if CC.InferenceState isa UnionAll
     # On Julia 1.14+, `InferenceState{I}` and `IRInterpretationState{I}` parameterize
@@ -164,7 +165,7 @@ const HAS_CALL_VTYPES = hasmethod(
         # immediate `Future{CallMeta}` (`later === nothing`) so downstream `Future{CallMeta}`
         # continuations in `abstract_call_known` resolve eagerly without asserting
         # `sv.interp::typeof(bridge) === bridge`.
-        return CC.isready(ret) ? CC.Future{CallMeta}(ret[]) : ret
+        return Base.isready(ret) ? CC.Future{CallMeta}(ret[]) : ret
     end
 
     function CC.typeinf_edge(
@@ -178,7 +179,7 @@ const HAS_CALL_VTYPES = hasmethod(
         edgerecursed::Bool,
     )
         ninterp = bridge.ninterp
-        mi = CC.specialize_method(method, atype, sparams)
+        mi = Base.specialize_method(method, atype, sparams)
         force_inline = CC.is_stmt_inline(CC.get_curr_ssaflag(caller))
         cached, missing_source_edge = CC.lookup_cached_edge(
             ninterp, method, mi, caller, force_inline, edgecycle, edgelimited, edgerecursed
@@ -327,7 +328,7 @@ const HAS_CALL_VTYPES = hasmethod(
         push!(irsv.callstack, irsv)
         irsv.frameid = 1
         rt, (nothrow, noub) = CC.ir_abstract_constant_propagation(ninterp, irsv)
-        if !(isa(rt, Type) && CC.hasintersect(rt, Bool))
+        if !(isa(rt, Type) && Base.hasintersect(rt, Bool))
             ir = irsv.ir
             effects = result.effects
             if nothrow
@@ -447,6 +448,12 @@ end
     sv::AbsIntState,
     max_methods::Int,
 )
+    @static if HAS_CALL_VTYPES
+        # Enzyme releases prior to EnzymeAD/Enzyme.jl#4475 omit `vtypes`;
+        # Julia 1.14 asserts `vtypes !== nothing` whenever `fargs !== nothing`
+        # on an `InferenceState`.
+        arginfo = ArgInfo(nothing, arginfo.argtypes)
+    end
     return _set_reactant_abi(interp, f, arginfo, si, nothing, sv, max_methods)
 end
 
