@@ -474,6 +474,7 @@ function Base.getindex(
     a::ConcretePJRTArray{T,N}, args::Vararg{Int,N}
 ) where {T<:ReactantPrimitive,N}
     is_buffer_deleted(a) && throw("Cannot getindex from empty buffer")
+    @boundscheck checkbounds(a, args...)
 
     wait(a)
     if buffer_on_cpu(a) && !Sharding.is_sharded(a)
@@ -497,13 +498,26 @@ end
 function Base.getindex(
     a::ConcreteIFRTArray{T,N}, args::Vararg{Int,N}
 ) where {T<:ReactantPrimitive,N}
+    @boundscheck checkbounds(a, args...)
+
     GPUArraysCore.assertscalar("getindex(::ConcreteIFRTArray, ::Vararg{Int, N})")
     return convert(Array, a)[args...]
+end
+
+# Whether the values of the index are available on the host. Checking the bounds of an index
+# that lives on the device would require waiting for it and transferring it.
+function is_host_index(idx)
+    idx isa UnionAnyConcreteRArray && return false
+    return idx isa Union{
+        Integer,Colon,CartesianIndex,AbstractArray{<:Union{Integer,CartesianIndex}}
+    }
 end
 
 function Base.getindex(
     a::Union{ConcreteIFRTArray{T,N},ConcretePJRTArray{T,N}}, args::Vararg{Any,N}
 ) where {T<:ReactantPrimitive,N}
+    # The compiled program can't throw: out of bounds indices would be clamped.
+    @boundscheck all(is_host_index, args) && checkbounds(a, args...)
     return compile(getindex, (a, args...))(a, args...)
 end
 
@@ -526,6 +540,7 @@ end
 
 function Base.setindex!(a::ConcretePJRTArray{T}, v, args::Vararg{Int,N}) where {T,N}
     is_buffer_deleted(a) && throw("Cannot setindex! to empty buffer")
+    @boundscheck checkbounds(a, args...)
 
     wait(a)
     if buffer_on_cpu(a) && !Sharding.is_sharded(a)
@@ -551,6 +566,7 @@ end
 
 function Base.setindex!(a::ConcreteIFRTArray, v, args::Vararg{Int,N}) where {N}
     is_buffer_deleted(a) && throw("Cannot setindex! to empty buffer")
+    @boundscheck checkbounds(a, args...)
 
     GPUArraysCore.assertscalar("setindex!(::ConcreteIFRTArray, ::Any, ::Vararg{Int, N})")
     fn = compile(mysetindex!, (a, v, args...))
