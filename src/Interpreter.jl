@@ -63,11 +63,127 @@ macro reactant_overlay(def)
     )
 end
 
-@inline function set_reactant_abi(
+# Julia 1.14 (JuliaLang/julia commit 62ca97f6) adds a `vtypes` argument after
+# `si` to `abstract_call` and `abstract_call_known`. Follow Enzyme's flags
+# (guarded by `isdefined` for older Enzyme releases):
+# - `HAS_CALL_VTYPES`: whether `Core.Compiler.abstract_call*` takes `vtypes`.
+# - `PASS_CALL_VTYPES`: whether `EnzymeInterpreter` forwards `vtypes` to `interp.handler`.
+const HAS_CALL_VTYPES =
+    isdefined(Enzyme.Compiler.Interpreter, :HAS_CALL_VTYPES) &&
+    Enzyme.Compiler.Interpreter.HAS_CALL_VTYPES
+const PASS_CALL_VTYPES =
+    isdefined(Enzyme.Compiler.Interpreter, :PASS_CALL_VTYPES) &&
+    Enzyme.Compiler.Interpreter.PASS_CALL_VTYPES
+
+@inline function _invoke_abstract_call_known(
+    interp::AbstractInterpreter,
+    @nospecialize(f),
+    arginfo::ArgInfo,
+    si::StmtInfo,
+    @nospecialize(vtypes),
+    sv::AbsIntState,
+    max_methods::Int,
+)
+    @static if HAS_CALL_VTYPES
+        return Base.@invoke abstract_call_known(
+            interp::AbstractInterpreter,
+            f::Any,
+            arginfo::ArgInfo,
+            si::StmtInfo,
+            vtypes::Union{CC.VarTable,Nothing},
+            sv::AbsIntState,
+            max_methods::Int,
+        )
+    else
+        return Base.@invoke abstract_call_known(
+            interp::AbstractInterpreter,
+            f::Any,
+            arginfo::ArgInfo,
+            si::StmtInfo,
+            sv::AbsIntState,
+            max_methods::Int,
+        )
+    end
+end
+
+@static if CC.InferenceState isa UnionAll
+    _native_call_stub() = nothing
+    const _NATIVE_CALL_STUB_MI = Base.method_instance(_native_call_stub, Tuple{})
+
+    # On Julia 1.14+ (JuliaLang/julia#61714), `InferenceState{I}` parameterizes
+    # `callstack` by `I`, so `NativeInterpreter` cannot push child frames onto a
+    # `ReactantInterpreter` callstack. Run the native call on a detached stub
+    # `InferenceState{NativeInterpreter}` and propagate its `valid_worlds` and `edges`.
+    function _native_abstract_call_known(
+        ninterp::CC.NativeInterpreter,
+        @nospecialize(f),
+        arginfo::ArgInfo,
+        si::StmtInfo,
+        sv::AbsIntState,
+        max_methods::Int,
+    )
+        nsv = CC.InferenceState(CC.InferenceResult(_NATIVE_CALL_STUB_MI), :no, ninterp)
+        empty!(nsv.ip)
+        nsv.ssaflags[1] = CC.get_curr_ssaflag(sv)
+        push!(nsv.callstack, nsv)
+        nsv.cycleid = nsv.frameid = 1
+        argtypes = Any[CC.widenslotwrapper(t) for t in arginfo.argtypes]
+        fut = _invoke_abstract_call_known(
+            ninterp, f, ArgInfo(nothing, argtypes), si, nothing, nsv, max_methods
+        )
+        if !Base.isready(fut) || !isempty(nsv.tasks) || length(nsv.callstack) > 1
+            reverse!(nsv.tasks)
+            while true
+                if length(nsv.callstack) > 1
+                    CC.typeinf(ninterp, nsv.callstack[2])
+                elseif !CC.doworkloop(ninterp, nsv)
+                    break
+                end
+            end
+        end
+        CC.update_valid_age!(sv, CC.get_inference_world(ninterp), nsv.valid_worlds)
+        append!(sv.edges, nsv.edges)
+        return CC.Future{CallMeta}(fut[]::CallMeta)
+    end
+end
+
+@static if PASS_CALL_VTYPES
+    @inline function set_reactant_abi(
+        interp::Enzyme.Compiler.Interpreter.EnzymeInterpreter{typeof(set_reactant_abi)},
+        @nospecialize(f),
+        arginfo::ArgInfo,
+        si::StmtInfo,
+        @nospecialize(vtypes::Union{CC.VarTable,Nothing}),
+        sv::AbsIntState,
+        max_methods::Int,
+    )
+        return _set_reactant_abi(interp, f, arginfo, si, vtypes, sv, max_methods)
+    end
+else
+    @inline function set_reactant_abi(
+        interp::Enzyme.Compiler.Interpreter.EnzymeInterpreter{typeof(set_reactant_abi)},
+        @nospecialize(f),
+        arginfo::ArgInfo,
+        si::StmtInfo,
+        sv::AbsIntState,
+        max_methods::Int,
+    )
+        @static if HAS_CALL_VTYPES
+            # Enzyme releases prior to EnzymeAD/Enzyme.jl#4475 omit `vtypes`;
+            # Julia 1.14 asserts `vtypes !== nothing` whenever `fargs !== nothing`
+            # on an `InferenceState`.
+            arginfo = ArgInfo(nothing, arginfo.argtypes)
+        end
+        return _set_reactant_abi(interp, f, arginfo, si, nothing, sv, max_methods)
+    end
+end
+
+@inline function _set_reactant_abi(
     interp::Enzyme.Compiler.Interpreter.EnzymeInterpreter{typeof(set_reactant_abi)},
     @nospecialize(f),
     arginfo::ArgInfo,
     si::StmtInfo,
+    @nospecialize(vtypes),
     sv::AbsIntState,
     max_methods::Int,
 )
@@ -146,9 +262,13 @@ end
             else
                 StmtInfo(true, false)
             end
-            ret = Core.Compiler.abstract_call(
-                interp, arginfo2::ArgInfo, si2, sv, max_methods
-            )
+            ret = @static if HAS_CALL_VTYPES
+                Core.Compiler.abstract_call(
+                    interp, arginfo2::ArgInfo, si2, vtypes, sv, max_methods
+                )
+            else
+                Core.Compiler.abstract_call(interp, arginfo2::ArgInfo, si2, sv, max_methods)
+            end
             @static if isdefined(Core.Compiler, :Future)
                 return Core.Compiler.Future{Core.Compiler.CallMeta}(
                     _wrap_call_with_reactant_meta, ret, interp, sv
@@ -157,6 +277,12 @@ end
                 return _wrap_call_with_reactant_meta(ret)
             end
         end
+    end
+
+    # Builtins other than `Core.invoke` don't consult `REACTANT_METHOD_TABLE` or cache
+    # foreign frames, and need `sv`/`vtypes` directly (e.g. `===`, `isa`, `getfield`).
+    if f isa Core.Builtin && f !== Core.invoke
+        return _invoke_abstract_call_known(interp, f, arginfo, si, vtypes, sv, max_methods)
     end
 
     # `Core.invoke` is a builtin, but it calls the method it names, which has to be
@@ -169,37 +295,29 @@ end
     end
     if !Core._call_in_world_total(interp.world, should_rewrite_call, ft)
         ninterp = Core.Compiler.NativeInterpreter(interp.world)
-        # Note: mildly sus, but gabe said this was fine?
-        @static if VERSION >= v"1.12"
-            if hasproperty(sv, :interp)
-                sv.interp = ninterp
-                # sv2 = Compiler.OptimizationState(sv.result.linfo, ninterp)
+        @static if CC.InferenceState isa UnionAll
+            return _native_abstract_call_known(ninterp, f, arginfo, si, sv, max_methods)
+        else
+            # Note: mildly sus, but gabe said this was fine?
+            @static if VERSION >= v"1.12"
+                if hasproperty(sv, :interp)
+                    sv.interp = ninterp
+                    # sv2 = Compiler.OptimizationState(sv.result.linfo, ninterp)
+                end
             end
-        end
 
-        result = Base.@invoke abstract_call_known(
-            ninterp::Core.Compiler.NativeInterpreter,
-            f::Any,
-            arginfo::ArgInfo,
-            si::StmtInfo,
-            sv::AbsIntState,
-            max_methods::Int,
-        )
-        @static if VERSION >= v"1.12"
-            if hasproperty(sv, :interp)
-                sv.interp = interp
+            result = _invoke_abstract_call_known(
+                ninterp, f, arginfo, si, vtypes, sv, max_methods
+            )
+            @static if VERSION >= v"1.12"
+                if hasproperty(sv, :interp)
+                    sv.interp = interp
+                end
             end
+            return result
         end
-        return result
     else
-        return Base.@invoke abstract_call_known(
-            interp::AbstractInterpreter,
-            f::Any,
-            arginfo::ArgInfo,
-            si::StmtInfo,
-            sv::AbsIntState,
-            max_methods::Int,
-        )
+        return _invoke_abstract_call_known(interp, f, arginfo, si, vtypes, sv, max_methods)
     end
 end
 
