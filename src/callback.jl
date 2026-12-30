@@ -11,9 +11,6 @@ end
 @inline function _construct_host_julia_buffer(::Type{T}, shape, ptr) where {T}
     return unsafe_wrap(Array, Ptr{T}(ptr), shape)
 end
-@inline function _construct_host_julia_buffer(::Type{T}, ::Tuple{}, ptr) where {T}
-    return _construct_host_julia_buffer(T, (1,), ptr)[1] # convert to number
-end
 
 # Defined in CUDAExt.jl
 function __construct_cuda_julia_buffer end
@@ -119,8 +116,8 @@ end
     box::Union{Nothing,Base.RefValue{F}},
 )::Bool where {F,OutSpecs<:Tuple,InSpecs<:Tuple,Backend}
     try
-        # Wrapping must happen inside the stream fork: scalar inputs are read
-        # eagerly from the device and need to be ordered after XLA's stream.
+        # `f` must run inside the stream fork, so that it reads its inputs after XLA's
+        # stream has written them.
         if Backend === :cuda
             __with_cuda_stream_fork(
                 _call_julia_callback, stream, cb, inputs_ptr, outputs_ptr, box
@@ -275,6 +272,7 @@ execution time.
   - `f`: A Julia function with signature `f(output_arrays..., input_arrays...)`.
     The function receives N output arrays followed by M input arrays as positional
     arguments.
+    Scalars are passed as zero-dimensional arrays.
 
   - `result_specs`: A tuple of `(ElementType, shape)` pairs describing each output.
     - `ElementType` is a Julia type (e.g., `Float32`, `Int64`).

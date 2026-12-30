@@ -570,7 +570,7 @@ end
 end
 
 const stream_bug_seen = Float32[]
-stream_bug_record(x) = (push!(stream_bug_seen, x); nothing)
+stream_bug_record(x) = (push!(stream_bug_seen, @allowscalar(x[])); nothing)
 
 function stream_bug_f(A)
     s = sum(A * A) # long-running producer on XLA's stream
