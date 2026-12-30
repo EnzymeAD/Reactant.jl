@@ -64,12 +64,16 @@ macro reactant_overlay(def)
 end
 
 # Julia 1.14 (JuliaLang/julia commit 62ca97f6) adds a `vtypes` argument after
-# `si` to `abstract_call` and `abstract_call_known`. Follow Enzyme's flag
-# (guarded by `isdefined` for older Enzyme releases) rather than probing
-# `Core.Compiler` independently.
+# `si` to `abstract_call` and `abstract_call_known`. Follow Enzyme's flags
+# (guarded by `isdefined` for older Enzyme releases):
+# - `HAS_CALL_VTYPES`: whether `Core.Compiler.abstract_call*` takes `vtypes`.
+# - `PASS_CALL_VTYPES`: whether `EnzymeInterpreter` forwards `vtypes` to `interp.handler`.
 const HAS_CALL_VTYPES =
     isdefined(Enzyme.Compiler.Interpreter, :HAS_CALL_VTYPES) &&
     Enzyme.Compiler.Interpreter.HAS_CALL_VTYPES
+const PASS_CALL_VTYPES =
+    isdefined(Enzyme.Compiler.Interpreter, :PASS_CALL_VTYPES) &&
+    Enzyme.Compiler.Interpreter.PASS_CALL_VTYPES
 
 @static if CC.InferenceState isa UnionAll
     # On Julia 1.14+, `InferenceState{I}` and `IRInterpretationState{I}` parameterize
@@ -426,7 +430,7 @@ const HAS_CALL_VTYPES =
     end
 end
 
-@static if HAS_CALL_VTYPES
+@static if PASS_CALL_VTYPES
     @inline function set_reactant_abi(
         interp::Enzyme.Compiler.Interpreter.EnzymeInterpreter{typeof(set_reactant_abi)},
         @nospecialize(f),
@@ -438,23 +442,23 @@ end
     )
         return _set_reactant_abi(interp, f, arginfo, si, vtypes, sv, max_methods)
     end
-end
-
-@inline function set_reactant_abi(
-    interp::Enzyme.Compiler.Interpreter.EnzymeInterpreter{typeof(set_reactant_abi)},
-    @nospecialize(f),
-    arginfo::ArgInfo,
-    si::StmtInfo,
-    sv::AbsIntState,
-    max_methods::Int,
-)
-    @static if HAS_CALL_VTYPES
-        # Enzyme releases prior to EnzymeAD/Enzyme.jl#4475 omit `vtypes`;
-        # Julia 1.14 asserts `vtypes !== nothing` whenever `fargs !== nothing`
-        # on an `InferenceState`.
-        arginfo = ArgInfo(nothing, arginfo.argtypes)
+else
+    @inline function set_reactant_abi(
+        interp::Enzyme.Compiler.Interpreter.EnzymeInterpreter{typeof(set_reactant_abi)},
+        @nospecialize(f),
+        arginfo::ArgInfo,
+        si::StmtInfo,
+        sv::AbsIntState,
+        max_methods::Int,
+    )
+        @static if HAS_CALL_VTYPES
+            # Enzyme releases prior to EnzymeAD/Enzyme.jl#4475 omit `vtypes`;
+            # Julia 1.14 asserts `vtypes !== nothing` whenever `fargs !== nothing`
+            # on an `InferenceState`.
+            arginfo = ArgInfo(nothing, arginfo.argtypes)
+        end
+        return _set_reactant_abi(interp, f, arginfo, si, nothing, sv, max_methods)
     end
-    return _set_reactant_abi(interp, f, arginfo, si, nothing, sv, max_methods)
 end
 
 @inline function _set_reactant_abi(
