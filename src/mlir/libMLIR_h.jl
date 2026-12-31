@@ -26154,6 +26154,11 @@ function enzymeSymbolAttrGet(ctx, ptr)
     )::MlirAttribute
 end
 
+struct NoCfiDiagnosticHandler
+    handler::MlirDiagnosticHandler
+    userData::Cint
+end
+
 struct FindIfrtDeviceAttribute
     target::Cint
     out_attribute::Ptr{Cint}
@@ -26164,6 +26169,14 @@ struct CachedExec
     exec::Ptr{Cint}
     written::Ptr{UInt8}
     keep::Ptr{UInt8}
+end
+
+struct NoCfiUserDataDeleter
+    fn::Ptr{Cvoid}
+end
+
+struct TimerHandle
+    name::Cint
 end
 
 struct JLCompiledMemoryStats
@@ -26180,10 +26193,6 @@ struct JLCompiledMemoryStats
     peak_memory_in_bytes::Int64
 end
 
-struct TimerHandle
-    name::Cint
-end
-
 struct JLAllocatorStats
     num_allocs::Int64
     bytes_in_use::Int64
@@ -26196,6 +26205,11 @@ struct JLAllocatorStats
     largest_free_block_bytes::Int64
     pool_bytes::Int64
     peak_pool_bytes::Int64
+end
+
+struct ReactantMlirStringCallbackData
+    callback::MlirStringCallback
+    userData::Ptr{Cvoid}
 end
 
 struct JLHloCostAnalysisProperties
@@ -26248,6 +26262,11 @@ struct DeviceProperties
     canMapHostMemory::Cint
     l2CacheSize::Cint
     maxThreadsPerMultiProcessor::Cint
+end
+
+struct NoCfiExternalPassUserData
+    callbacks::MlirExternalPassCallbacks
+    userData::Ptr{Cvoid}
 end
 
 struct DistributedRuntimeClientOptions
@@ -26398,6 +26417,45 @@ function ReactantFuncSetArgAttr(op, pos, name, attr)
     @ccall Reactant_jll.libReactantExtra.ReactantFuncSetArgAttr(
         op::MlirOperation, pos::Cptrdiff_t, name::MlirStringRef, attr::MlirAttribute
     )::Cvoid
+end
+
+function reactant_mlir_string_callback_trampoline()
+    @ccall Reactant_jll.libReactantExtra.reactant_mlir_string_callback_trampoline()::MlirStringCallback
+end
+
+function reactant_mlir_context_attach_diagnostic_handler(
+    context, handler, userData, deleteUserData
+)
+    @ccall Reactant_jll.libReactantExtra.reactant_mlir_context_attach_diagnostic_handler(
+        context::MlirContext,
+        handler::MlirDiagnosticHandler,
+        userData::Ptr{Cvoid},
+        deleteUserData::Ptr{Cvoid},
+    )::MlirDiagnosticHandlerID
+end
+
+function reactant_mlir_create_external_pass(
+    passID,
+    name,
+    argument,
+    description,
+    opName,
+    nDependentDialects,
+    dependentDialects,
+    callbacks,
+    userData,
+)
+    @ccall Reactant_jll.libReactantExtra.reactant_mlir_create_external_pass(
+        passID::MlirTypeID,
+        name::MlirStringRef,
+        argument::MlirStringRef,
+        description::MlirStringRef,
+        opName::MlirStringRef,
+        nDependentDialects::Cptrdiff_t,
+        dependentDialects::Ptr{MlirDialectHandle},
+        callbacks::MlirExternalPassCallbacks,
+        userData::Ptr{Cvoid},
+    )::MlirPass
 end
 
 function InitializeLogs()

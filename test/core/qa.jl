@@ -87,6 +87,7 @@ end
             Reactant;
             treat_as_own=(
                 Reactant.ReactantCore.MissingTracedValue,
+                Reactant.ReactantCore.RNumber,
                 Reactant.ReactantCore.annotate,
                 Reactant.ReactantCore.promote_to_traced,
                 Reactant.ReactantCore.traced_call,
@@ -151,4 +152,76 @@ end
             ),
         ),
     )
+end
+
+@testset "Compiler and Sharding Invalidations" begin
+    code = raw"""
+        using MethodAnalysis, Reactant
+
+        function isvalid_mi(mi)
+            isdefined(mi, :cache) || return false
+            ci = mi.cache
+            while ci.max_world != typemax(UInt)
+                isdefined(ci, :next) || return false
+                ci = ci.next
+            end
+            return true
+        end
+
+        function collect_live_mis(mods)
+            s = Set{Core.MethodInstance}()
+            for mi in MethodAnalysis.methodinstances()
+                m = mi.def
+                if m isa Method && m.module in mods && isvalid_mi(mi)
+                    push!(s, mi)
+                end
+            end
+            return s
+        end
+
+        mods = (
+            Reactant.Compiler,
+            Reactant.TracedUtils,
+            Reactant.Ops,
+            Reactant.Sharding,
+            Reactant.XLA,
+            Reactant.XLA.IFRT,
+        )
+        before = collect_live_mis(mods)
+
+        # Simulate downstream array packages (e.g. StructArrays, FillArrays) defining
+        # Broadcast.materialize!, IteratorSize, all, print_matrix_row, and Tuple show.
+        struct FakeArray{T,N} <: AbstractArray{T,N} end
+        Base.size(::FakeArray{T,N}) where {T,N} = ntuple(_ -> 0, N)
+        Base.getindex(::FakeArray{T}, ::Int...) where {T} = zero(T)
+        Base.IteratorSize(::Type{<:FakeArray{T,N}}) where {T,N} = Base.HasShape{N}()
+        Base.Broadcast.materialize!(dest::FakeArray, bc::Base.Broadcast.Broadcasted) = dest
+        Base.all(f::Function, ::FakeArray) = true
+        Base.print_matrix_row(
+            io::IO,
+            ::FakeArray,
+            A::Vector,
+            i::Integer,
+            cols::AbstractVector,
+            sep::AbstractString,
+            idxlast::Integer=last(axes(A, 2)),
+        ) = nothing
+        Base.show(io::IO, ::Tuple{FakeArray}) = print(io, "FakeArrayTuple")
+
+        after = collect_live_mis(mods)
+        invalidated = setdiff(before, after)
+        if !isempty(invalidated)
+            names = [
+                string(mi.def.module, ".", mi.def.name, "::", mi.specTypes) for
+                mi in invalidated
+            ]
+            error("Invalidated Reactant MIs:\n  " * join(names, "\n  "))
+        end
+    """
+    cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) --startup-file=no -e $code`
+    out = IOBuffer()
+    err = IOBuffer()
+    ok = success(pipeline(cmd; stdout=out, stderr=err))
+    ok || println(stderr, "Child process failed:\n", String(take!(err)))
+    @test ok
 end

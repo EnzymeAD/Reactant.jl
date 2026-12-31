@@ -88,6 +88,15 @@ end
     y_ca2 = @jit(ArrayInterface.aos_to_soa(x_ca))
     @test y_ca2 ≈ x_res
     @test y_ca2 isa ConcreteRArray
+
+    # An array long enough that its elements cannot be the arguments of one call.
+    function scaled_elements(x)
+        vals = [@allowscalar(x[i, j]) * (i + 10j) for i in axes(x, 1), j in axes(x, 2)]
+        return Reactant.aos_to_soa(vals)
+    end
+    x_long = rand(40, 50)
+    @test @jit(scaled_elements(Reactant.to_rarray(x_long))) ≈
+        x_long .* [i + 10j for i in 1:40, j in 1:50]
 end
 
 @testset "ifelse" begin
@@ -452,4 +461,98 @@ end
     end
     grad = @jit Enzyme.gradient(Reverse, fill_sum, ConcreteRNumber(3.0))
     @test only(grad) == ConcreteRNumber(18.0)
+end
+
+@testset "RNumber and RealOrRReal in ReactantCore" begin
+    @test Reactant.RNumber === Reactant.ReactantCore.RNumber
+    @test Reactant.RealOrRReal === Reactant.ReactantCore.RealOrRReal
+    @test RealOrRReal === Reactant.ReactantCore.RealOrRReal
+
+    @test Float64 <: RealOrRReal
+    @test Float32 <: RealOrRReal
+    @test Int <: RealOrRReal
+    @test Reactant.TracedRNumber{Float64} <: Reactant.RNumber{Float64}
+    @test Reactant.TracedRNumber{Float64} <: RealOrRReal
+    @test Reactant.TracedRNumber{Int32} <: RealOrRReal
+    @test ConcretePJRTNumber{Float64,1} <: RealOrRReal
+    @test ConcreteIFRTNumber{Float32} <: RealOrRReal
+    @test ConcreteRNumber(1.5) isa RealOrRReal
+
+    @test !(ComplexF64 <: RealOrRReal)
+    @test !(Reactant.TracedRNumber{ComplexF64} <: RealOrRReal)
+    @test !(ConcretePJRTNumber{ComplexF64,1} <: RealOrRReal)
+    @test !(ConcreteRNumber(1.0 + 2.0im) isa RealOrRReal)
+
+    @test Reactant.TracedRArray{Float64,1} <: AbstractArray{<:RealOrRReal}
+    @test !(Reactant.TracedRArray{ComplexF64,1} <: AbstractArray{<:RealOrRReal})
+end
+
+all_shifts(x, counts) = map(n -> (x .<< n, x .>> n, x .>>> n), counts)
+
+@testset "shifts of $(T)" for T in (Int8, UInt8, Int32, UInt32, Int64, UInt64)
+    x = T[typemin(T), typemax(T), 1, 5, T(0) - T(5), 0x12]
+    x_ra = Reactant.to_rarray(x)
+
+    nbits = 8 * sizeof(T)
+    n = (0, 1, nbits - 1, nbits, 256, -1, -nbits, typemin(Int), 0x02, true)
+    @test @jit(all_shifts(x_ra, n)) == all_shifts(x, n)
+
+    n = (
+        Int8[-128, 127, -1, 0, 3, 8],
+        UInt8[0, 1, 7, 8, 64, 255],
+        [typemin(Int), typemax(Int), -2, 64, 300, 5],
+        [true, false, true, false, true, false],
+    )
+    res = @jit(all_shifts(x_ra, Reactant.to_rarray(n)))
+    @test res == all_shifts(x, n)
+    @test all(r -> eltype(r) === T, Iterators.flatten(res))
+end
+
+@testset "shift result type" begin
+    # The type of the count doesn't matter
+    shift_one(n) = 1 .<< n
+    n = UInt8[0, 7, 8, 40, 64]
+    res = @jit(shift_one(Reactant.to_rarray(n)))
+    @test res isa ConcreteRArray{Int,1}
+    @test res == shift_one(n)
+
+    shift_bool(x) = x .<< 2
+    x = [true, false]
+    res = @jit(shift_bool(Reactant.to_rarray(x)))
+    @test res isa ConcreteRArray{Int,1}
+    @test res == shift_bool(x)
+end
+
+@testset "reinterpret" begin
+    bits(::Type{T}, x) where {T} = reinterpret.(T, x)
+    for (T, x) in (
+        (UInt32, Float32[1, -2.5, NaN32, 0]),
+        (Float32, UInt32[0x3f800000, 0xc0200000]),
+        (Int64, [1.0, -0.0]),
+        (UInt8, Int8[-1, 127]),
+        (Float16, UInt16[0x3c00, 0x8000]),
+        (UInt64, ComplexF32[1 + 2im, -2.5 + 0im]),
+        (ComplexF32, UInt64[0x400000003f800000, 0xc0200000]),
+        (Float32, Float32[1, 2]),
+    )
+        res = @jit(bits(T, Reactant.to_rarray(x)))
+        @test res isa ConcreteRArray{T,1}
+        @test res == reinterpret.(T, x)
+    end
+
+    # `eltype` of a traced array is a traced number type
+    as_other(x, y) = reinterpret.(eltype(y), x)
+    x = UInt32[0x3f800000, 0xc0200000]
+    y = Float32[0]
+    @test @jit(as_other(Reactant.to_rarray(x), Reactant.to_rarray(y))) == as_other(x, y)
+
+    # unpack two 4-bit values per byte
+    unpack(u) = stack((u .& 0x0f, u .>> 4); dims=1)
+    u = UInt8[0x12 0x34; 0xab 0xff]
+    @test @jit(unpack(Reactant.to_rarray(u))) == unpack(u)
+
+    x_ra = Reactant.to_rarray(Float32[1, 2])
+    @test_throws ArgumentError @jit(bits(UInt64, x_ra))
+    @test_throws ArgumentError @jit(bits(Bool, Reactant.to_rarray(UInt8[0, 1])))
+    @test_throws ArgumentError @jit(bits(String, x_ra))
 end

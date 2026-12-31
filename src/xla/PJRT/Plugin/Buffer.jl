@@ -325,7 +325,7 @@ Must be implemented: Base's fallback silently returns the size of the Julia obje
 Backs `PJRT_Buffer_OnDeviceSizeInBytes`.
 """
 function Base.sizeof(buffer::Buffer)
-    throw(unimplemented("`sizeof` is not implemented for $(typeof(buffer))"))
+    throw(unimplemented(lazy"`sizeof` is not implemented for $(typeof(buffer))"))
 end
 
 @pjrt_catch_return function pjrt_buffer_on_device_size_in_bytes(

@@ -176,3 +176,75 @@ end
     @test all(w -> w.data === shared, m.wrappers)
     @test all(w -> all(==(2), Array(w.data)), m.wrappers)
 end
+
+# Many buffers below a common prefix of the argument path, as the fields of a model: each
+# part of the thunk (reading the arguments, writing the results back, ...) follows the
+# prefix once, not once per buffer.
+function nested_pairs(n)
+    pairs = ntuple(n) do i
+        X(Reactant.to_rarray(fill(Float64(i), 4)), Reactant.to_rarray(fill(-Float64(i), 4)))
+    end
+    return SharedWrapper(SharedWrapper(ManyWrappers(pairs, Reactant.to_rarray(ones(4)))))
+end
+
+function scale_pairs!(m)
+    for p in m.data.data.wrappers
+        p.x .*= 2
+        p.y .*= 3
+    end
+    return nothing
+end
+
+function scale_other_return_pairs(m)
+    m.data.data.other .*= 2
+    return m.data.data.wrappers
+end
+
+function swap_pairs!(m)
+    for p in m.data.data.wrappers
+        p.x, p.y = p.y, p.x
+    end
+    return nothing
+end
+
+@testset "Buffers below a common prefix of the argument path" begin
+    n = 16
+
+    # 5 fields lead from the argument to each of the 2n buffers, of which only the last 2
+    # differ between them
+    m = nested_pairs(n)
+    compiled = @compile scale_pairs!(m)
+    body = string(only(code_lowered(compiled, Tuple{typeof(m)})))
+    @test count("traced_getfield", body) < 6n
+    compiled(m)
+    pairs = m.data.data.wrappers
+    @test all(i -> all(==(2i), Array(pairs[i].x)), 1:n)
+    @test all(i -> all(==(-3i), Array(pairs[i].y)), 1:n)
+
+    # results that are arguments
+    m = nested_pairs(n)
+    compiled = @compile scale_other_return_pairs(m)
+    body = string(only(code_lowered(compiled, Tuple{typeof(m)})))
+    @test count("traced_getfield", body) < 8n
+    res = compiled(m)
+    @test all(==(2), Array(m.data.data.other))
+    @test all(i -> all(==(i), Array(res[i].x)), 1:n)
+    @test all(i -> all(==(-i), Array(res[i].y)), 1:n)
+
+    # arguments written to the place of other arguments
+    m = nested_pairs(n)
+    compiled = @compile swap_pairs!(m)
+    body = string(only(code_lowered(compiled, Tuple{typeof(m)})))
+    @test count("traced_getfield", body) < 12n
+    compiled(m)
+    pairs = m.data.data.wrappers
+    @test all(i -> all(==(-i), Array(pairs[i].x)), 1:n)
+    @test all(i -> all(==(i), Array(pairs[i].y)), 1:n)
+end
+
+@testset "traced_setfield! on Dict stores under the key" begin
+    d = Dict{Symbol,Any}(:a => 1)
+    Reactant.Compiler.traced_setfield!(d, :a, 2, ())
+    @test d == Dict{Symbol,Any}(:a => 2)
+    @test Reactant.Compiler.traced_getfield(d, :a) == 2
+end

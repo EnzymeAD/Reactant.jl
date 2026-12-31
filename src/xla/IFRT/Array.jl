@@ -54,7 +54,7 @@ function Array(
     )
 
     seen_slice = Dict{NTuple{N,UnitRange{Int64}},Int}()
-    host_buffers = Base.Array{T,N}[]
+    host_buffers = Vector{Base.Array{T,N}}(undef, 0)
     addressable_shard_indices = Vector{Int64}[]
 
     cur_shard = 0
@@ -131,8 +131,8 @@ function Array(
     end
 
     (; hlo_sharding, mesh) = sharding
-    devices = XLA.get_device.((client,), mesh.device_ids)
-    ifrt_sharding = Sharding([devices...], hlo_sharding)
+    devices = Device[XLA.get_device(client, id) for id in mesh.device_ids::Vector{Int64}]
+    ifrt_sharding = Sharding(devices, hlo_sharding)
 
     return Array(client, array, ifrt_sharding)
 end
@@ -192,8 +192,9 @@ function XLA.to_host(buffer::Array, data, reactant_sharding)
         single_device_arrays = disassemble_into_single_device_arrays(buffer, true)
         data_buffer = first(single_device_arrays)
         data_buffer_shape = reverse(size(data_buffer))
-        @assert size(data) == data_buffer_shape "Expected data to be of size \
-                                                 $(size(data)), got $(data_buffer_shape)"
+        @assert size(data) == data_buffer_shape LazyString(
+            "Expected data to be of size ", size(data), ", got ", data_buffer_shape
+        )
         GC.@preserve data_buffer begin
             MLIR.API.ifrt_array_copy_to_host_buffer(data_buffer.buffer, data)
         end
@@ -207,7 +208,10 @@ function XLA.to_host(buffer::Array, data, reactant_sharding)
     end
 
     client = XLA.client(buffer)
-    all_devices = XLA.get_device.((client,), reactant_sharding.mesh.device_ids)
+    all_devices = Device[
+        XLA.get_device(client, id) for
+        id in reactant_sharding.mesh.device_ids::Vector{Int64}
+    ]
 
     if all(XLA.is_addressable, all_devices)
         # Take a fast path if all devices are addressable

@@ -5,14 +5,8 @@ module Ops
 using ..MLIR: MLIR
 using ..MLIR.Dialects: stablehlo, chlo, enzyme, enzymexla
 using ..Reactant:
-    Reactant,
-    TracedRArray,
-    TracedRNumber,
-    RArray,
-    RNumber,
-    MissingTracedValue,
-    unwrapped_eltype
-using ReactantCore: ReactantCore
+    Reactant, TracedRArray, TracedRNumber, RArray, MissingTracedValue, unwrapped_eltype
+using ReactantCore: ReactantCore, RNumber
 using GPUArraysCore: GPUArraysCore
 
 const GELU_APPROXIMATION_MAP = Dict(
@@ -3593,6 +3587,27 @@ We return a NamedTuple with the following fields:
     return result
 end
 
+function _collect_int64_vec(xs::AbstractVector{Int64})::Vector{Int64}
+    xs isa Vector{Int64} && return xs
+    if xs isa UnitRange{Int64}
+        n = length(xs)
+        out = Vector{Int64}(undef, n)
+        lo = first(xs)
+        for i in 1:n
+            @inbounds out[i] = lo + (i - 1)
+        end
+        return out
+    end
+    n = length(xs)::Int
+    out = Vector{Int64}(undef, n)
+    i = 0
+    for x in xs
+        i += 1
+        out[i] = x::Int64
+    end
+    return out
+end
+
 @noinline function mesh(
     mesh_axes::Vector{<:Pair{<:Union{String,Symbol},Int64}},
     logical_device_ids::AbstractVector{Int64};
@@ -3608,13 +3623,14 @@ end
         @assert !(axis in seen_axes) "mesh_axes must be unique"
         push!(seen_axes, axis)
     end
-    @assert ndevices == length(logical_device_ids) "length(logical_device_ids) should be \
-                                                    same as prod(last, mesh_axes)"
-    for id in logical_device_ids
+    logical_ids = _collect_int64_vec(logical_device_ids)
+    @assert ndevices == length(logical_ids) "length(logical_device_ids) should be \
+                                             same as prod(last, mesh_axes)"
+    for id in logical_ids
         @assert id >= 0 "logical_device_ids must be non-negative"
     end
 
-    sorted_logical_device_ids = Base.sort(logical_device_ids)
+    sorted_logical_device_ids = Base.sort(logical_ids)
     @assert sorted_logical_device_ids == 0:(ndevices - 1) LazyString(
         "sorted logical_device_ids must be the same as iota(product(axes)), got ",
         sorted_logical_device_ids,
@@ -3622,7 +3638,7 @@ end
 
     # error: if the ordered device ids are the same as iota(product(axes)), no need to
     # specify them for simplicity
-    logical_device_ids == sorted_logical_device_ids && (logical_device_ids = Int64[])
+    logical_ids == sorted_logical_device_ids && (logical_ids = Vector{Int64}(undef, 0))
 
     ctx = MLIR.IR.current_context()
     mesh_axis_attrs = [
@@ -3632,8 +3648,8 @@ end
         ctx,
         Int64(length(mesh_axis_attrs)),
         mesh_axis_attrs,
-        Int64(length(logical_device_ids)),
-        collect(Int64, logical_device_ids),
+        Int64(length(logical_ids)),
+        logical_ids,
     )
 
     sym_name = Reactant.TracedUtils.__lookup_unique_name_in_module(mod, sym_name)
@@ -3706,12 +3722,17 @@ end
 function _construct_reduce_function(f::F, Ts::Type...) where {F}
     inputs_1 = [Reactant.promote_to(TracedRNumber{T}, 0) for T in Ts]
     inputs_2 = [Reactant.promote_to(TracedRNumber{T}, 0) for T in Ts]
+    fname = if f isa Union{Function,DataType}
+        String(nameof(f))
+    else
+        String(nameof(typeof(f)))
+    end
     func =
         Reactant.TracedUtils.make_mlir_fn(
             f,
             (inputs_1..., inputs_2...),
             (),
-            "reduce_fn" * string(f),
+            "reduce_fn" * fname,
             false;
             args_in_result=:none,
             return_dialect=:stablehlo,
@@ -3724,8 +3745,9 @@ function _construct_reduce_function(f::F, Ts::Type...) where {F}
     @assert MLIR.IR.nresults(ftype) == length(Ts)
     for i in 1:MLIR.IR.nresults(ftype)
         tType = MLIR.IR.TensorType(Int[], MLIR.IR.Type(Ts[i]))
-        @assert MLIR.IR.result(ftype, i) == tType "$(f) return type $(i) is not of \
-                                                   tensor<$(Ts[i])>"
+        if MLIR.IR.result(ftype, i) != tType
+            throw(AssertionError(lazy"$(f) return type $(i) is not of tensor<$(Ts[i])>"))
+        end
     end
 
     fn = MLIR.IR.Region()
@@ -4606,280 +4628,7 @@ end
     return nothing
 end
 
-const _CALLBACK_REGISTRY = Dict{UInt,Any}()
-const _CALLBACK_LOCK = ReentrantLock()
-
-function _register_callback!(ptr::Ptr{Cvoid}, closure)
-    @lock _CALLBACK_LOCK begin
-        _CALLBACK_REGISTRY[UInt(ptr)] = closure
-    end
-    return nothing
-end
-
-@inline function _construct_host_julia_buffer(::Type{T}, shape, ptr) where {T}
-    return unsafe_wrap(Array, Ptr{T}(ptr), shape)
-end
-@inline function _construct_host_julia_buffer(::Type{T}, ::Tuple{}, ptr) where {T}
-    return _construct_host_julia_buffer(T, (1,), ptr)[1] # convert to number
-end
-
-# Defined in CUDAExt.jl
-function __construct_cuda_julia_buffer end
-function __with_cuda_stream_fork end
-
-@inline function _construct_cuda_julia_buffer(::Type{T}, shape, ptr) where {T}
-    if !Reactant.is_extension_loaded(Val(:CUDA))
-        error("CUDA.jl extension must be loaded to perform julia callbacks on the GPU.")
-    end
-    return __construct_cuda_julia_buffer(T, shape, ptr)
-end
-
-function __construct_rocm_julia_buffer end
-
-@inline function _construct_rocm_julia_buffer(::Type{T}, shape, ptr) where {T}
-    if !Reactant.is_extension_loaded(Val(:AMDGPU))
-        error("AMDGPU.jl extension must be loaded to perform julia callbacks on ROCm.")
-    end
-    return __construct_rocm_julia_buffer(T, shape, ptr)
-end
-
-struct _CallbackBufferSpec{T,Shape} end
-
-function _encode_callback_specs(specs::Tuple)
-    return Tuple{
-        (
-            _CallbackBufferSpec{unwrapped_eltype(T),map(Int, Tuple(shape))} for
-            (T, shape) in specs
-        )...,
-    }
-end
-
-# Backend Values:
-#   1: Host
-#   2: CUDA.jl
-#   3: AMDGPU.jl (ROCm)
-@inline function _wrap_buffer(
-    ::Type{_CallbackBufferSpec{T,Shape}}, ptr::Ptr{Cvoid}, backend::Int32
-) where {T,Shape}
-    if backend == 1
-        return _construct_host_julia_buffer(T, Shape, ptr)
-    elseif backend == 2
-        return _construct_cuda_julia_buffer(T, Shape, ptr)
-    elseif backend == 3
-        return _construct_rocm_julia_buffer(T, Shape, ptr)
-    else
-        error("Unsupported backend: $backend")
-    end
-end
-
-@inline function _wrap_buffers(
-    data_ptrs::Ptr{Ptr{Cvoid}}, ::Type{Specs}, backend::Int32
-) where {Specs<:Tuple}
-    return ntuple(Val(fieldcount(Specs))) do i
-        ptr = unsafe_load(data_ptrs, i)
-        return _wrap_buffer(fieldtype(Specs, i), ptr, backend)
-    end
-end
-
-struct _JuliaCallback{F,OutSpecs<:Tuple,InSpecs<:Tuple}
-    f::F
-end
-
-function (cb::_JuliaCallback{F,OutSpecs,InSpecs})(
-    inputs_ptr::Ptr{Ptr{Cvoid}},
-    outputs_ptr::Ptr{Ptr{Cvoid}},
-    backend::Int32,
-    stream::Ptr{Cvoid},
-)::Bool where {F,OutSpecs<:Tuple,InSpecs<:Tuple}
-    try
-        # Wrapping must happen inside the stream fork: scalar inputs are read
-        # eagerly from the device and need to be ordered after XLA's stream.
-        if backend == 2
-            function call_julia_callback()
-                output_arrays = _wrap_buffers(outputs_ptr, OutSpecs, backend)
-                input_arrays = _wrap_buffers(inputs_ptr, InSpecs, backend)
-                return cb.f(output_arrays..., input_arrays...)
-            end
-            __with_cuda_stream_fork(call_julia_callback, stream)
-        else
-            output_arrays = _wrap_buffers(outputs_ptr, OutSpecs, backend)
-            input_arrays = _wrap_buffers(inputs_ptr, InSpecs, backend)
-            cb.f(output_arrays..., input_arrays...)
-        end
-        return true
-    catch e
-        @error "CustomCall callback failed" exception = (e, catch_backtrace())
-        return false
-    end
-end
-
-# Keep `@cfunction` in a `@noinline` method parameterized on the concrete
-# callable type `CB` so that when `CB` is a singleton (non-capturing `f`),
-# Julia compiles a direct C entry point without an LLVM closure trampoline
-# (unsupported on AArch64, ARM, and PPC64).
-@noinline function _compile_callback_cfunction(cb::CB) where {CB}
-    return @cfunction($cb, Bool, (
-        Ptr{Ptr{Cvoid}},  # inputs
-        Ptr{Ptr{Cvoid}},  # outputs
-        Int32,            # backend
-        Ptr{Cvoid},       # stream (XLA's cudaStream_t for CUDA, null for Host)
-    ))
-end
-
-function _make_c_callback(f::F, output_specs::Tuple, input_specs::Tuple) where {F}
-    out_specs = _encode_callback_specs(output_specs)
-    in_specs = _encode_callback_specs(input_specs)
-    trampoline = _JuliaCallback{F,out_specs,in_specs}(f)
-    cfunc = _compile_callback_cfunction(trampoline)
-
-    # Extract raw pointer from Base.CFunction
-    ptr = Base.unsafe_convert(Ptr{Cvoid}, cfunc)
-    # Store the CFunction (and callback) in the registry to prevent GC
-    _register_callback!(ptr, (f, trampoline, cfunc))
-    return ptr
-end
-
-function _col_major_layout(ndims::Integer)
-    return MLIR.IR.DenseIndexElementsAttribute(collect(Int64, 0:(ndims - 1)))
-end
-
-_col_major_layout(::Tuple{}) = MLIR.IR.Attribute(MLIR.IR.Attribute[])
-
-function _col_major_layout(specs::Tuple)
-    return MLIR.IR.Attribute(_col_major_layout.([length(spec[2]) for spec in specs]))
-end
-
-"""
-    julia_callback(
-        f,
-        result_specs::Tuple,
-        args::Union{TracedRArray, TracedRNumber}...;
-        has_side_effect::Bool = true,
-        result_alias = nothing,
-        location = Ops.mlir_stacktrace("julia_callback", @__FILE__, @__LINE__),
-    )
-
-Emit a `stablehlo.custom_call` that will call back into Julia function `f` at
-execution time.
-
-!!! warning "Limited Backend Support"
-
-    Currently this only supports CUDA and CPU backends. For CUDA support, `CUDA.jl`
-    must be loaded.
-
-!!! warning "Single Device"
-
-    This function doesn't support sharding across multiple devices.
-
-!!! warning "CUDA Stream ordering"
-
-    On CUDA, the callback must be careful to do operation on the current's task stream.
-    Or make sure that operations performed on another stream are completed before returning
-    to the XLA runtime.
-
-# Arguments
-
-  - `f`: A Julia function with signature `f(output_arrays..., input_arrays...)`.
-    The function receives N output arrays followed by M input arrays as positional
-    arguments.
-
-  - `result_specs`: A tuple of `(ElementType, shape)` pairs describing each output.
-    - `ElementType` is a Julia type (e.g., `Float32`, `Int64`).
-    - `shape` is a tuple of integers (e.g., `(3, 4)`). Use `()` for scalars.
-    - Example: `((Float32, (4,)), (Int64, ()))` for one 4-element vector and one scalar.
-
-  - `args...`: Traced inputs (`TracedRArray` or `TracedRNumber`).
-
-# Keyword Arguments
-
-  - `has_side_effect::Bool = true`: Whether the custom call has side effects. Set to `true`
-    if the callback modifies global state or the ordering matters. Default is `true` for
-    safety; set to `false` if the call is a pure function.
-
-  - `output_operand_aliases`: Optional output operand aliasing specification.
-
-# Returns
-
-A tuple of `TracedRArray` / `TracedRNumber` corresponding to the `result_specs`.
-If there is exactly one result, returns it unwrapped (not in a tuple).
-
-# Example
-
-```julia
-function my_scale!(out, x, alpha)
-    out .= alpha .* x
-    return nothing
-end
-
-function traced_fn(x, alpha)
-    return Reactant.Ops.julia_callback(
-        my_scale!, ((promote_type(eltype(x), eltype(alpha)), size(x)),), x, alpha
-    )
-end
-```
-"""
-function julia_callback(
-    f,
-    result_specs::Tuple,
-    args::Union{TracedRArray,TracedRNumber}...;
-    has_side_effect::Bool=true,
-    output_operand_aliases=nothing,
-    location=mlir_stacktrace("julia_callback", @__FILE__, @__LINE__),
-)
-    # Build specs tuples for the callback (captured at trace time)
-    output_specs = Tuple((unwrapped_eltype(T), Tuple(shape)) for (T, shape) in result_specs)
-    input_specs = Tuple((unwrapped_eltype(typeof(arg)), Tuple(size(arg))) for arg in args)
-
-    # Get the C function pointer for the callback
-    callback_ptr = _make_c_callback(f, output_specs, input_specs)
-    callback_ptr_int = Int64(UInt(callback_ptr))
-
-    # Build MLIR input values
-    input_values = MLIR.IR.Value[Reactant.TracedUtils.get_mlir_data(arg) for arg in args]
-
-    # Build MLIR result types
-    result_types = MLIR.IR.Type[]
-    for (T, shape) in output_specs
-        shape_vec = collect(Int, shape)
-        push!(result_types, MLIR.IR.TensorType(shape_vec, MLIR.IR.Type(T)))
-    end
-
-    # Build backend_config as a dictionary with the callback pointer
-    backend_config = Dict("callback_ptr" => MLIR.IR.Attribute(callback_ptr_int))
-
-    # Emit the custom call op
-    op = stablehlo.custom_call(
-        input_values;
-        result_0=result_types,
-        call_target_name="reactant_julia_callback",
-        has_side_effect=MLIR.IR.Attribute(has_side_effect),
-        backend_config,
-        api_version=Int32(4),
-        output_operand_aliases=output_operand_aliases,
-        result_layouts=_col_major_layout(output_specs),
-        operand_layouts=_col_major_layout(input_specs),
-        location,
-    )
-
-    # Wrap results
-    results = []
-    for (i, (T, shape)) in enumerate(output_specs)
-        res = MLIR.IR.result(op, i)
-        if shape == () || shape == (1,) && length(shape) == 0
-            push!(results, TracedRNumber{T}((), res))
-        else
-            shape_tuple = Tuple(shape)
-            N = length(shape)
-            push!(results, TracedRArray{T,N}((), res, shape_tuple))
-        end
-    end
-
-    # Unwrap single results for convenience
-    if length(results) == 1
-        return results[1]
-    end
-    return Tuple(results)
-end
+include("callback.jl")
 
 @noinline function softmax(
     x::TracedRArray{T,N};

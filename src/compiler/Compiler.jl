@@ -47,6 +47,35 @@ function release_guard_from_gc_for_module(mod::MLIR.IR.Module)
     return nothing
 end
 
+@noinline function _handle_compile_mlir_error(
+    @nospecialize(e), @nospecialize(f), @nospecialize(args), try_zip_on_failure::Bool
+)
+    # Check if this is a pass pipeline failure
+    error_msg = string(e)
+    contains(error_msg, "failed to run pass manager") || return nothing
+
+    # Prevent infinite recursion
+    if !try_zip_on_failure
+        return ErrorException(
+            "Compilation failed and we were unable to create a debug zip \
+            file.\nPlease report this issue at: \
+            https://github.com/EnzymeAD/Reactant.jl/issues\n\
+            Original error: $(error_msg)"
+        )
+    end
+
+    # Create a debug zip file with the unoptimized IR
+    zip_path = create_pass_failure_zip(f, args)
+    if zip_path !== nothing
+        return ErrorException("Compilation failed during pass pipeline execution.\n\
+                              A debug zip file has been created at: $(zip_path)\n\
+                              Please upload this file when reporting the issue at: \
+                              https://github.com/EnzymeAD/Reactant.jl/issues\n\
+                              Original error: $(error_msg)")
+    end
+    return nothing
+end
+
 function compile_mlir(
     ctx,
     f,
@@ -76,36 +105,8 @@ function compile_mlir(
                 kwargs_inner...,
             )
         catch e
-            # Check if this is a pass pipeline failure
-            error_msg = string(e)
-            if contains(error_msg, "failed to run pass manager")
-                # Prevent infinite recursion
-                if !try_zip_on_failure
-                    rethrow(
-                        ErrorException(
-                            "Compilation failed and we were unable to create a debug zip \
-                            file.\nPlease report this issue at: \
-                            https://github.com/EnzymeAD/Reactant.jl/issues\n\
-                            Original error: $(error_msg)",
-                        ),
-                    )
-                end
-
-                # Create a debug zip file with the unoptimized IR
-                zip_path = create_pass_failure_zip(f, args)
-                if zip_path !== nothing
-                    rethrow(
-                        ErrorException(
-                            "Compilation failed during pass pipeline execution.\n\
-                            A debug zip file has been created at: $(zip_path)\n\
-                            Please upload this file when reporting the issue at: \
-                            https://github.com/EnzymeAD/Reactant.jl/issues\n\
-                            Original error: $(error_msg)"
-                        ),
-                    )
-                end
-            end
-            rethrow()
+            err = invokelatest(_handle_compile_mlir_error, e, f, args, try_zip_on_failure)
+            err === nothing ? rethrow() : rethrow(err)
         end
 
         # Attach a name, and partitioning attributes to the module
@@ -494,9 +495,9 @@ Base.@nospecializeinfer function compile_mlir!(
     kernelad_gpu = backend == "cuda" || backend == "rocm"
     kernelad_pre_enzyme_passes = "mark-func-memory-effects,canonicalize,lower-kernel-to-polygeist{gpu-wrapper=$(kernelad_gpu)},fuse-jit,symbol-dce,jit-call-to-jit-region,llvm-to-memref-access,canonicalize,convert-llvm-to-cf,canonicalize,enzyme-lift-cf-to-scf,canonicalize,func.func(canonicalize-loops{speculate_partial_if=$(compile_options.speculate_partial_ifs)}),canonicalize-scf-for,canonicalize,libdevice-funcs-raise{remove_freeze=true},canonicalize,affine-cfg,canonicalize,func.func(canonicalize-loops{speculate_partial_if=$(compile_options.speculate_partial_ifs)}),canonicalize,llvm-to-affine-access,canonicalize,delinearize-indexing,canonicalize,simplify-affine-exprs,affine-cfg,canonicalize,func.func(affine-loop-invariant-code-motion),canonicalize,func.func(kernelcast),canonicalize,inline{default-pipeline=canonicalize inlining-threshold=4294967295 max-iterations=4},canonicalize,cse"
     kernelad_post_enzyme_passes = if kernelad_gpu
-        "lower-affine-atomic-rmw,canonicalize,jit-region-to-jit-call,mark-func-memory-effects,canonicalize,affine-parallel-reductions,lower-affine,convert-parallel-to-gpu1{block-size=256},symbol-dce,gpu-kernel-outlining,canonicalize,symbol-dce,convert-parallel-to-gpu2,lower-aligned-affine-accesses,lower-affine,parallel-serialization,symbol-dce,canonicalize,symbol-dce,arith-raise,gpu.module(demote-gpu-index-bitwidth)"
+        "jit-region-to-jit-call,mark-func-memory-effects,canonicalize,affine-cfg,affine-parallel-reductions,lower-affine-atomic-rmw,canonicalize,lower-affine,convert-parallel-to-gpu1{block-size=256},symbol-dce,gpu-kernel-outlining,canonicalize,symbol-dce,convert-parallel-to-gpu2,lower-aligned-affine-accesses,lower-affine,parallel-serialization,symbol-dce,canonicalize,symbol-dce,arith-raise,gpu.module(demote-gpu-index-bitwidth)"
     else
-        "lower-affine-atomic-rmw,canonicalize,jit-region-to-jit-call,symbol-dce,canonicalize,arith-raise"
+        "jit-region-to-jit-call,symbol-dce,canonicalize,affine-cfg,affine-parallel-reductions,lower-affine-atomic-rmw,canonicalize,lower-affine,parallel-serialization{nested-only=true},canonicalize,arith-raise"
     end
 
     legalize_chlo_to_stablehlo =
@@ -1172,7 +1173,7 @@ Base.@nospecializeinfer function compile_mlir!(
     end
 
     if result_shardings !== missing
-        result_shardings_after_masking = eltype(result_shardings)[]
+        result_shardings_after_masking = Vector{eltype(result_shardings)}(undef, 0)
         for (i, present) in enumerate(results_mask)
             if present
                 push!(result_shardings_after_masking, result_shardings[i])
@@ -1401,8 +1402,13 @@ Reactant.@annotate "compile $(string(f))" function compile_xla(
             mod, f; mlir_fn_res.num_partitions, mlir_fn_res.num_replicas
         )
 
-        # Drop some of our attributes
-        run_pass_pipeline!(mod, "drop-unsupported-attributes", "drop_enzymexla_attributes")
+        # Lower julia callbacks to the backend, and drop some of our attributes
+        run_pass_pipeline!(
+            mod,
+            Reactant.Ops.lower_julia_callback_pass(XLA.platform_name(client)) *
+            ",drop-unsupported-attributes",
+            "drop_enzymexla_attributes",
+        )
 
         # compile MLIR module to XLA executable
         global_device_ids = collect(Int64, mlir_fn_res.global_device_ids)
@@ -1599,8 +1605,8 @@ function compile(ctx, f, args; kwargs...)
     end
 
     if DEBUG_PRINT_CODEGEN[] && Reactant.Distributed.local_rank() == 0
-        display(body)
-        display(mlir_fn_res.donated_args_mask)
+        Base.invokelatest(display, body)
+        Base.invokelatest(display, mlir_fn_res.donated_args_mask)
     end
 
     fname = if body in keys(__thunk_rev_body_cache)

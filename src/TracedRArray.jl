@@ -357,7 +357,20 @@ function Base.similar(
     return (@opcall fill(zero(T), dims))::TracedRArray{T,N}
 end
 
+# `T(x)` has no method for a traced number, since it would have to return a `T`. Conversions
+# such as `T.(x)`, also inside a larger broadcast, use `TypeCast` instead.
+typecast(x) = x
+function typecast(bc::Broadcasted{Style}) where {Style}
+    f = if bc.f isa Type && bc.f <: Reactant.ReactantPrimitive
+        TracedUtils.TypeCast{bc.f}()
+    else
+        bc.f
+    end
+    return Broadcasted{Style}(f, map(typecast, bc.args), bc.axes)
+end
+
 function Base.copy(bc::Broadcasted{<:AbstractReactantArrayStyle{0}})
+    bc = typecast(bc)
     ElType = Broadcast.combine_eltypes(bc.f, bc.args)
     dest = copyto!(similar(bc, ElType), bc)
     return dest[CartesianIndex()]  # 0D broadcast needs to unwrap results
@@ -371,11 +384,8 @@ first_scalar(x::Broadcast.Extruded) = first_scalar(x.x)
 # we need to override the outer copy method to make sure we never fall back to scalar
 # iteration (see, e.g., CUDA.jl#145)
 function _copy(bc)
-    fn = if bc.f isa Type && bc.f <: Reactant.ReactantPrimitive
-        TracedUtils.TypeCast{bc.f}()
-    else
-        bc.f
-    end
+    bc = typecast(bc)
+    fn = bc.f
     ElType = Broadcast.combine_eltypes(fn, bc.args)
     # Special case a union{} return so we can see the better error message
     if ElType === Union{} || ElType == Any || ElType == TracedRNumber

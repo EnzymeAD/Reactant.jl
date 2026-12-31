@@ -10,7 +10,31 @@ export @annotate,
     MissingTracedValue,
     promote_to_traced,
     Periodic,
-    Binomial
+    Binomial,
+    RNumber,
+    RealOrRReal
+
+"""
+    RNumber{T<:Number} <: Number
+
+Abstract supertype for Reactant scalar number types (such as `Reactant.TracedRNumber{T}`
+and `Reactant.AbstractConcreteNumber{T}`) wrapping an underlying scalar element type `T`.
+"""
+abstract type RNumber{T<:Number} <: Number end
+
+Base.elsize(::Type{RNumber{T}}) where {T} = sizeof(T)
+
+"""
+    RealOrRReal = Union{Real,RNumber{<:Real}}
+
+Union of standard Julia `Real` numbers and Reactant scalar numbers wrapping a `Real`
+element type (e.g. `TracedRNumber{Float64}`, `ConcreteRNumber{Float32}`), excluding
+complex numbers such as `ComplexF64` and `RNumber{ComplexF64}`.
+
+Useful for lightweight package extensions or generic signatures that accept both `Real`
+values and real-valued Reactant scalars without depending on the full `Reactant` package.
+"""
+const RealOrRReal = Union{Real,RNumber{<:Real}}
 
 """
     Periodic(n::Int)

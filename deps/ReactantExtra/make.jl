@@ -112,6 +112,7 @@ let options = deepcopy(options)
     #include <stdbool.h>
     #endif
 
+    #include "mlir-c/Diagnostics.h"
     #include "mlir-c/IR.h"
     #include "mlir-c/Pass.h"
     #include "mlir-c/Support.h"

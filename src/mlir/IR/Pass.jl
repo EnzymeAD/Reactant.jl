@@ -249,9 +249,8 @@ pass_pipeline(op_pass::OpPassManager) = sprint(print_pass_pipeline, op_pass)
 Prints the pass pipeline to the IO.
 """
 function print_pass_pipeline(io::IO, op_pass::OpPassManager)
-    c_print_callback = @cfunction(print_callback, Cvoid, (API.MlirStringRef, Any))
-    ref = Ref(io)
-    API.mlirPrintPassPipeline(op_pass, c_print_callback, ref)
+    cb, data = c_print_callback(io)
+    API.mlirPrintPassPipeline(op_pass, cb, data)
     return io
 end
 
@@ -287,10 +286,8 @@ Parse a textual MLIR pass pipeline and add it to the provided `OpPassManager`.
 """
 function Base.parse(opm::OpPassManager, pipeline::String)
     io = IOBuffer()
-    c_print_callback = @cfunction(print_callback, Cvoid, (API.MlirStringRef, Any))
-    result = LogicalResult(
-        API.mlirParsePassPipeline(opm, pipeline, c_print_callback, Ref(io))
-    )
+    cb, data = c_print_callback(io)
+    result = LogicalResult(API.mlirParsePassPipeline(opm, pipeline, cb, data))
 
     if isfailure(result)
         throw(AddPipelineException(String(take!(io))))
@@ -306,9 +303,9 @@ Parse a sequence of textual MLIR pass pipeline elements and add them to the prov
 function add_pipeline!(op_pass::OpPassManager, pipeline)
     @static if isdefined(API, :mlirOpPassManagerAddPipeline)
         io = IOBuffer()
-        c_print_callback = @cfunction(print_callback, Cvoid, (API.MlirStringRef, Any))
+        cb, data = c_print_callback(io)
         result = LogicalResult(
-            API.mlirOpPassManagerAddPipeline(op_pass, pipeline, c_print_callback, Ref(io))
+            API.mlirOpPassManagerAddPipeline(op_pass, pipeline, cb, data)
         )
         if isfailure(result)
             exc = AddPipelineException(String(take!(io)))
@@ -387,7 +384,7 @@ function create_external_pass!(
     )
     pass_handle = manager.passes[passid] = ExternalPassHandle(nothing, pass)
     userdata = Base.pointer_from_objref(pass_handle)
-    mlir_pass = API.mlirCreateExternalPass(
+    mlir_pass = API.reactant_mlir_create_external_pass(
         passid,
         name,
         argument,

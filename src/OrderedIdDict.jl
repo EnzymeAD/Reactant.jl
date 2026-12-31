@@ -3,6 +3,10 @@ using OrderedCollections: OrderedCollections
 struct OrderedIdDict{K,V} <: AbstractDict{K,V}
     kv::OrderedCollections.OrderedDict{UInt,Pair{K,V}}
 
+    function OrderedIdDict{K,V}() where {K,V}
+        return new{K,V}(OrderedCollections.OrderedDict{UInt,Pair{K,V}}())
+    end
+
     function OrderedIdDict{K,V}(pairs) where {K,V}
         return new(
             OrderedCollections.OrderedDict{UInt,Pair{K,V}}(
@@ -13,7 +17,6 @@ struct OrderedIdDict{K,V} <: AbstractDict{K,V}
 end
 
 OrderedIdDict() = OrderedIdDict{Any,Any}()
-OrderedIdDict{K,V}() where {K,V} = OrderedIdDict{K,V}(Pair{K,V}[])
 
 Base.show(io::IO, d::OrderedIdDict) = show(io, d.kv)
 

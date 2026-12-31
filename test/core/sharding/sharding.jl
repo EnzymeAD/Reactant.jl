@@ -95,6 +95,69 @@ end
     end
 end
 
+@testset "similar of a sharded array with other dimensions" begin
+    if length(addressable_devices) ≥ 2
+        mesh = Sharding.Mesh(reshape(Reactant.devices()[1:2], 2), (:x,))
+        x = Reactant.to_rarray(ones(4); sharding=Sharding.NamedSharding(mesh, (:x,)))
+
+        y = similar(x, Float64, (40,))
+        @test y.sharding.device_to_array_slices == [(1:20,), (21:40,)]
+        copyto!(y, collect(1.0:40.0))
+        @test Array(y) == 1:40
+
+        y_small = similar(y, Float32, (2,))
+        @test eltype(y_small) == Float32
+        @test y_small.sharding.device_to_array_slices == [(1:1,), (2:2,)]
+        copyto!(y_small, Float32[1, 2])
+        @test Array(y_small) == Float32[1, 2]
+
+        y_same = similar(x, Float32)
+        @test eltype(y_same) == Float32
+        @test y_same.sharding.device_to_array_slices == x.sharding.device_to_array_slices
+        copyto!(y_same, Float32[1, 2, 3, 4])
+        @test Array(y_same) == Float32[1, 2, 3, 4]
+
+        y_one = similar(x, Float64, (1,))
+        @test y_one.sharding.device_to_array_slices == [(1:1,), (1:1,)]
+        @test y_one.sharding.sharding.partition_spec == [[nothing]]
+        copyto!(y_one, [7.0])
+        @test Array(y_one) == [7.0]
+
+        y_nd = similar(x, Float64, (5,))
+        if y_nd isa ConcretePJRTArray
+            @test y_nd.sharding.device_to_array_slices == [(1:5,), (1:5,)]
+            @test y_nd.sharding.sharding.partition_spec == [[nothing]]
+        end
+        copyto!(y_nd, collect(1.0:5.0))
+        @test Array(y_nd) == 1:5
+
+        y_2d = similar(x, Float64, (4, 3))
+        @test size(y_2d) == (4, 3)
+        @test y_2d.sharding.device_to_array_slices == [(1:4, 1:3), (1:4, 1:3)]
+        data_2d = reshape(collect(1.0:12.0), 4, 3)
+        copyto!(y_2d, data_2d)
+        @test Array(y_2d) == data_2d
+
+        y_1d = similar(view(y_2d, :, 1))
+        @test size(y_1d) == (4,)
+        @test y_1d.sharding.device_to_array_slices == [(1:4,), (1:4,)]
+        copyto!(y_1d, collect(1.0:4.0))
+        @test Array(y_1d) == 1:4
+
+        dev = Reactant.devices()[2]
+        u = Reactant.to_rarray(ones(4); device=dev)
+        v = similar(u, Float64, (40,))
+        @test v.sharding isa Sharding.NoShardInfo
+        if v isa ConcretePJRTArray
+            @test Reactant.XLA.device(v) == dev
+        end
+        copyto!(v, collect(1.0:40.0))
+        @test Array(v) == 1:40
+    else
+        @warn "Not enough addressable devices to run sharding tests"
+    end
+end
+
 @testset "Sharding Across 2 Devices" begin
     if length(addressable_devices) ≥ 2
         mesh = Sharding.Mesh([0 1;], ("x", "y"))
@@ -748,6 +811,66 @@ end
         @test @filecheck begin
             @check "SingleDeviceSharding"
             string(Reactant.XLA.sharding(z_ra.data.buffer))
+        end
+    else
+        @warn "Not enough addressable devices to run sharding tests"
+    end
+end
+
+function add_and_double!(fields)
+    u, v = fields
+    u.data .+= v.data
+    v.data .*= 2
+    return nothing
+end
+
+double_and_pass(x, y) = (2 .* x, y)
+
+function assign_and_increment!(a, b, c)
+    a .= b
+    c .+= 1
+    return nothing
+end
+
+@testset "Unmodified Resharded Inputs (#2234)" begin
+    if length(addressable_devices) ≥ 4
+        mesh = Sharding.Mesh(reshape(Reactant.devices()[1:4], 2, 2), (:x, :y))
+        sharding = Sharding.DimsSharding(mesh, (1, 2), (:x, :y))
+        x = Reactant.TestUtils.construct_test_array(Float32, 8, 8)
+        y = x .+ 1
+
+        @testset "reachable through two arguments" begin
+            metric = Reactant.to_rarray(y)
+            u = (; data=Reactant.to_rarray(x; sharding), metric)
+            v = (; data=Reactant.to_rarray(y; sharding), metric)
+            @jit add_and_double!((u, v))
+            @test Array(u.data) ≈ x .+ y
+            @test Array(v.data) ≈ 2 .* y
+            @test Array(metric) ≈ y
+        end
+
+        @testset "returned" begin
+            y_ra = Reactant.to_rarray(y)
+            doubled, passed = @jit double_and_pass(Reactant.to_rarray(x; sharding), y_ra)
+            @test Array(doubled) ≈ 2 .* x
+            @test Array(passed) ≈ y
+            @test !Sharding.is_sharded(passed)
+        end
+
+        @testset "assigned to another argument" begin
+            a_ra = Reactant.to_rarray(x)
+            b_ra = Reactant.to_rarray(y)
+            c_ra = Reactant.to_rarray(x; sharding)
+            @jit assign_and_increment!(a_ra, b_ra, c_ra)
+            @test Array(a_ra) ≈ y
+            @test Array(b_ra) ≈ y
+            @test Array(c_ra) ≈ x .+ 1
+
+            # Assigning between a sharded and an unsharded argument needs a reshard of the
+            # value, which is not implemented
+            d_ra = Reactant.to_rarray(y; sharding)
+            @test_throws "TODO(#2234)" @jit assign_and_increment!(d_ra, b_ra, c_ra)
+            @test_throws "TODO(#2234)" @jit assign_and_increment!(a_ra, d_ra, c_ra)
         end
     else
         @warn "Not enough addressable devices to run sharding tests"

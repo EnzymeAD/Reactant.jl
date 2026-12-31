@@ -519,7 +519,10 @@ function (sharding::NamedSharding)(
             sharding, size(x); client, return_updated_sharding=Val(false)
         )
         ifrt_sharding = XLA.IFRT.Sharding(
-            vec(Reactant.XLA.get_device.((client,), sharding.mesh.device_ids)),
+            XLA.IFRT.Device[
+                Reactant.XLA.get_device(client, id) for
+                id in sharding.mesh.device_ids::Vector{Int64}
+            ],
             convert(HloSharding, sharding).hlo_sharding,
         )
         data = XLA.IFRT.AsyncArray(client, x, ifrt_sharding)
@@ -539,7 +542,10 @@ function (sharding::NamedSharding)(
     if all(iszero, remainders) # fast path
         device_to_array_slices = sharding_to_array_slices(sharding, size(x); client)
         ifrt_sharding = XLA.IFRT.Sharding(
-            vec(Reactant.XLA.get_device.((client,), sharding.mesh.device_ids)),
+            XLA.IFRT.Device[
+                Reactant.XLA.get_device(client, id) for
+                id in sharding.mesh.device_ids::Vector{Int64}
+            ],
             convert(HloSharding, sharding).hlo_sharding,
         )
         return (
@@ -553,7 +559,10 @@ function (sharding::NamedSharding)(
     device_to_array_slices = sharding_to_array_slices(sharding, size(x) .+ padding; client)
 
     ifrt_sharding = XLA.IFRT.Sharding(
-        vec(Reactant.XLA.get_device.((client,), sharding.mesh.device_ids)),
+        XLA.IFRT.Device[
+            Reactant.XLA.get_device(client, id) for
+            id in sharding.mesh.device_ids::Vector{Int64}
+        ],
         convert(HloSharding, sharding).hlo_sharding,
     )
     return (
@@ -1030,7 +1039,10 @@ function HloSharding(sharding::NamedSharding, client::XLA.IFRT.Client, _, x)
     )
 
     ifrt_sharding = XLA.IFRT.Sharding(
-        vec(Reactant.XLA.get_device.((client,), hlo_sharding.mesh.device_ids)),
+        XLA.IFRT.Device[
+            Reactant.XLA.get_device(client, id) for
+            id in hlo_sharding.mesh.device_ids::Vector{Int64}
+        ],
         hlo_sharding.hlo_sharding,
     )
     data = XLA.IFRT.AsyncArray(client, x, ifrt_sharding)
@@ -1084,7 +1096,10 @@ function (sharding::HloSharding)(
     )
 
     ifrt_sharding = XLA.IFRT.Sharding(
-        vec(Reactant.XLA.get_device.((client,), sharding.mesh.device_ids)),
+        XLA.IFRT.Device[
+            Reactant.XLA.get_device(client, id) for
+            id in sharding.mesh.device_ids::Vector{Int64}
+        ],
         sharding.hlo_sharding,
     )
     data = XLA.IFRT.AsyncArray(client, x, ifrt_sharding)

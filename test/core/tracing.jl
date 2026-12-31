@@ -735,3 +735,120 @@ end
         ) == AbstractVector
     end
 end
+
+@testset "ReshapedArray and SubArray tracing with track_numbers (#4108)" begin
+    nos = Reactant.Sharding.NoSharding()
+    MI1 = Tuple{Base.MultiplicativeInverses.SignedMultiplicativeInverse{Int}}
+
+    @testset "runtime=$rt" for rt in (Val(:PJRT), Val(:IFRT))
+        C = rt isa Val{:PJRT} ? Reactant.ConcretePJRTArray : Reactant.ConcreteIFRTArray
+        P = rt isa Val{:PJRT} ? 1 : Nothing
+
+        R_traced = Base.ReshapedArray{
+            TracedRNumber{Float32},1,TracedRArray{Float32,2},Tuple{}
+        }
+        R_traced_mi = Base.ReshapedArray{
+            TracedRNumber{Float32},1,TracedRArray{Float32,2},MI1
+        }
+        R_conc = Base.ReshapedArray{Float32,1,C{Float32,2,P},Tuple{}}
+        R_conc_mi = Base.ReshapedArray{Float32,1,C{Float32,2,P},MI1}
+
+        @test traced_type(R_traced, Val(Reactant.NoStopTracedTrack), Number, nos, rt) ==
+            R_traced
+        @test traced_type(R_traced_mi, Val(Reactant.NoStopTracedTrack), Number, nos, rt) ==
+            R_traced_mi
+        @test traced_type(R_traced, Val(Reactant.TracedToConcrete), Union{}, nos, rt) ==
+            R_conc
+        @test traced_type(R_traced_mi, Val(Reactant.TracedToConcrete), Union{}, nos, rt) ==
+            R_conc_mi
+        @test traced_type(R_conc, Val(ConcreteToTraced), Union{}, nos, rt) == R_traced
+        @test traced_type(R_conc_mi, Val(ConcreteToTraced), Union{}, nos, rt) == R_traced_mi
+        @test traced_type(
+            Base.ReshapedArray{Float32,1,Matrix{Float32},MI1},
+            Val(ArrayToConcrete),
+            Number,
+            nos,
+            rt,
+        ) == R_conc_mi
+
+        @test traced_type(
+            Base.ReshapedArray, Val(Reactant.NoStopTracedTrack), Number, nos, rt
+        ) == Base.ReshapedArray
+        @test traced_type(
+            Base.ReshapedArray{TracedRNumber{Float32},1,TracedRArray{Float32,2}},
+            Val(Reactant.TracedToConcrete),
+            Union{},
+            nos,
+            rt,
+        ) == Base.ReshapedArray{Float32,1,C{Float32,2,P}}
+        @test traced_type(
+            Base.ReshapedArray{TracedRNumber{Float32},1},
+            Val(Reactant.TracedToConcrete),
+            Union{},
+            nos,
+            rt,
+        ) == (Base.ReshapedArray{S,1} where {S})
+
+        I_slice = Tuple{Base.Slice{Base.OneTo{Int}},Int}
+        I_arr = Tuple{Vector{Int},Base.Slice{Base.OneTo{Int}}}
+        I_arr_c = Tuple{C{Int,1,P},Base.Slice{Base.OneTo{Int}}}
+        I_arr_t = Tuple{TracedRArray{Int,1},Base.Slice{Base.OneTo{Int}}}
+
+        S_traced = SubArray{TracedRNumber{Float32},1,TracedRArray{Float32,2},I_slice,true}
+        S_conc = SubArray{Float32,1,C{Float32,2,P},I_slice,true}
+
+        @test traced_type(S_traced, Val(Reactant.NoStopTracedTrack), Number, nos, rt) ==
+            S_traced
+        @test traced_type(S_traced, Val(Reactant.TracedToConcrete), Union{}, nos, rt) ==
+            S_conc
+        @test traced_type(S_conc, Val(ConcreteToTraced), Union{}, nos, rt) == S_traced
+        @test traced_type(
+            SubArray{Float32,2,Matrix{Float32},I_arr,false},
+            Val(ArrayToConcrete),
+            Number,
+            nos,
+            rt,
+        ) == SubArray{Float32,2,C{Float32,2,P},I_arr_c,false}
+        @test traced_type(
+            SubArray{Float32,2,C{Float32,2,P},I_arr_c,false},
+            Val(ConcreteToTraced),
+            Union{},
+            nos,
+            rt,
+        ) == SubArray{TracedRNumber{Float32},2,TracedRArray{Float32,2},I_arr_t,false}
+
+        @test traced_type(SubArray, Val(Reactant.NoStopTracedTrack), Number, nos, rt) ==
+            SubArray
+        @test traced_type(
+            SubArray{TracedRNumber{Float32},1},
+            Val(Reactant.TracedToConcrete),
+            Union{},
+            nos,
+            rt,
+        ) == (SubArray{S,1} where {S})
+    end
+
+    x = Float32[1 2 3; 4 5 6]
+    rx = Reactant.to_rarray(x)
+
+    r1 = Reactant.to_rarray(reshape(rx, 6); track_numbers=true)
+    @test r1 isa Base.ReshapedArray{Float32,1}
+    @test Array(r1) == vec(x)
+
+    r2 = Reactant.to_rarray(reshape(view(x, 1:2, 1:2), 4); track_numbers=true)
+    @test r2 isa Base.ReshapedArray{Float32,1}
+    @test Array(r2) == vec(x[1:2, 1:2])
+
+    v1 = Reactant.to_rarray(view(x, :, 1); track_numbers=true)
+    @test v1 isa SubArray{Float32,1}
+    @test Array(v1) == x[:, 1]
+
+    v2 = Reactant.to_rarray(view(x, 1:2, 1); track_numbers=true)
+    @test v2 isa SubArray{Float32,1}
+    @test Array(v2) == x[1:2, 1]
+
+    v3 = Reactant.to_rarray(view(x, [2, 1], :); track_numbers=true)
+    @test v3 isa SubArray{Float32,2}
+    @test parent(v3) isa Reactant.ConcreteRArray{Float32,2}
+    @test v3.indices[1] isa Reactant.ConcreteRArray{Int,1}
+end

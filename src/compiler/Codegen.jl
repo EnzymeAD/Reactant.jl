@@ -105,7 +105,8 @@ end
 end
 
 @inline function traced_setfield!(@nospecialize(obj::Dict), field, val, _path)
-    return Base.setindex!(obj, field, val)
+    # `field` is the dictionary key (as in `traced_getfield(::Dict, field)`)
+    return Base.setindex!(obj, val, field)
 end
 
 # fallback
@@ -811,6 +812,40 @@ function assert_mismatched_sharding(
     ) "Sharding provided by the user ($(string(hlo_sharding_from_input))) does not match the sharding computed by XLA ($(string(hlo_sharding_from_executable))). This generally means that Reactant.jl made an error in generating the executable. Please open an issue with the error message and an MWE."
 end
 
+# The variables of a list of generated statements that hold the objects along the argument
+# paths it follows, so that paths sharing a prefix traverse it only once. Otherwise every
+# buffer has its own `traced_getfield` chain from `args`, each of which copies the large
+# immutable objects on its way (a struct stored inline in a mutable one, a long tuple): a
+# thunk compiled without optimization keeps all of those copies on its stack.
+struct PathVars
+    prefix::Symbol
+    # (variable of the parent object, path entry) => variable of the object
+    vars::Dict{Tuple{Symbol,Any},Symbol}
+end
+
+PathVars(prefix::Symbol) = PathVars(prefix, Dict{Tuple{Symbol,Any},Symbol}())
+
+# Returns the variable holding the object at `path` (`args[path[2]]`, then the fields
+# `path[3:end]`), after pushing to `code` the definitions of the variables along the path
+# that `paths` does not have yet.
+function codegen_path!(code::Vector{Expr}, paths::PathVars, path::Tuple)
+    var = :args
+    for i in 2:length(path)
+        key = (var, path[i])
+        if !haskey(paths.vars, key)
+            obj = if i == 2
+                :(getindex(args, $(path[i])))
+            else
+                :(traced_getfield($var, $(Meta.quot(path[i]))))
+            end
+            paths.vars[key] = Symbol(paths.prefix, length(paths.vars) + 1)
+            push!(code, :($(paths.vars[key]) = $obj))
+        end
+        var = paths.vars[key]
+    end
+    return var
+end
+
 """
     codegen_flatten!
 
@@ -855,6 +890,7 @@ function codegen_flatten!(
 
     xla_parameter_sharding_sym = missing
 
+    flatten_paths = PathVars(:flatten_path_)
     for (i, arg) in enumerate(linear_args)
         paths = ((p for p in get_paths(arg) if length(p) > 0 && p[1] == :args)...,)
         path = if length(paths) == 1
@@ -863,16 +899,10 @@ function codegen_flatten!(
             error(lazy"Invalid path duplication $(get_paths(arg)) into $(paths)")
         end
 
-        carg_sym = Symbol(:carg_, i)
+        carg_sym = codegen_path!(flatten_code, flatten_paths, path)
         usbuf = Symbol(:usbuf_, i)
 
-        flatcode = :(getindex(args, $(path[2])))
-        for j in 3:length(path)
-            flatcode = :(traced_getfield($flatcode, $(Meta.quot(path[j]))))
-        end
-
         if runtime isa Val{:PJRT}
-            push!(flatten_code, :($carg_sym = $flatcode))
             if is_sharded
                 carg = inv_seen_args[arg]
 
@@ -997,7 +1027,6 @@ function codegen_flatten!(
                 )),
             )
         elseif runtime isa Val{:IFRT}
-            push!(flatten_code, :($carg_sym = $flatcode))
             push!(flatten_code, :($usbuf = $carg_sym.data))
             sbuf = Symbol(:sbuf_, i)
             push!(flatten_names, sbuf)
@@ -1086,7 +1115,7 @@ function codegen_flatten!(
 
     # We reorder how the buffers are passed to the XLA call
     if is_sharded && runtime isa Val{:PJRT}
-        flatten_names = vcat(eachrow(reshape(flatten_names, ndevices, :))...)
+        flatten_names = vec(permutedims(reshape(flatten_names, ndevices, :)))
     end
 
     return flatten_names, flatten_code, resharded_inputs
@@ -1232,6 +1261,7 @@ function codegen_unflatten!(
     resprefix::Symbol = :result
     resargprefix::Symbol = :resargs
 
+    unflatten_paths = PathVars(:unflatten_path_)
     for (concrete_res_name, result, shard_info) in
         zip(concretized_res_names, linear_results, linear_result_shard_info)
         paths = (
@@ -1260,7 +1290,6 @@ function codegen_unflatten!(
                 continue
             else
                 @assert path[1] == resargprefix
-                unflatcode = :(args[$(path[2])])
 
                 need_to_unreshard = get(resharded_inputs, (:args, path[2:end]...), nothing)
                 if need_to_unreshard !== nothing
@@ -1270,17 +1299,24 @@ function codegen_unflatten!(
 
                 argidx = path[2]
                 path = path[3:end]
+                # The buffer is written through the object holding it, which is read once
+                # for all of its buffers. Only what may be the payload of a `TracedEnum` (a
+                # number, in field 1) goes through the parent of that object instead, where
+                # the enum itself is replaced.
+                at_parent = length(path) > 1 && result isa TracedRNumber && path[end] === 1
+                nfields = min(length(path), at_parent ? 2 : 1)
+                objpath = (argidx, path[1:(end - nfields)]...)
                 if length(path) > 0 && is_redundant_write!(
                     written,
                     concrete_args,
-                    (argidx, path[1:max(0, end - 2)]...),
-                    (path[max(1, end - 1):end]..., concrete_res_name),
+                    objpath,
+                    (path[(end - nfields + 1):end]..., concrete_res_name),
                 )
                     continue
                 end
-                for p in path[1:max(0, end - 2)]
-                    unflatcode = :(traced_getfield($unflatcode, $(Meta.quot(p))))
-                end
+                unflatcode = codegen_path!(
+                    unflatten_code, unflatten_paths, (resargprefix, objpath...)
+                )
 
                 concrete_res_name_final = concrete_res_name
                 if need_to_unreshard !== nothing
@@ -1302,7 +1338,7 @@ function codegen_unflatten!(
                     concrete_res_name_final = unresharded_arrays_cache[concrete_res_name]
                 end
 
-                if length(path) > 1
+                if at_parent
                     needs_cache_dict = true
                     unflatcode = quote
                         traced_setfield_buffer_at_parent!(
@@ -1354,6 +1390,9 @@ function codegen_unflatten!(
     var_idx = Ref(0)
     resultgen_code = Expr[]
 
+    # A preserved argument is returned unchanged, so its result aliases the buffer the
+    # caller passed in. That buffer is intact even if the argument was resharded on entry.
+    result_paths = PathVars(:result_path_)
     for (result, arg_idx) in preserved_args
         paths = ((p for p in get_paths(result) if length(p) > 0 && (p[1] == :result))...,)
 
@@ -1369,16 +1408,7 @@ function codegen_unflatten!(
                 continue
             end
 
-            need_to_unreshard = get(resharded_inputs, (:args, argpath[2:end]...), nothing)
-            if need_to_unreshard !== nothing
-                # TODO(@avik-pal): I need an MWE to debug this codepath
-                error("TODO(#2234): Not yet Implemented. Open an issue on Reactant.jl.")
-            end
-
-            argres = :(args[$(argpath[2])])
-            for p in argpath[3:end]
-                argres = :(traced_getfield($argres, $(Meta.quot(p))))
-            end
+            argres = codegen_path!(resultgen_code, result_paths, argpath)
 
             sym = Symbol("result", var_idx[])
             var_idx[] += 1
@@ -1432,7 +1462,6 @@ function codegen_unflatten!(
         alias_write_code,
         preserved_args,
         linear_args,
-        resharded_inputs,
         orig_buffer_available,
         runtime;
         concrete_args,
@@ -1463,12 +1492,14 @@ function codegen_unflatten_aliased_args!(
     write_code,
     preserved_args,
     linear_args,
-    resharded_inputs,
     orig_buffer_available,
     runtime;
     concrete_args=nothing,
     written=new_written_set(),
 )
+    pre_read_paths = PathVars(:pre_read_path_)
+    post_read_paths = PathVars(:post_read_path_)
+    write_paths = PathVars(:alias_write_path_)
     for (pi, (result, arg_idx)) in enumerate(preserved_args)
         paths = (
             (
@@ -1491,9 +1522,13 @@ function codegen_unflatten_aliased_args!(
         # arguments. Otherwise it is a pure mutation and the post-execution value is used.
         aliases_input = any(p -> p[1] == :args, paths)
         read_code = aliases_input ? pre_execution_read_code : post_execution_read_code
+        read_paths = aliases_input ? pre_read_paths : post_read_paths
 
         seen_dsts = Set{Any}()
         argpath_tail = Base.tail(argpath::Tuple)
+        # The argument itself already holds this value, so a write through another path to
+        # the same object is redundant.
+        is_redundant_write!(written, concrete_args, argpath_tail, (:data, pi))
         for path in paths
             path = path::Tuple
             initial_path = path
@@ -1511,17 +1546,18 @@ function codegen_unflatten_aliased_args!(
             # Another path to the same object already received this value.
             is_redundant_write!(written, concrete_args, path_tail, (:data, pi)) && continue
 
-            res = :(args[$(path[2])])
-
+            res = codegen_path!(write_code, write_paths, path)
             path = path[3:end]
-            for p in path
-                res = :(traced_getfield($res, $(Meta.quot(p))))
-            end
 
-            need_to_unreshard = get(resharded_inputs, (:args, argpath_tail...), nothing)
-            if need_to_unreshard !== nothing
-                # TODO(@avik-pal): I need an MWE to debug this codepath
-                error("TODO(#2234): Not yet Implemented. Open an issue on Reactant.jl.")
+            # The destination takes over the source's buffer(s), which is only valid if
+            # both are laid out over the devices in the same way.
+            src = resolve_path(concrete_args, argpath_tail)
+            dst = resolve_path(concrete_args, path_tail)
+            if src !== UNRESOLVED_PATH &&
+                dst !== UNRESOLVED_PATH &&
+                Sharding.is_sharded(src) != Sharding.is_sharded(dst)
+                error("TODO(#2234): Not yet Implemented. Assigning between an argument \
+                       that is sharded and one that is not. Open an issue on Reactant.jl.")
             end
 
             if isnothing(argpath_value)
@@ -1533,10 +1569,7 @@ function codegen_unflatten_aliased_args!(
                     !orig_buffer_available[arg_idx + 1]
                 orig_buffer_available[arg_idx + 1] = false
 
-                argres = :(args[$(argpath[2])])
-                for p in argpath[3:end]
-                    argres = :(traced_getfield($argres, $(Meta.quot(p))))
-                end
+                argres = codegen_path!(read_code, read_paths, argpath)
                 argpath_value = Symbol(:argpath_value_, pi)
                 argres_data = :($(argres).data)
                 if needs_copy
@@ -1571,7 +1604,7 @@ Generate Julia code to call the XLA executable.
 - `is_pure`: Whether the function being compiled is pure (i.e., has no side effects)
 """
 function codegen_xla_call(
-    flatten_names, nresults, is_sharded::Bool, ndevices::Int, is_pure::Bool
+    flatten_names::Vector{Symbol}, nresults, is_sharded::Bool, ndevices::Int, is_pure::Bool
 )
     flatten_buffer_refs = map(n -> :($n.buffer), flatten_names)
 

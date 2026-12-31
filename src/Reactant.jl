@@ -9,7 +9,9 @@ using ReactantCore:
     MissingTracedValue,
     materialize_traced_array,
     Periodic,
-    Binomial
+    Binomial,
+    RNumber,
+    RealOrRReal
 
 using LinearAlgebra: LinearAlgebra, RowMaximum, NoPivot
 using Random: Random, AbstractRNG
@@ -180,7 +182,10 @@ function aos_to_soa(x::Array{TracedRNumber{T}}) where {T}
             x[i] = promote_to(TracedRNumber{T}, 0)
         end
     end
-    return @opcall reshape(vcat(x...), size(x)...)
+    # Concatenate the elements directly: `vcat(x...)` is a call with one argument per
+    # element, which the compiler cannot handle for a long array.
+    elems = TracedRArray{T,1}[broadcast_to_size(xᵢ, (1,)) for xᵢ in vec(x)]
+    return @opcall reshape(@opcall(concatenate(elems, 1)), size(x)...)
 end
 
 function aos_to_soa(x::AbstractArray{<:ConcretePJRTNumber{T}}) where {T}
@@ -335,10 +340,13 @@ export ConcreteRArray,
     @trace,
     within_compile,
     @annotate,
-    annotate
+    annotate,
+    RealOrRReal
 
 @static if VERSION ≥ v"1.11"
-    @eval $(Expr(:public, :Periodic, :Binomial, :TracedEnum, :ConcreteEnum, :devices))
+    @eval $(Expr(
+        :public, :Periodic, :Binomial, :TracedEnum, :ConcreteEnum, :devices, :RNumber
+    ))
 end
 
 const registry = Ref{Union{Nothing,MLIR.IR.DialectRegistry}}()
@@ -379,6 +387,8 @@ function initialize_ptrs()
         "__kmpc_for_static_fini",
         "__kmpc_for_static_init_8u",
         "__kmpc_fork_call",
+        "__kmpc_reduce",
+        "__kmpc_end_reduce",
     )
         MLIR.API.EnzymeJaXMapSymbol(name, Libdl.dlsym(LLVMOpenMP_jll.libomp_handle, name))
     end
@@ -441,6 +451,7 @@ function __init__()
         end
     end
     MLIR.Highlight.register_reactant_theme()
+    freeze_compiler!()
     return nothing
 end
 

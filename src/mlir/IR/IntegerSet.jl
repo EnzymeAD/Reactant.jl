@@ -33,9 +33,8 @@ Base.unsafe_convert(::Core.Type{API.MlirIntegerSet}, set::IntegerSet) = set.ref
 
 function Base.show(io::IO, set::IntegerSet)
     print(io, "IntegerSet(#= ")
-    c_print_callback = @cfunction(print_callback, Cvoid, (API.MlirStringRef, Any))
-    ref = Ref(io)
-    API.mlirIntegerSetPrint(set, c_print_callback, ref)
+    cb, data = c_print_callback(io)
+    API.mlirIntegerSetPrint(set, cb, data)
     return print(io, " =#)")
 end
 

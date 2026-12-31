@@ -252,16 +252,25 @@ Base.@nospecializeinfer function transpose_val(
     return MLIR.IR.result(MLIR.Dialects.stablehlo.transpose(val; permutation=attr), 1)
 end
 
+@inline _dim_at(x::Tuple, i::Int)::Int = x[i]::Int
+@inline _dim_at(x::Vector{Int}, i::Int)::Int = @inbounds x[i]
+
 Base.@nospecializeinfer function unpad_val_op(
     @nospecialize(val::MLIR.IR.Value), padding, sz
 )::MLIR.IR.Operation
-    start_indices = zeros(Int64, length(padding))
-    limit_indices = collect(Int64, sz) .- padding
+    pad = padding::Tuple
+    szt = sz::Union{Tuple,Vector{Int}}
+    n = length(pad)
+    start_indices = zeros(Int64, n)
+    limit_indices = Vector{Int64}(undef, n)
+    for i in 1:n
+        @inbounds limit_indices[i] = Int64(_dim_at(szt, i)) - Int64(pad[i]::Int)
+    end
     return MLIR.Dialects.stablehlo.slice(
         val;
         start_indices=MLIR.IR.DenseArrayAttribute(start_indices),
         limit_indices=MLIR.IR.DenseArrayAttribute(limit_indices),
-        strides=MLIR.IR.DenseArrayAttribute(ones(Int64, length(padding))),
+        strides=MLIR.IR.DenseArrayAttribute(ones(Int64, n)),
     )
 end
 
@@ -550,7 +559,12 @@ Base.@nospecializeinfer function prepare_mlir_fn_args(
             sz = collect(Int, size(arg))
             if !optimize_then_pad
                 carg = inv_map[arg]
-                Reactant.has_padding(carg) && (sz .+= Reactant.get_padding(carg))
+                if Reactant.has_padding(carg)
+                    pad = Reactant.get_padding(carg)::Tuple
+                    for d in 1:length(sz)
+                        @inbounds sz[d] += pad[d]::Int
+                    end
+                end
             end
 
             typ = MLIR.IR.TensorType(sz, elT)
@@ -653,11 +667,16 @@ function process_linear_args!(linear_args, fnbody, do_transpose, optimize_then_p
         if !optimize_then_pad
             carg = inv_map[arg]
             if Reactant.has_padding(carg)
-                padding = Reactant.get_padding(carg)
-                sz = size(carg) .+ padding
+                padding = Reactant.get_padding(carg)::Tuple
+                csz = size(carg)::Tuple
+                n = length(padding)
+                sz = Vector{Int}(undef, n)
+                for d in 1:n
+                    @inbounds sz[d] = csz[d]::Int + padding[d]::Int
+                end
                 if !do_transpose
                     padding = reverse(padding)
-                    sz = reverse(sz)
+                    reverse!(sz)
                 end
                 row_maj_arg = MLIR.IR.result(unpad_val_op(row_maj_arg, padding, sz), 1)
             end
@@ -923,17 +942,20 @@ Base.@nospecializeinfer function finalize_mlir_fn(
         for (i, res) in enumerate(linear_results)
             if !optimize_then_pad && haskey(inv_map, res) && Reactant.has_padding(inv_map[res])
                 carg = inv_map[res]
-                padding = Reactant.get_padding(carg)
-                sz = size(carg) .+ padding
+                padding = Reactant.get_padding(carg)::Tuple
                 if !do_transpose
                     padding = reverse(padding)
-                    sz = reverse(sz)
+                end
+                n = length(padding)
+                high = Vector{Int}(undef, n)
+                for d in 1:n
+                    @inbounds high[d] = padding[d]::Int
                 end
 
                 res = @opcall pad(
                     res,
                     promote_to(TracedRNumber{Reactant.unwrapped_eltype(res)}, 0);
-                    high=collect(Int, padding),
+                    high,
                 )
             end
 
@@ -1121,17 +1143,32 @@ Base.@nospecializeinfer function finalize_mlir_fn(
     )
 end
 
+# A name not yet used by a symbol of `mod`: `name` itself, or `name` with a numeric suffix.
+# Thousands of functions can share a name (every traced call of a function gets its own
+# copy), so the suffix is found by doubling and bisection rather than by trying each in
+# turn: suffix `lo` is always taken (0 standing for `name` itself) and `hi` always free.
 function __lookup_unique_name_in_module(mod, name)
     name = String(name)::String
-    new_name = name
     MLIR.IR.@dispose tab = MLIR.IR.SymbolTable(MLIR.IR.Operation(mod)) begin
-        for i in 0:10000
-            new_name = i == 0 ? name : name * "_" * string(i)
-            MLIR.IR.mlirIsNull(MLIR.API.mlirSymbolTableLookup(tab, new_name)) &&
-                return new_name
+        is_free(new_name) =
+            MLIR.IR.mlirIsNull(MLIR.API.mlirSymbolTableLookup(tab, new_name))
+        suffixed(i) = name * "_" * string(i)
+
+        is_free(name) && return name
+        lo, hi = 0, 1
+        while !is_free(suffixed(hi))
+            lo, hi = hi, 2 * hi
         end
+        while hi - lo > 1
+            mid = lo + (hi - lo) ÷ 2
+            if is_free(suffixed(mid))
+                hi = mid
+            else
+                lo = mid
+            end
+        end
+        return suffixed(hi)
     end
-    return error(LazyString("Mod\n", mod, "\nCould not find unique name for ", name))
 end
 
 function __take_region(compiled_fn)
@@ -1147,6 +1184,7 @@ struct TypeCast{T<:Reactant.ReactantPrimitive} <: Function end
 function (::TypeCast{T})(x::TracedRNumber{T2}) where {T,T2}
     return promote_to(TracedRNumber{T}, x)
 end
+(::TypeCast{T})(x) where {T} = T(x)
 
 function elem_apply(::Type{T}, x::TracedRArray) where {T<:Reactant.ReactantPrimitive}
     return elem_apply(TypeCast{T}(), x)
@@ -1173,7 +1211,7 @@ function get_idx(x, prefix::Symbol)
             return path
         end
     end
-    throw(AssertionError("No path found for $x"))
+    throw(AssertionError(lazy"No path found for $x"))
 end
 
 function get_argidx(x, prefix::Symbol)

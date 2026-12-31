@@ -882,3 +882,291 @@ _issue4083_outer(x, t) = foldl((y, _) -> _issue4083_inner_add(y, x, t), 1:200; i
         end
     end
 end
+
+@testset "unique function names" begin
+    lookup = Reactant.TracedUtils.__lookup_unique_name_in_module
+    function module_with(names)
+        return parse(
+            Reactant.MLIR.IR.Module, join("func.func private @$name()\n" for name in names)
+        )
+    end
+
+    Reactant.MLIR.IR.@dispose ctx = Reactant.ReactantContext() begin
+        Reactant.MLIR.IR.@with_context ctx begin
+            @test lookup(module_with(["g"]), "f") == "f"
+            @test lookup(module_with(["f"]), "f") == "f_1"
+
+            # every traced call of a function adds a copy of it, so one name can be
+            # shared by any number of functions
+            taken = ["f"; ["f_$i" for i in 1:10_500]]
+            @test lookup(module_with(taken), "f") == "f_10501"
+
+            # the suffixes in use need not be consecutive
+            taken = ["f", "f_1", "f_2", "f_4", "f_7"]
+            @test lookup(module_with(taken), "f") ∉ taken
+        end
+    end
+end
+
+struct _LLVMCallSlotBox
+    a::Int
+    b::Float64
+end
+
+const _LLVMCALL_SLOT_REF = Ref(10.0)
+const _LLVMCALL_SLOT_BOX = _LLVMCallSlotBox(3, 2.5)
+const _LLVMCALL_SLOT_TUP = (123456, 789)
+const _LLVMCALL_SLOT_SYM = :reactant_llvmcall_slot_sym
+
+function _llvmcall_slots_test_fn(x, flag::Bool)
+    y = x .* _LLVMCALL_SLOT_REF[] .+ _LLVMCALL_SLOT_BOX.a .+ _LLVMCALL_SLOT_BOX.b
+    z = flag ? _LLVMCALL_SLOT_TUP[1] : _LLVMCALL_SLOT_TUP[2]
+    t = flag ? Int64 : _LLVMCallSlotBox
+    s = flag ? _LLVMCALL_SLOT_SYM : :other_slot_sym
+    return (y .+ z, t, s, _LLVMCALL_SLOT_REF, nothing, true, ())
+end
+
+@testset "llvmcall global slots (#4131)" begin
+    if VERSION < v"1.13.6"
+        @test !Reactant.LLVMCALL_GLOBAL_SLOTS
+    end
+
+    # Unit-test `_lower_constgv_relocations!(...; use_llvmcall_slots=true)` on every Julia
+    # version: deduplication, dead-load pruning, metadata stripping, linkage/constant flags,
+    # LLVM verification, and name-collision detection.
+    LLVM = Reactant.LLVM
+    obj1 = Ref(11)
+    obj2 = :llvmcall_slot_unit_sym
+    obj_dead = Ref(99)
+    GC.@preserve obj1 obj2 obj_dead begin
+        ptr1 = pointer_from_objref(obj1)
+        ptr2 = pointer_from_objref(obj2)
+        ptr_dead = pointer_from_objref(obj_dead)
+
+        Reactant.LLVM.@dispose ctx = LLVM.Context() begin
+            LLVM.activate(ctx)
+            try
+                jlvaluet = convert(LLVM.LLVMType, Any; allow_boxed=true)
+                constgv_md = LLVM.MDNode(LLVM.Metadata[])
+
+                Reactant.LLVM.@dispose mod = LLVM.Module("test_llvmcall_slots") begin
+                    # Internal initialized global (GPUCompiler 1 shape)
+                    g1 = LLVM.GlobalVariable(mod, jlvaluet, "constgv_1")
+                    LLVM.linkage!(g1, LLVM.API.LLVMInternalLinkage)
+                    LLVM.initializer!(
+                        g1,
+                        LLVM.const_inttoptr(
+                            LLVM.ConstantInt(reinterpret(UInt, ptr1)), jlvaluet
+                        ),
+                    )
+                    LLVM.metadata(g1)["julia.constgv"] = constgv_md
+
+                    # External declaration for the same object (GPUCompiler 2 shape)
+                    g2 = LLVM.GlobalVariable(mod, jlvaluet, "constgv_2")
+                    LLVM.metadata(g2)["julia.constgv"] = constgv_md
+
+                    # Second distinct object
+                    g3 = LLVM.GlobalVariable(mod, jlvaluet, "constgv_3")
+                    LLVM.metadata(g3)["julia.constgv"] = constgv_md
+
+                    # Dead global with only an unused load
+                    g_dead = LLVM.GlobalVariable(mod, jlvaluet, "constgv_dead")
+                    LLVM.metadata(g_dead)["julia.constgv"] = constgv_md
+
+                    ft = LLVM.FunctionType(jlvaluet, LLVM.LLVMType[LLVM.Int1Type()])
+                    entry_f = LLVM.Function(mod, "entry_f", ft)
+                    Reactant.LLVM.@dispose builder = LLVM.IRBuilder() begin
+                        bb = LLVM.BasicBlock(entry_f, "entry")
+                        Reactant._position_at_end!(builder, bb)
+                        LLVM.load!(builder, jlvaluet, g_dead)
+                        v1 = LLVM.load!(builder, jlvaluet, g1)
+                        v2 = LLVM.load!(builder, jlvaluet, g2)
+                        v3 = LLVM.load!(builder, jlvaluet, g3)
+                        cond = first(LLVM.parameters(entry_f))
+                        sel1 = LLVM.select!(builder, cond, v1, v2)
+                        sel2 = LLVM.select!(builder, cond, sel1, v3)
+                        LLVM.ret!(builder, sel2)
+                    end
+
+                    gmap = Dict{String,Ptr{Cvoid}}(
+                        "constgv_2" => ptr1, "constgv_3" => ptr2, "constgv_dead" => ptr_dead
+                    )
+                    globals, reloc_gvs = Reactant._lower_constgv_relocations!(
+                        mod, entry_f, gmap; use_llvmcall_slots=true
+                    )
+
+                    @test isempty(reloc_gvs)
+                    @test length(globals) == 2
+                    @test globals[1] === obj1
+                    @test globals[2] === obj2
+                    @test LLVM.linkage(entry_f) == LLVM.API.LLVMInternalLinkage
+
+                    gvs = collect(LLVM.globals(mod))
+                    @test length(gvs) == 2
+                    @test Set(LLVM.name.(gvs)) ==
+                        Set(["llvmcall_jl_global_0", "llvmcall_jl_global_1"])
+                    for gv in gvs
+                        @test LLVM.initializer(gv) === nothing
+                        @test LLVM.linkage(gv) == LLVM.API.LLVMExternalLinkage
+                        @test Bool(LLVM.API.LLVMIsGlobalConstant(gv))
+                        @test !haskey(LLVM.metadata(gv), "julia.constgv")
+                    end
+                    LLVM.verify(mod)
+                end
+
+                # Pre-existing `@llvmcall_jl_global_0` must fail loudly instead of
+                # silently renaming to `@llvmcall_jl_global_0.1`.
+                Reactant.LLVM.@dispose mod = LLVM.Module("test_llvmcall_slots_collision") begin
+                    existing = LLVM.GlobalVariable(mod, jlvaluet, "llvmcall_jl_global_0")
+                    g1 = LLVM.GlobalVariable(mod, jlvaluet, "constgv_1")
+                    LLVM.metadata(g1)["julia.constgv"] = constgv_md
+
+                    ft = LLVM.FunctionType(jlvaluet, LLVM.LLVMType[LLVM.Int1Type()])
+                    entry_f = LLVM.Function(mod, "entry_f", ft)
+                    Reactant.LLVM.@dispose builder = LLVM.IRBuilder() begin
+                        bb = LLVM.BasicBlock(entry_f, "entry")
+                        Reactant._position_at_end!(builder, bb)
+                        v0 = LLVM.load!(builder, jlvaluet, existing)
+                        v1 = LLVM.load!(builder, jlvaluet, g1)
+                        LLVM.ret!(
+                            builder,
+                            LLVM.select!(builder, first(LLVM.parameters(entry_f)), v0, v1),
+                        )
+                    end
+
+                    gmap = Dict{String,Ptr{Cvoid}}("constgv_1" => ptr1)
+                    @test_throws ErrorException Reactant._lower_constgv_relocations!(
+                        mod, entry_f, gmap; use_llvmcall_slots=true
+                    )
+                end
+            finally
+                LLVM.deactivate(ctx)
+            end
+        end
+    end
+
+    if Reactant.LLVMCALL_GLOBAL_SLOTS
+        x = Reactant.to_rarray([1.0, 2.0, 3.0])
+        res_t = @jit _llvmcall_slots_test_fn(x, true)
+        res_f = @jit _llvmcall_slots_test_fn(x, false)
+        @test Array(res_t[1]) ≈ [1.0, 2.0, 3.0] .* 10.0 .+ 3 .+ 2.5 .+ 123456
+        @test res_t[2] === Int64
+        @test res_t[3] === _LLVMCALL_SLOT_SYM
+        @test res_t[4][] == 10.0
+        @test res_t[5] === nothing
+        @test res_t[6] === true
+        @test res_t[7] === ()
+        @test Array(res_f[1]) ≈ [1.0, 2.0, 3.0] .* 10.0 .+ 3 .+ 2.5 .+ 789
+        @test res_f[2] === _LLVMCallSlotBox
+        @test res_f[3] === :other_slot_sym
+
+        ci = only(
+            code_typed(
+                Reactant.call_with_reactant,
+                (typeof(_llvmcall_slots_test_fn), Reactant.TracedRArray{Float64,1}, Bool);
+                optimize=false,
+            ),
+        )[1]
+        llvmcall_stmts = [
+            s for s in ci.code if
+            s isa Expr && s.head == :call && s.args[1] == GlobalRef(Base, :llvmcall)
+        ]
+        @test length(llvmcall_stmts) == 1
+        stmt = only(llvmcall_stmts)
+        mod_arg = stmt.args[2]
+        @test mod_arg isa Tuple{Vector{UInt8},String,Tuple}
+        @test stmt.args[4] == Tuple{Any,Core.LLVMPtr{Any,0},Int32}
+
+        Reactant.LLVM.@dispose ctx = LLVM.Context() begin
+            LLVM.activate(ctx)
+            try
+                Reactant.LLVM.@dispose m = parse(LLVM.Module, mod_arg[1]) begin
+                    LLVM.verify(m)
+                    slot_gvs = [
+                        g for g in LLVM.globals(m) if
+                        startswith(LLVM.name(g), "llvmcall_jl_global_")
+                    ]
+                    @test length(slot_gvs) == length(mod_arg[3])
+                    @test !any(
+                        g -> haskey(LLVM.metadata(g), "julia.constgv"), LLVM.globals(m)
+                    )
+                    @test all(g -> LLVM.initializer(g) === nothing, slot_gvs)
+                    @test all(g -> Bool(LLVM.API.LLVMIsGlobalConstant(g)), slot_gvs)
+                    @test length(LLVM.parameters(LLVM.functions(m)["entry"])) == 3
+                end
+            finally
+                LLVM.deactivate(ctx)
+            end
+        end
+
+        host_ir = sprint(
+            io -> code_llvm(
+                io,
+                Reactant.call_with_reactant,
+                (typeof(_llvmcall_slots_test_fn), Reactant.TracedRArray{Float64,1}, Bool);
+                debuginfo=:none,
+            ),
+        )
+        @test !occursin("llvmcall_jl_global_", host_ir)
+    end
+end
+
+const _TEST_EXTERNAL_PASS_RUNS = Threads.Atomic{Int}(0)
+
+struct _TestCountingPass <: Reactant.MLIR.IR.AbstractPass end
+
+function Reactant.MLIR.IR.pass_run(
+    ::Reactant.MLIR.IR.Context, ::_TestCountingPass, ::Reactant.MLIR.IR.Operation
+)
+    Threads.atomic_add!(_TEST_EXTERNAL_PASS_RUNS, 1)
+    return nothing
+end
+
+@testset "MLIR callback wrappers" begin
+    Reactant.MLIR.IR.@dispose ctx = Reactant.ReactantContext() begin
+        Reactant.MLIR.IR.@with_context ctx begin
+            Reactant.MLIR.IR.@dispose mod = parse(Reactant.MLIR.IR.Module, "module {}") begin
+                op = Reactant.MLIR.IR.Operation(mod)
+                @test occursin("module", string(op))
+                @test !isempty(Reactant.MLIR.IR.bytecode(op))
+
+                messages = String[]
+                handler = Reactant.MLIR.IR.attach_diagnostic_handler!(; context=ctx) do diag
+                    push!(messages, string(diag))
+                    return true
+                end
+                try
+                    Reactant.MLIR.IR.emit_error(
+                        Reactant.MLIR.IR.Location(; context=ctx), "callback-test-diagnostic"
+                    )
+                finally
+                    Reactant.MLIR.IR.detach_diagnostic_handler!(handler)
+                end
+                @test length(messages) == 1
+                @test occursin("callback-test-diagnostic", only(messages))
+
+                Reactant.MLIR.IR.@dispose pm = Reactant.MLIR.IR.PassManager(; context=ctx) begin
+                    opm = Reactant.MLIR.IR.OpPassManager(pm)
+                    parse(opm, "builtin.module(canonicalize)")
+                    @test occursin(
+                        "canonicalize", sprint(Reactant.MLIR.IR.print_pass_pipeline, opm)
+                    )
+                end
+
+                _TEST_EXTERNAL_PASS_RUNS[] = 0
+                Reactant.MLIR.IR.@dispose pm = Reactant.MLIR.IR.PassManager(; context=ctx) begin
+                    ext = Reactant.MLIR.IR.create_external_pass!(
+                        pm,
+                        _TestCountingPass(),
+                        "test-counting-pass",
+                        "test-counting-pass",
+                        "counts runs",
+                    )
+                    Reactant.MLIR.IR.add_owned_pass!(pm, ext)
+                    Reactant.MLIR.IR.run!(pm, mod)
+                end
+                @test _TEST_EXTERNAL_PASS_RUNS[] >= 1
+            end
+        end
+    end
+end

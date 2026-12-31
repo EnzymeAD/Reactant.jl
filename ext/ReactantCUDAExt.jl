@@ -26,7 +26,6 @@ else
 end
 
 using GPUCompiler: GPUCompiler
-using GPUArraysCore: @allowscalar
 using KernelAbstractions: KernelAbstractions
 using LLVM: LLVM
 
@@ -964,7 +963,13 @@ end
 const KERNEL_BITCODE_CACHE = Dict{Any,KernelBitcode}()
 
 # compile to LLVM bitcode
-function compile(job)
+@static if isdefined(GPUCompiler, :invoke_compiler)
+    compile(job) = GPUCompiler.invoke_compiler(_compile, job)
+else
+    compile(job) = _compile(job)
+end
+
+function _compile(job)
     # lower to PTX
     # TODO(#2240): on 1.9, this actually creates a context. cache those.
     return GPUCompiler.JuliaContext() do ctx
@@ -1250,9 +1255,13 @@ function _find_unadapted_traced(
     T <: TracedRNumber && return isempty(path) ? "<arg>" : path
     T <: TracedRArray && return isempty(path) ? "<arg>" : path
     isbitstype(T) && return nothing
-    for i in 1:fieldcount(T)
+    n = fieldcount(T)
+    n == 0 && return nothing
+    fnames = fieldnames(T)
+    for i in 1:n
         FT = fieldtype(T, i)
-        subpath = isempty(path) ? string(fieldname(T, i)) : "$path.$(fieldname(T, i))"
+        fname = fnames[i]
+        subpath = isempty(path) ? string(fname) : "$path.$fname"
         !isconcretetype(FT) && return (subpath, FT)
         FT === T && continue  # avoid infinite recursion on self-referential types
         result = _find_unadapted_traced(FT, seen, subpath)
@@ -1279,10 +1288,7 @@ function _explain_nonbitstype(@nospecialize(dt), depth=1; maxdepth=10)
     return msg
 end
 
-function _check_no_traced_in_kernel_arg(@nospecialize(T::Type))
-    bad = _find_unadapted_traced(T)
-    bad === nothing && return nothing
-
+@noinline function _throw_unadapted_traced_error(@nospecialize(T::Type), bad)
     if bad isa Tuple  # (path, non-concrete-type)
         path, FT = bad
         explanation = _explain_nonbitstype(T)
@@ -1315,6 +1321,12 @@ contain no references to other values, can be used in GPU kernels.
       field at the path above.
   """
     )
+end
+
+function _check_no_traced_in_kernel_arg(@nospecialize(T::Type))
+    bad = _find_unadapted_traced(T)
+    bad === nothing && return nothing
+    return invokelatest(_throw_unadapted_traced_error, T, bad)
 end
 
 # Emit the `ptx_kernelcc` function which takes the buffers as arguments, builds the kernel
@@ -2000,6 +2012,11 @@ const ReactantCUDAJob = GPUCompiler.CompilerJob{
 }
 GPUCompiler.can_vectorize(job::ReactantCUDAJob) = !job.config.params.raising
 
+@static if isdefined(GPUCompiler, :FrozenWorld)
+    const initialization_world = GPUCompiler.FrozenWorld()
+    GPUCompiler.compiler_world(@nospecialize(job::ReactantCUDAJob)) = initialization_world
+end
+
 # GPUCompiler 2 describes the references to Julia values in the IR with relocation records,
 # which the runtime library and the IR validation take too. GPUCompiler 1 resolved them into
 # the IR right away.
@@ -2230,11 +2247,6 @@ end
 @inline function Reactant.Ops.__construct_cuda_julia_buffer(::Type{T}, shape, ptr) where {T}
     return unsafe_wrap(CUDA.CuArray, reinterpret(CUDA.CuPtr{T}, UInt(ptr)), shape)
 end
-@inline function Reactant.Ops.__construct_cuda_julia_buffer(
-    ::Type{T}, ::Tuple{}, ptr
-) where {T}
-    return @allowscalar Reactant.Ops.__construct_cuda_julia_buffer(T, (1,), ptr)[1]
-end
 
 const CUDA_SUPPORTS_BORROWED_STREAMS = hasmethod(
     Base.unsafe_wrap, Tuple{Type{CUDACore.CuStream},CUDACore.CUstream}
@@ -2257,7 +2269,9 @@ end
 # Fork the task-local CUDA.jl stream off XLA's stream for the duration of a
 # `julia_callback`, and join it back afterwards, so that neither the host nor the
 # rest of XLA's stream has to wait on a full synchronization.
-function Reactant.Ops.__with_cuda_stream_fork(f::F, xla_stream_ptr::Ptr{Cvoid}) where {F}
+function Reactant.Ops.__with_cuda_stream_fork(
+    f::F, xla_stream_ptr::Ptr{Cvoid}, args::Vararg{Any,N}
+) where {F,N}
     xla_stream = @static if CUDA_SUPPORTS_BORROWED_STREAMS
         unsafe_wrap(CUDACore.CuStream, CUDACore.CUstream(xla_stream_ptr))
     else
@@ -2268,7 +2282,7 @@ function Reactant.Ops.__with_cuda_stream_fork(f::F, xla_stream_ptr::Ptr{Cvoid}) 
 
     cuda_stream_wait(julia_stream, xla_stream, event)
     try
-        return f()
+        return f(args...)
     finally
         cuda_stream_wait(xla_stream, julia_stream, event)
         # Destroying a pending event is fine: the driver releases it once it completes.
@@ -2363,6 +2377,9 @@ function __init__()
         @static if isdefined(GPUCompiler, :method_tables)
             precompile(GPUCompiler.method_tables, (GPUCompiler.CompilerJob,))
         end
+    end
+    @static if isdefined(GPUCompiler, :FrozenWorld)
+        GPUCompiler.freeze!(initialization_world)
     end
     return nothing
 end
