@@ -103,47 +103,48 @@ end
 
     # Untraced host ArrayPartition inside `@jit` keeps host RNG behavior
     function untraced_randn(r)
-        x = ArrayPartition(zeros(4), zeros(4))
+        x = ArrayPartition(zeros(Float32, 4), zeros(Float32, 4))
         randn!(Xoshiro(123), x)
         return r .+ x.x[1]
     end
-    r4 = Reactant.to_rarray(zeros(4))
-    @test Array(@jit(untraced_randn(r4))) == untraced_randn(zeros(4))
+    r4 = Reactant.to_rarray(zeros(Float32, 4))
+    @test Array(@jit(untraced_randn(r4))) == untraced_randn(zeros(Float32, 4))
 end
 
 @testset "ArrayPartition fill!, copyto! and broadcasts with traced numbers" begin
-    a, b = randn(Xoshiro(1), 6), randn(Xoshiro(2), 3, 2, 2)
+    a, b = randn(Xoshiro(1), Float32, 6), randn(Xoshiro(2), Float32, 3, 2, 2)
     for (x, y) in zip(partitioned(a, b), partitioned(-a, 2 .* b))
         rx, ry = Reactant.to_rarray(x), Reactant.to_rarray(y)
         c = Reactant.to_rarray(true; track_numbers=Number)
-        s = Reactant.to_rarray(2.5; track_numbers=Number)
-        @test all(z -> all(==(3.0), Array(z)), parts(@jit(fill!(similar(rx), 3.0))))
+        s = Reactant.to_rarray(2.5f0; track_numbers=Number)
+        @test all(z -> all(==(3.0f0), Array(z)), parts(@jit(fill!(similar(rx), 3.0f0))))
         @test map(Array, parts(@jit(copyto!(similar(rx), ry)))) == parts(y)
         @test map(Array, parts(@jit(ifelse.(c, rx, ry)))) == parts(x)
-        @test all(map(≈, map(Array, parts(@jit(broadcast(*, s, rx)))), parts(2.5 .* x)))
+        @test all(map(≈, map(Array, parts(@jit(broadcast(*, s, rx)))), parts(2.5f0 .* x)))
     end
 end
 
 @testset "ArrayPartition fill!, copyto! and broadcasts with traced arrays" begin
-    a, b = randn(Xoshiro(1), 6), randn(Xoshiro(2), 3, 2, 2)
+    a, b = randn(Xoshiro(1), Float32, 6), randn(Xoshiro(2), Float32, 3, 2, 2)
     for (x, y) in zip(partitioned(a, b), partitioned(-a, 2 .* b))
         rx, ry = Reactant.to_rarray(x), Reactant.to_rarray(y)
-        s = Reactant.to_rarray(2.5; track_numbers=Number)
-        v = Reactant.to_rarray(collect(1.0:18.0))
-        w = copyto!(similar(x), 1.0:18.0)
-        @test all(z -> all(==(2.5), Array(z)), parts(@jit(fill!(similar(rx), s))))
+        s = Reactant.to_rarray(2.5f0; track_numbers=Number)
+        v = Reactant.to_rarray(collect(1.0f0:18.0f0))
+        w = copyto!(similar(x), 1.0f0:18.0f0)
+        @test all(z -> all(==(2.5f0), Array(z)), parts(@jit(fill!(similar(rx), s))))
         @test all(
-            z -> all(==(2.5), Array(z)), parts(@jit(((p, q) -> p .= q)(similar(rx), s)))
+            z -> all(==(2.5f0), Array(z)), parts(@jit(((p, q) -> p .= q)(similar(rx), s)))
         )
         @test map(Array, parts(@jit(((p, q) -> p .= q)(similar(rx), ry)))) == parts(y)
         @test map(Array, parts(@jit(copyto!(similar(rx), v)))) == parts(w)
         @test map(Array, parts(@jit(((p, q) -> p .= q)(similar(rx), v)))) == parts(w)
         @test Array(@jit(copyto!(similar(v), rx))) == collect(x)
-        @test @jit(broadcast(+, rx, v)) isa Reactant.ConcreteRArray{Float64,1}
+        @test @jit(broadcast(+, rx, v)) isa Reactant.ConcreteRArray{Float32,1}
         @test Array(@jit(broadcast(+, rx, v))) == collect(x) .+ (1:18)
         @test map(Array, parts(@jit((p -> p .+ x)(rx)))) == parts(2 .* x)
     end
-    x, z = NamedArrayPartition(; a, b), NamedArrayPartition(; c=randn(10), d=randn(8))
+    x, z = NamedArrayPartition(; a, b),
+    NamedArrayPartition(; c=randn(Float32, 10), d=randn(Float32, 8))
     rx, rz = Reactant.to_rarray(x), Reactant.to_rarray(z)
     @test map(Array, parts(@jit(copyto!(similar(rx), rz)))) == parts(copyto!(similar(x), z))
     @test map(Array, parts(@jit(copyto!(similar(rx), ArrayPartition(rx))))) == parts(x)
@@ -151,7 +152,7 @@ end
 end
 
 @testset "ArrayPartition indexing, comparison and maps" begin
-    a, b = randn(Xoshiro(1), 6), randn(Xoshiro(2), 3, 2, 2)
+    a, b = randn(Xoshiro(1), Float32, 6), randn(Xoshiro(2), Float32, 3, 2, 2)
     for (x, y) in zip(partitioned(a, b), partitioned(-a, 2 .* b))
         rx, ry = Reactant.to_rarray(x), Reactant.to_rarray(y)
         i = Reactant.to_rarray(8; track_numbers=Number)
@@ -171,7 +172,7 @@ end
 end
 
 @testset "Nested and mixed-eltype ArrayPartitions" begin
-    a, b = randn(Xoshiro(1), 4), randn(Xoshiro(2), 2, 3)
+    a, b = randn(Xoshiro(1), Float32, 4), randn(Xoshiro(2), Float32, 2, 3)
     flat(x::ArrayPartition) = reduce(vcat, map(flat, x.x))
     flat(x) = vec(Array(x))
     for x in (
@@ -179,14 +180,14 @@ end
         ArrayPartition(Float32[1, 2], [3, 4], [5.0]),
     )
         rx = Reactant.to_rarray(x)
-        v = Reactant.to_rarray(collect(1.0:length(x)))
+        v = Reactant.to_rarray(collect(1.0f0:length(x)))
         @test typeof(@jit(broadcast(*, rx, 2))) == typeof(rx)
         @test flat(@jit(broadcast(*, rx, 2))) == collect(2 .* x)
         @test @jit(sum(rx)) ≈ sum(x)
         @test Array(@jit(collect(rx))) == collect(x)
         @test flat(@jit(copyto!(similar(rx), v))) == 1:length(x)
         @test flat(@jit(copyto!(similar(rx), rx))) == collect(x)
-        s = Reactant.to_rarray(3.0; track_numbers=Number)
+        s = Reactant.to_rarray(3.0f0; track_numbers=Number)
         @test all(==(3), flat(@jit(fill!(similar(rx), s))))
     end
 end
@@ -196,10 +197,10 @@ struct PartitionHolder
 end
 
 @testset "Tracing partitions" begin
-    a, b = randn(Xoshiro(1), 4), randn(Xoshiro(2), 2, 3)
+    a, b = randn(Xoshiro(1), Float32, 4), randn(Xoshiro(2), Float32, 2, 3)
     h = Reactant.to_rarray(PartitionHolder(ArrayPartition(a, b)))
     @test h.x isa
-        ArrayPartition{Float64,<:Tuple{Reactant.ConcreteRArray,Reactant.ConcreteRArray}}
+        ArrayPartition{Float32,<:Tuple{Reactant.ConcreteRArray,Reactant.ConcreteRArray}}
     @test @jit((p -> sum(p.x))(h)) ≈ sum(a) + sum(b)
     @test Reactant.to_rarray(ArrayPartition[ArrayPartition(a, b)]) isa
         Vector{ArrayPartition}
@@ -222,8 +223,8 @@ end
     @test Array(rx.a) == a
     @test @jit((p -> sum(p.a))(rx)) ≈ sum(a)
     @test Array(
-        @jit((t -> t[2] .* t[1].b)(Reactant.to_rarray((x, 2.0); track_numbers=Number)))
-    ) ≈ 2 .* b
+        @jit((t -> t[2] .* t[1].b)(Reactant.to_rarray((x, 2.0f0); track_numbers=Number)))
+    ) ≈ 2.0f0 .* b
 
     function shifted(x)
         y = copy(x)
