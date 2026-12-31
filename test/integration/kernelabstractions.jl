@@ -417,3 +417,181 @@ end
         @test Array(c) ≈ expected
     end
 end
+
+@kernel function square_level_assume_kernel!(y, @Const(x), kref)
+    i, j = @index(Global, NTuple)
+    @inbounds begin
+        k = kref[1]
+        y[i, j, k] = x[i, j, k]^2
+    end
+end
+
+@kernel function square_level_checked_kernel!(y, x, kref)
+    i, j = @index(Global, NTuple)
+    k = kref[1]
+    # Bounds checked. The `if` keeps JuliaFormatter from adding a `return`,
+    # which `@kernel` rejects.
+    if true
+        y[i, j, k] = x[i, j, k]^2
+    end
+end
+
+@kernel function nd_edge_indexing_kernel!(out, @Const(src), idx32)
+    I = @index(Global, Cartesian)
+    @inbounds begin
+        k = idx32[1]
+        out[I] = src[I[1], I[2], k, 1]
+    end
+end
+
+@kernel function setindex_return_kernel!(out1, outnd, dst1, dstnd, @Const(src))
+    i, j = @index(Global, NTuple)
+    @inbounds begin
+        lin = i + (j - 1) * size(src, 1)
+        ret1 = setindex!(dst1, src[lin], lin)
+        out1[i, j] = ret1 === dst1 ? Int32(1) : Int32(0)
+        retnd = setindex!(dstnd, src[i, j], i, j)
+        outnd[i, j] = retnd === dstnd ? Int32(1) : Int32(0)
+    end
+end
+
+@kernel function linear_and_0d_indexing_kernel!(
+    out1d, out2d, out0d, @Const(src3d), @Const(src3d_singleton), @Const(src0d)
+)
+    i = @index(Global)
+    @inbounds begin
+        out1d[i] = src3d[i]
+        out2d[i] = src3d_singleton[1, i]
+        if i == 1
+            out0d[] = src0d[]
+        end
+    end
+end
+
+@testset "CuTracedArray @inbounds llvm.assume" begin
+    ReactantCUDAExt = Base.get_extension(Reactant, :ReactantCUDAExt)
+    @testset "Bool indexing rejection and concrete Const" begin
+        A_dummy = ReactantCUDAExt.CuTracedArray{Float32,2,1,(4, 3)}(
+            Core.LLVMPtr{Float32,1}(C_NULL)
+        )
+        C_dummy = Base.Experimental.Const(A_dummy)
+        @test isbitstype(typeof(C_dummy))
+        @test size(C_dummy) == (4, 3)
+        @test_throws ArgumentError A_dummy[true]
+        @test_throws ArgumentError A_dummy[true, 1]
+        @test_throws ArgumentError (A_dummy[true] = 1.0f0)
+        @test_throws ArgumentError (A_dummy[true, 1] = 1.0f0)
+        @test_throws ArgumentError C_dummy[true]
+        @test_throws ArgumentError C_dummy[true, 1]
+    end
+
+    x = Float32.(reshape(1:(6 * 4 * 3), 6, 4, 3))
+    y = zeros(Float32, 6, 4, 3)
+    kref = [2]
+
+    function launch_inbounds!(dst, src, kr)
+        square_level_assume_kernel!(get_backend(dst), (4, 4))(dst, src, kr; ndrange=(6, 4))
+        return dst
+    end
+    function launch_checked!(dst, src, kr)
+        square_level_checked_kernel!(get_backend(dst), (4, 4))(dst, src, kr; ndrange=(6, 4))
+        return dst
+    end
+
+    y_ra = Reactant.to_rarray(y)
+    x_ra = Reactant.to_rarray(x)
+    k_ra = Reactant.to_rarray(kref)
+
+    ir_inbounds_raw = repr(@code_hlo optimize = false launch_inbounds!(y_ra, x_ra, k_ra))
+    ir_inbounds = repr(
+        @code_hlo optimize = :before_raise launch_inbounds!(y_ra, x_ra, k_ra)
+    )
+    @test occursin("llvm.intr.assume", ir_inbounds_raw)
+    if Base.JLOptions().check_bounds != 1
+        @test occursin("llvm.intr.assume", ir_inbounds)
+        @test !occursin("throw_boundserror", ir_inbounds_raw)
+    end
+
+    ir_checked = repr(@code_hlo optimize = false launch_checked!(y_ra, x_ra, k_ra))
+    if Base.JLOptions().check_bounds != 2
+        @test occursin("throw_boundserror", ir_checked)
+    end
+
+    @jit raise = true launch_inbounds!(y_ra, x_ra, k_ra)
+    expected = copy(y)
+    expected[:, :, 2] .= x[:, :, 2] .^ 2
+    @test Array(y_ra) == expected
+
+    out2 = Reactant.to_rarray(zeros(Float32, 6, 4))
+    idx32 = Reactant.to_rarray(Int32[3])
+    function launch_edge!(dst, src, kr)
+        nd_edge_indexing_kernel!(get_backend(dst), (4, 4))(dst, src, kr; ndrange=(6, 4))
+        return dst
+    end
+    @jit raise = true launch_edge!(out2, x_ra, idx32)
+    @test Array(out2) == x[:, :, 3]
+
+    @testset "setindex! returns array" begin
+        src2 = Float32.(reshape(1:12, 3, 4))
+        src2_ra = Reactant.to_rarray(src2)
+        dst1_ra = Reactant.to_rarray(zeros(Float32, 3, 4))
+        dstnd_ra = Reactant.to_rarray(zeros(Float32, 3, 4))
+        out1_ra = Reactant.to_rarray(zeros(Int32, 3, 4))
+        outnd_ra = Reactant.to_rarray(zeros(Int32, 3, 4))
+        function launch_setindex!(o1, ond, d1, dnd, s)
+            setindex_return_kernel!(get_backend(s), (4, 4))(
+                o1, ond, d1, dnd, s; ndrange=size(s)
+            )
+            return nothing
+        end
+        @jit raise = true launch_setindex!(out1_ra, outnd_ra, dst1_ra, dstnd_ra, src2_ra)
+        @test Array(dst1_ra) == src2
+        @test Array(dstnd_ra) == src2
+        @test all(==(Int32(1)), Array(out1_ra))
+        @test all(==(Int32(1)), Array(outnd_ra))
+    end
+
+    @testset "1D linear, trailing-singleton, and 0D indexing" begin
+        src3d = Float32.(reshape(1:24, 2, 3, 4))
+        src3d_singleton = Float32.(reshape(1:24, 2, 12, 1))
+        src0d = fill(42.0f0)
+        src3d_ra = Reactant.to_rarray(src3d)
+        src3d_singleton_ra = Reactant.to_rarray(src3d_singleton)
+        src0d_ra = Reactant.to_rarray(src0d)
+        out1d_ra = Reactant.to_rarray(zeros(Float32, 12))
+        out2d_ra = Reactant.to_rarray(zeros(Float32, 12))
+        out0d_ra = Reactant.to_rarray(fill(0.0f0))
+        function launch_linear_0d!(o1d, o2d, o0d, s3d, s3ds, s0d)
+            linear_and_0d_indexing_kernel!(get_backend(o1d), 4)(
+                o1d, o2d, o0d, s3d, s3ds, s0d; ndrange=12
+            )
+            return nothing
+        end
+        @jit raise = true launch_linear_0d!(
+            out1d_ra, out2d_ra, out0d_ra, src3d_ra, src3d_singleton_ra, src0d_ra
+        )
+        @test Array(out1d_ra) == vec(src3d)[1:12]
+        @test Array(out2d_ra) == vec(src3d_singleton[1, :, 1])
+        @test Array(out0d_ra)[] == 42.0f0
+    end
+
+    @testset "for-loop kernel raises with llvm.intr.assume" begin
+        c_init = ones(Float32, 3, 2, 8)
+        a_sweep = fill(Float32(0.5), 3, 2, 8)
+        expected_sweep = copy(c_init)
+        for k in 2:size(expected_sweep, 3)
+            @. expected_sweep[:, :, k] =
+                a_sweep[:, :, k] * expected_sweep[:, :, k - 1] + a_sweep[:, :, k]
+        end
+        c_ra = Reactant.to_rarray(c_init)
+        a_ra = Reactant.to_rarray(a_sweep)
+        ir_sweep_raw = repr(@code_hlo optimize = false sweep!(c_ra, a_ra))
+        @test occursin("llvm.intr.assume", ir_sweep_raw)
+        if Base.JLOptions().check_bounds != 1
+            ir_sweep = repr(@code_hlo optimize = :before_raise sweep!(c_ra, a_ra))
+            @test occursin("llvm.intr.assume", ir_sweep)
+        end
+        @jit raise = true sweep!(c_ra, a_ra)
+        @test Array(c_ra) ≈ expected_sweep
+    end
+end
