@@ -2220,18 +2220,24 @@ reflections. Mathematically, it decomposes A into the product of an
 orthogonal (unitary if complex) matrix Q and an upper triangular matrix R,
 such that A = QR.
 
-If A has size m x n and m > n, Q is an m x n isometric matrix. If m < n, R
-will be a m x n trapezoidal matrix.
+If A has shape [..., m, n] and k = min(m, n):
+- When `full = false` (default, thin/reduced QR), Q has shape [..., m, k]
+  and R has shape [..., k, n].
+- When `full = true` (full/complete QR), Q has shape [..., m, m] and R has
+  shape [..., m, n].
 
 This operation is modeled after the mathematical formulation of the QR
 factorization, and not after LAPACK\'s compact formats.
 """
-function linalg_qr(input::Value; Q::IR.Type, R::IR.Type, info::IR.Type, location=Location())
+function linalg_qr(
+    input::Value; Q::IR.Type, R::IR.Type, info::IR.Type, full=nothing, location=Location()
+)
     op_ty_results = IR.Type[Q, R, info]
     operands = Value[input,]
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[]
+    !isnothing(full) && push!(attributes, NamedAttribute("full", full))
 
     return create_operation(
         "enzymexla.linalg.qr",
