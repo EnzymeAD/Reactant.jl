@@ -867,6 +867,9 @@ such that A = QR.
 
 This operation is modeled after LAPACK\'s *GEQRF routines, which returns the
 result in the QR packed format.
+
+`input` has shape [..., m, n] and `info` has shape [...], with the status of
+each matrix. It is zero on backends that do not report it.
 """
 function lapack_geqrf(
     input::Value; output::IR.Type, tau::IR.Type, info::IR.Type, location=Location()
@@ -898,6 +901,9 @@ orthogonal matrix Q and an upper triangular matrix R, such that A = QR.
 
 This operation is modeled after LAPACK\'s *GEQRT routines, which returns the
 result in the QR CompactWY format.
+
+`input` has shape [..., m, n] and `info` has shape [...], with the status of
+each matrix.
 """
 function lapack_geqrt(
     input::Value;
@@ -926,6 +932,12 @@ function lapack_geqrt(
     )
 end
 
+"""
+`lapack_gesdd`
+
+`input` has shape [..., m, n] and `info` has shape [...], with the status of
+each matrix.
+"""
 function lapack_gesdd(
     input::Value;
     U::IR.Type,
@@ -956,6 +968,12 @@ function lapack_gesdd(
     )
 end
 
+"""
+`lapack_gesvd`
+
+`input` has shape [..., m, n] and `info` has shape [...], with the status of
+each matrix.
+"""
 function lapack_gesvd(
     input::Value;
     U::IR.Type,
@@ -986,6 +1004,12 @@ function lapack_gesvd(
     )
 end
 
+"""
+`lapack_gesvj`
+
+`input` has shape [..., m, n] and `info` has shape [...], with the status of
+each matrix.
+"""
 function lapack_gesvj(
     input::Value;
     U::IR.Type,
@@ -1065,6 +1089,12 @@ function get_stream(; result::IR.Type, location=Location())
     )
 end
 
+"""
+`lapack_getrf`
+
+`input` has shape [..., m, n] and `info` has shape [...], with the status of
+each matrix.
+"""
 function lapack_getrf(
     input::Value;
     output::IR.Type,
@@ -2155,6 +2185,12 @@ function polygeist_yield(; location=Location())
     )
 end
 
+"""
+`lapack_potrf`
+
+`input` has shape [..., n, n] and `info` has shape [...], with the status of
+each matrix.
+"""
 function lapack_potrf(
     input::Value; output::IR.Type, info::IR.Type, uplo, location=Location()
 )
