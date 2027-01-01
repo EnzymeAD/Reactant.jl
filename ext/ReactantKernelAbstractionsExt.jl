@@ -12,7 +12,11 @@ const KA = KernelAbstractions
 # ToDo: Include XLA client, device and sharding in ReactantBackend struct, to
 # support more complex applications? If so, need to adapt implementation of
 # `KA.get_backend` and `KA.allocate` accordingly.
-struct ReactantBackend <: KA.GPU end
+@static if isdefined(KA, :KernelInterface)
+    struct ReactantBackend <: KA.Backend end
+else
+    struct ReactantBackend <: KA.GPU end
+end
 
 function Base.getproperty(x::ReactantBackend, sym::Symbol)
     if sym === :always_inline
