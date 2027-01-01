@@ -37,6 +37,15 @@ function __init__()
             (BLAS.@blasfunc(dgetrf_), :enzymexla_lapack_dgetrf_),
             (BLAS.@blasfunc(cgetrf_), :enzymexla_lapack_cgetrf_),
             (BLAS.@blasfunc(zgetrf_), :enzymexla_lapack_zgetrf_),
+            # QR
+            (BLAS.@blasfunc(sgeqrf_), :enzymexla_lapack_sgeqrf_),
+            (BLAS.@blasfunc(dgeqrf_), :enzymexla_lapack_dgeqrf_),
+            (BLAS.@blasfunc(cgeqrf_), :enzymexla_lapack_cgeqrf_),
+            (BLAS.@blasfunc(zgeqrf_), :enzymexla_lapack_zgeqrf_),
+            (BLAS.@blasfunc(sorgqr_), :enzymexla_lapack_sorgqr_),
+            (BLAS.@blasfunc(dorgqr_), :enzymexla_lapack_dorgqr_),
+            (BLAS.@blasfunc(cungqr_), :enzymexla_lapack_cungqr_),
+            (BLAS.@blasfunc(zungqr_), :enzymexla_lapack_zungqr_),
             # SVD QR Iteration
             (BLAS.@blasfunc(sgesvd_), :enzymexla_lapack_sgesvd_),
             (BLAS.@blasfunc(dgesvd_), :enzymexla_lapack_dgesvd_),

@@ -178,6 +178,38 @@ end
     end
 end
 
+@testset "QR Factorization" begin
+    @testset "Un-batched: $T $m x $n" for T in (Float32, Float64, ComplexF32, ComplexF64),
+        (m, n) in ((4, 4), (6, 4), (4, 6))
+
+        (T == ComplexF64 || T == Float64) && RunningOnTPU && continue
+
+        # `construct_test_array` is rank-deficient, for which the factors are not unique
+        A = Reactant.TestUtils.construct_test_array(T, m, n) + 10 * Matrix{T}(I, m, n)
+        Q, R = qr(A)
+        Q_ra, R_ra = @jit qr(Reactant.to_rarray(A))
+
+        @test Q_ra ≈ Matrix(Q) atol = 1e-4 rtol = 1e-2
+        @test R_ra ≈ R atol = 1e-4 rtol = 1e-2
+    end
+
+    @testset "Batched: $T" for T in (Float32, Float64, ComplexF32, ComplexF64)
+        (T == ComplexF64 || T == Float64) && RunningOnTPU && continue
+
+        A =
+            Reactant.TestUtils.construct_test_array(T, 6, 4, 3, 2) .+
+            10 * Matrix{T}(I, 6, 4)
+        Q_ra, R_ra = @jit qr(Reactant.to_rarray(A))
+        Q_ra, R_ra = Array(Q_ra), Array(R_ra)
+
+        @testset for i in CartesianIndices((3, 2))
+            Q, R = qr(A[:, :, i])
+            @test Q_ra[:, :, i] ≈ Matrix(Q) atol = 1e-4 rtol = 1e-2
+            @test R_ra[:, :, i] ≈ R atol = 1e-4 rtol = 1e-2
+        end
+    end
+end
+
 function get_svd_algorithms(backend::String, size=nothing)
     backend = lowercase(backend)
     algorithms = ["DEFAULT"]
