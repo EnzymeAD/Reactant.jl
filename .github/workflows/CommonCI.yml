@@ -50,6 +50,11 @@ on:
         required: false
         default: ""
         type: string
+      save_cache:
+        description: "Save the Julia depot cache (only on pushes to `main`, not on TPU runners)"
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   test:
@@ -95,8 +100,23 @@ jobs:
         if: ${{ ! inputs.assertions }}
         with:
           version: ${{ inputs.julia_version }}
+
+      # Julia depot cache for GitHub runners: all jobs restore, only `save_cache` jobs save, on `main` only,
+      # so PRs start from `main`'s cache. Shared across test groups and runtimes (same test environment).
+      # TODO switch to `julia-actions/cache` once julia-actions/cache#279 (`save` input) is merged
+      - uses: ranocha/julia-actions_cache@3d62a58debe28361f076037b83beba530a515ff1
+        if: ${{ !contains(inputs.os, 'linux') }}
+        with:
+          cache-name: julia-cache;workflow=${{ inputs.julia_version }}-${{ inputs.os }}-assertions=${{ inputs.assertions }}-downgrade=${{ inputs.downgrade_testing }}-localjll=${{ inputs.localjll || inputs.enzymejax_commit != '' }}
+          key-prefix: reactantjl_v3/
+          cache-scratchspaces: false
+          cache-objcache: false
+          save: ${{ inputs.save_cache && github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.localjll && inputs.enzymejax_commit == '' }}
+
+      # TPU runners keep using `julia-actions/cache` with the GCS bucket
       - uses: julia-actions/cache@v3.5.0
         id: julia-cache
+        if: ${{ contains(inputs.os, 'linux') }}
         with:
           cache-name: julia-cache;workflow=${{ inputs.julia_version }}-${{ inputs.os }}-${{ inputs.runtime }}-assertions=${{ inputs.assertions }}-${{ github.event_name }}-${{ inputs.test_args }}-${{ inputs.downgrade_testing }}-${{ inputs.localjll || inputs.enzymejax_commit != '' }}-${{ inputs.enzymejax_commit }}${{ inputs.backend_group != 'auto' && format('-backend={0}', inputs.backend_group) || '' }}
           gcp-bucket: ${{ contains(inputs.os, 'linux') && 'enzyme-ci-transient' || '' }}

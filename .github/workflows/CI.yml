@@ -44,6 +44,8 @@ jobs:
       os: ${{ matrix.os }}
       runtime: ${{ matrix.runtime }}
       test_args: ${{ matrix.test_group == 'core' && 'core plugins' || matrix.test_group }}
+      # One job per cache key saves the Julia depot cache (on pushes to `main` only)
+      save_cache: ${{ matrix.test_group == 'core' && matrix.runtime == 'pjrt' }}
 
   test_version_sweep:
     name: test
@@ -60,6 +62,8 @@ jobs:
       os: ${{ matrix.os }}
       runtime: ${{ matrix.runtime }}
       test_args: ${{ matrix.test_group == 'core' && 'core plugins' || matrix.test_group }}
+      # One job per cache key saves the Julia depot cache (on pushes to `main` only)
+      save_cache: ${{ matrix.test_group == 'core' && matrix.runtime == 'pjrt' }}
 
   test_winversion_sweep:
     name: test
@@ -76,6 +80,8 @@ jobs:
       os: ${{ matrix.os }}
       runtime: ${{ matrix.runtime }}
       test_args: ${{ matrix.test_group == 'core' && 'core plugins' || matrix.test_group }}
+      # One job per cache key saves the Julia depot cache (on pushes to `main` only)
+      save_cache: ${{ matrix.test_group == 'core' && matrix.runtime == 'pjrt' }}
       
   # tests the PJRT plugin written in Julia (`src/accelerators/Julia.jl`), which only supports a single CPU device
   # test_julia_backend:
@@ -131,4 +137,6 @@ jobs:
       os: "ubuntu-24.04"
       runtime: ${{ matrix.runtime }}
       test_args: ${{ matrix.test_group == 'core' && 'core plugins' || matrix.test_group }}
+      # One job per cache key saves the Julia depot cache (on pushes to `main` only)
+      save_cache: ${{ matrix.test_group == 'core' && matrix.runtime == 'pjrt' }}
       downgrade_testing: true
