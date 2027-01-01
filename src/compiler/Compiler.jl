@@ -1245,15 +1245,36 @@ Base.@nospecializeinfer function compile_mlir!(
 
     if compile_options.assert_nonallocating
         if length(linear_args) - length(preserved_args_idx) != length(nresults)
-            invokelatest(
-                _throw_nonallocating_error,
-                func3,
-                fnbody,
-                linear_args,
-                linear_results,
-                in_tys,
-                preserved_args_idx,
-                nresults,
+            io = IOBuffer()
+            for i in 1:length(in_tys)
+                i > 1 && print(io, ", ")
+                print(io, MLIR.IR.argument(fnbody, i))
+            end
+            args_str = String(take!(io))
+            Base.show(IOContext(io, :debug => true), func3)
+            str = String(take!(io))
+            throw(
+                AssertionError(
+                    LazyString(
+                        "length(preserved_args_idx) = ",
+                        length(preserved_args_idx),
+                        "\n donated = length(linear_args) - length(preserved_args_idx) = ",
+                        length(linear_args) - length(preserved_args_idx),
+                        "\nlength(nresults) = ",
+                        length(nresults),
+                        "\nlinear_args = ",
+                        linear_args,
+                        "\nlinear_results = ",
+                        linear_results,
+                        "\n",
+                        args_str,
+                        "\npreserved_args = ",
+                        preserved_args_idx,
+                        "\n",
+                        str,
+                        "\n",
+                    ),
+                ),
             )
         end
     end
@@ -1286,27 +1307,6 @@ Base.@nospecializeinfer function compile_mlir!(
         mlir_fn_res.global_device_ids,
         donated_args_mask,
         Reactant.TracedUtils.is_pure(func3),
-    )
-end
-
-@noinline function _throw_nonallocating_error(
-    func3, fnbody, linear_args, linear_results, in_tys, preserved_args_idx, nresults
-)
-    str = sprint() do io
-        Base.show(IOContext(io, :debug => true), func3)
-    end
-    throw(
-        AssertionError(
-            """length(preserved_args_idx) = $(length(preserved_args_idx))
-             donated = length(linear_args) - length(preserved_args_idx) = $(length(linear_args) - length(preserved_args_idx))
-            length(nresults) = $(length(nresults))
-            linear_args = $linear_args
-            linear_results = $linear_results
-            $(join((MLIR.IR.argument(fnbody, i) for i in 1:length(in_tys)), ", "))
-            preserved_args = $(preserved_args_idx)
-            $str
-            """,
-        ),
     )
 end
 
