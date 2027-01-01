@@ -1144,7 +1144,7 @@ function call_llvm_generator(
     source,
     self,
     ::Type{typeof(call_with_reactant)},
-    @nospecialize(args::Tuple{Vararg{DataType}})
+    @nospecialize(args::Tuple{Vararg{Type}})
 )
     RT = nothing
     ensure_return_type = false
