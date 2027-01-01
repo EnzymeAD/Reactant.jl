@@ -225,7 +225,9 @@ function overloaded_mapreduce(
     # `or`, and small integers wrap.
     reduce_input = materialize_traced_array(TracedUtils.elem_apply(f, A))
     if unwrapped_eltype(reduce_input) != op_in_T
-        reduce_input = op_in_T.(reduce_input)
+        reduce_input = materialize_traced_array(
+            TracedUtils.elem_apply(op_in_T, reduce_input)
+        )
     end
 
     res_noinit = @opcall reduce(reduce_input, reduce_init, normalized_dims, op)
@@ -239,7 +241,7 @@ function overloaded_mapreduce(
     end
 
     if dims isa Colon
-        @assert size(res) == () "expected size of result to be (), got $(size(res))"
+        @assert size(res) == () lazy"expected size of result to be (), got $(size(res))"
         return TracedRNumber{unwrapped_eltype(res)}(
             (), get_mlir_data(res)
         )::TracedRNumber{res_T}

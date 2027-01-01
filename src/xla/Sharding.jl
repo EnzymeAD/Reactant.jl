@@ -201,14 +201,14 @@ function Base.convert(::Type{CondensedOpSharding}, sharding::OpSharding)
         td = tile_assignment_dimensions(sharding)
         device_list = generate_device_list(sharding)::Union{Vector{Int32},Vector{Int64}}
         tile_assignment = permutedims(
-            reshape(device_list, Int64.(reverse(td))...), reverse(1:length(td))
+            reshape(device_list, map(Int64, reverse(td))...), reverse(1:length(td))
         )
     else
         error(lazy"Invalid sharding type: $(type)")
     end
 
     return CondensedOpSharding(
-        sharding, type, replicate_on_last_tile_dim(sharding), Int64.(tile_assignment)
+        sharding, type, replicate_on_last_tile_dim(sharding), map(Int64, tile_assignment)
     )
 end
 
@@ -229,7 +229,7 @@ function sharding_to_concrete_array_indices(
     sharding::CondensedOpSharding, shape::Dims{N}, logical_device_ids
 ) where {N}
     if sharding.type == OpShardingType.Replicated || sharding.type == OpShardingType.Maximal
-        return map(Returns(UnitRange.(1, shape)), logical_device_ids), false
+        return map(Returns(map(d -> 1:d, shape)), logical_device_ids), false
     elseif sharding.type == OpShardingType.Other
         partitions_raw, num_replicas = get_number_of_ways_dim_sharded(sharding)
         @assert length(partitions_raw) == length(shape)

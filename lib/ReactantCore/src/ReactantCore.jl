@@ -1016,8 +1016,9 @@ function trace_if(expr; store_last_line=nothing, depth=0, track_numbers)
 end
 
 function correct_maybe_bcast_call(fname)
-    startswith(string(fname), '.') || return false, fname, fname
-    return true, Symbol(string(fname)[2:end]), fname
+    s = String(string(fname))::String
+    startswith(s, '.') || return false, fname, fname
+    return true, Symbol(s[2:end]), fname
 end
 
 function trace_call(mod, call)

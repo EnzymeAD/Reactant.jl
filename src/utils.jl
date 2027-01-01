@@ -687,7 +687,7 @@ function rewrite_inst(inst, ir, interp, RT)
 end
 
 function safe_print(name, x)
-    return ccall(:jl_, Cvoid, (Any,), name * " " * string(x))
+    return ccall(:jl_, Cvoid, (Any,), string(name, " ", invokelatest(string, x)::String))
 end
 
 function safe_print2(name, x)
@@ -887,20 +887,23 @@ function Base.showerror(io::IO, ece::ReactantPrecompilationException)
 end
 
 function traced_mi(mi)
-    spec = mi.specTypes.parameters
-    ft = spec[1]
-    arg_types_param = spec[2:end]
-    f_is_function = false
-    kwargs = []
-    if ft === typeof(Core.kwcall) &&
-        length(arg_types_param) >= 2 &&
-        arg_types_param[1] <: NamedTuple
-        ft = arg_types_param[2]
-        kwt = arg_types_param[1]
-        arg_types_param = arg_types_param[3:end]
-        keys = kwt.parameters[1]::Tuple
-        kwargs = Any[(keys[i], fieldtype(kwt, i)) for i in eachindex(keys)]
-    end
+    spec = (Base.unwrap_unionall(mi.specTypes)::DataType).parameters::Core.SimpleVector
+    ft0 = spec[1]
+    arg_types0 = spec[2:end]
+    ft, arg_types_param, kwargs =
+        if ft0 === typeof(Core.kwcall) &&
+            length(arg_types0) >= 2 &&
+            arg_types0[1] <: NamedTuple
+            kwt = arg_types0[1]
+            keys = kwt.parameters[1]::Tuple
+            (
+                arg_types0[2],
+                arg_types0[3:end],
+                Any[(keys[i], fieldtype(kwt, i)) for i in eachindex(keys)],
+            )
+        else
+            (ft0, arg_types0, Any[])
+        end
 
     # `:compact => false` skips `Base.make_typealias`, which searches every loaded module
     # for an alias of each argument type and dominates tracing time for large types.

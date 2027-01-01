@@ -863,7 +863,7 @@ Base.@nospecializeinfer function compile_mlir!(
                 if haskey(padded_inputs, arg)
                     push!(input_arg_padded_idxs, i)
                     in_tys_padded[i] = MLIR.IR.TensorType(
-                        collect(Int, reverse(size(arg) .+ padded_inputs[arg])),
+                        collect(Int, reverse(map(+, size(arg), padded_inputs[arg]))),
                         MLIR.IR.Type(Reactant.unwrapped_eltype(arg)),
                     )
                 else
@@ -877,7 +877,7 @@ Base.@nospecializeinfer function compile_mlir!(
                 if haskey(padded_inputs, res)
                     push!(output_res_padded_idxs, i)
                     out_tys_padded[i] = MLIR.IR.TensorType(
-                        collect(Int, reverse(size(res) .+ padded_inputs[res])),
+                        collect(Int, reverse(map(+, size(res), padded_inputs[res]))),
                         MLIR.IR.Type(Reactant.unwrapped_eltype(res)),
                     )
                 else
@@ -925,7 +925,7 @@ Base.@nospecializeinfer function compile_mlir!(
 
                     block_arg = MLIR.IR.argument(fnbody, i)
                     unpad_op = Reactant.TracedUtils.unpad_val_op(
-                        block_arg, reverse(padding), reverse(size(arg) .+ padding)
+                        block_arg, reverse(padding), reverse(map(+, size(arg), padding))
                     )
 
                     call_args[i] = MLIR.IR.result(unpad_op, 1)
@@ -1204,7 +1204,7 @@ Base.@nospecializeinfer function compile_mlir!(
 
     # Add a `donated` attr to the function arguments. This doesn't affect XLA, but lets us
     # check which arguments were donated.
-    preserved_args_idx = last.(preserved_args)
+    preserved_args_idx = Int[last(p) for p in preserved_args]
     donated_args_mask = Vector{Bool}(undef, length(linear_args))
     for (i, arg) in enumerate(linear_args)
         if compile_options.donated_args == :auto
@@ -1245,21 +1245,15 @@ Base.@nospecializeinfer function compile_mlir!(
 
     if compile_options.assert_nonallocating
         if length(linear_args) - length(preserved_args_idx) != length(nresults)
-            str = sprint() do io
-                Base.show(IOContext(io, :debug => true), func3)
-            end
-            throw(
-                AssertionError(
-                    """length(preserved_args_idx) = $(length(preserved_args_idx))
-             donated = length(linear_args) - length(preserved_args_idx) = $(length(linear_args) - length(preserved_args_idx))
-                    length(nresults) = $(length(nresults))
-                    linear_args = $linear_args
-                    linear_results = $linear_results
-                    $(join((MLIR.IR.argument(fnbody, i) for i in 1:length(in_tys)), ", "))
-                    preserved_args = $(preserved_args_idx)
-                    $str
-                    """,
-                ),
+            invokelatest(
+                _throw_nonallocating_error,
+                func3,
+                fnbody,
+                linear_args,
+                linear_results,
+                in_tys,
+                preserved_args_idx,
+                nresults,
             )
         end
     end
@@ -1292,6 +1286,27 @@ Base.@nospecializeinfer function compile_mlir!(
         mlir_fn_res.global_device_ids,
         donated_args_mask,
         Reactant.TracedUtils.is_pure(func3),
+    )
+end
+
+@noinline function _throw_nonallocating_error(
+    func3, fnbody, linear_args, linear_results, in_tys, preserved_args_idx, nresults
+)
+    str = sprint() do io
+        Base.show(IOContext(io, :debug => true), func3)
+    end
+    throw(
+        AssertionError(
+            """length(preserved_args_idx) = $(length(preserved_args_idx))
+             donated = length(linear_args) - length(preserved_args_idx) = $(length(linear_args) - length(preserved_args_idx))
+            length(nresults) = $(length(nresults))
+            linear_args = $linear_args
+            linear_results = $linear_results
+            $(join((MLIR.IR.argument(fnbody, i) for i in 1:length(in_tys)), ", "))
+            preserved_args = $(preserved_args_idx)
+            $str
+            """,
+        ),
     )
 end
 
@@ -1527,7 +1542,7 @@ function compile(ctx, f, args; kwargs...)
         ))
     end
 
-    ndevices = mlir_fn_res.is_sharded ? length(mlir_fn_res.global_device_ids) : 1
+    ndevices = mlir_fn_res.is_sharded ? length(mlir_fn_res.global_device_ids)::Int : 1
 
     # generate Julia `Thunk` code
     flatten_arg_names, flatten_code, resharded_inputs = codegen_flatten!(
@@ -1612,7 +1627,9 @@ function compile(ctx, f, args; kwargs...)
     fname = if body in keys(__thunk_rev_body_cache)
         __thunk_rev_body_cache[body]
     else
-        fname2 = gensym(Symbol(Symbol(f), :_reactant))
+        u = Base.unwrap_unionall(f)
+        fn_sym = u isa Union{Function,DataType} ? nameof(u) : nameof(typeof(f))
+        fname2 = gensym(Symbol(fn_sym, :_reactant))
         __thunk_rev_body_cache[body] = fname2
         __thunk_fwd_body_cache[fname2] = body
         fname2

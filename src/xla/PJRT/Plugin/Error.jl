@@ -17,11 +17,19 @@ mutable struct Error
     const code::CAPI.PJRT_Error_Code
     const message::String
 
-    function Error(code::CAPI.PJRT_Error_Code, message)
+    function Error(code::CAPI.PJRT_Error_Code, message::String)
         return new(
             unsafe_convert(Ptr{CAPI.PJRT_Error_FunctionTable}, vtable_error), code, message
         )
     end
+end
+
+function Error(code::CAPI.PJRT_Error_Code, message::LazyString)
+    return Error(code, invokelatest(String, message)::String)
+end
+
+function Error(code::CAPI.PJRT_Error_Code, message)
+    return Error(code, String(message)::String)
 end
 
 # build an `Error` from the status fields of a C struct; the message is owned by C, so it's copied
