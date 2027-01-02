@@ -133,10 +133,12 @@ function _update_and_scale(x)
 end
 
 @static if isdefined(Core, :AtomicMemory) && isdefined(Core, :memoryrefmodify!)
-    const _atomic_memory_counter = AtomicMemory{Int}(undef, 1)
+    const _atomic_memory_ref = Core.memoryrefnew(AtomicMemory{Int}(undef, 1))
 
     function _update_memory_and_scale(x)
-        update = @atomic _atomic_memory_counter[1] _combine_counter 2
+        update = Core.memoryrefmodify!(
+            _atomic_memory_ref, _combine_counter, 2, :sequentially_consistent, true
+        )
         return x * update.second
     end
 end
@@ -166,9 +168,13 @@ end
     @static if isdefined(Core, :AtomicMemory) && isdefined(Core, :memoryrefmodify!)
         @testset "atomic memory update" begin
             for (initial, stored) in ((5, 7), (10, 12))
-                @atomic _atomic_memory_counter[1] = initial
+                Core.memoryrefset!(
+                    _atomic_memory_ref, initial, :sequentially_consistent, true
+                )
                 @test @jit(_update_memory_and_scale(x)) == 4.0 * stored
-                @test (@atomic _atomic_memory_counter[1]) == stored
+                @test Core.memoryrefget(
+                    _atomic_memory_ref, :sequentially_consistent, true
+                ) == stored
             end
         end
     end
