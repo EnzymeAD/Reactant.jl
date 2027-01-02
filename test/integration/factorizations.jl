@@ -196,6 +196,10 @@ end
 
         @test @jit(eigvals(A_ra)) ≈ values atol = 1e-4 rtol = 1e-2
         @test @jit(eigvals(A_ra')) ≈ eigvals(A') atol = 1e-4 rtol = 1e-2
+
+        f = x -> isposdef(eigen(x))
+        @test !Bool(@jit(f(A_ra))) # has complex eigenvalues
+        @test Bool(@jit(f(Reactant.to_rarray(Matrix(Diagonal(T.(1:5)))))))
     end
 
     @testset "Batched: $T" for T in (Float32, Float64, ComplexF32, ComplexF64)
@@ -266,6 +270,10 @@ end
 
         g = x -> eigvals(wrapper(x, uplo))
         @test @jit(g(A_ra)) ≈ values atol = 1e-4 rtol = 1e-2
+
+        h = x -> isposdef(eigen(wrapper(x, uplo)))
+        @test Bool(@jit(h(Reactant.to_rarray(A + 10I))))
+        @test !Bool(@jit(h(Reactant.to_rarray(A - 10I))))
     end
 
     @testset "Batched Ops.eig: $T" for T in (Float32, ComplexF32)

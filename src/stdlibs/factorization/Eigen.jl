@@ -23,6 +23,11 @@ Base.iterate(::BatchedEigen, ::Val{:done}) = nothing
 LinearAlgebra.eigvals(F::BatchedEigen) = F.values
 LinearAlgebra.eigvecs(F::BatchedEigen) = F.vectors
 
+# `&` instead of `&&`, because the operands are traced
+function LinearAlgebra.isposdef(F::BatchedEigen)
+    return all(λ -> isreal(λ) & (real(λ) > 0), F.values)
+end
+
 function overloaded_eigen(
     A::Union{
         Symmetric{<:TracedRNumber{<:Real}},
