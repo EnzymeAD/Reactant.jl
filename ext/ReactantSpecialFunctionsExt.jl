@@ -1,10 +1,17 @@
 module ReactantSpecialFunctionsExt
 
 using SpecialFunctions: SpecialFunctions
-using Reactant: Ops, Reactant, TracedRNumber, ReactantFloat, ReactantInt, ReactantFloatInt
+using Reactant:
+    Ops,
+    Reactant,
+    TracedRNumber,
+    ReactantFloat,
+    ReactantInt,
+    ReactantFloatInt,
+    ErrorFunctionImpls
 using Reactant.Ops: @opcall
 
-for fn in [:digamma, :erf, :erfc, (:loggamma, :lgamma), (:erfinv, :erf_inv)]
+for fn in [:digamma, (:loggamma, :lgamma)]
     (fns, fno) = fn isa Tuple ? fn : (fn, fn)
     @eval(function SpecialFunctions.$fns(x::TracedRNumber{<:ReactantFloatInt})
         return @opcall $fno(float(x))
@@ -73,32 +80,18 @@ end
 
 #utilities...
 
-function SpecialFunctions.erf(
-    x::TracedRNumber{T}, y::TracedRNumber{T}
-) where {T<:ReactantFloatInt}
-    return SpecialFunctions.erf(y) - SpecialFunctions.erf(x)
+for f in (:erf, :erfc, :erfinv, :erfcinv, :erfcx, :logerfc, :logerfcx)
+    @eval function SpecialFunctions.$f(x::TracedRNumber{<:ReactantFloatInt})
+        return ErrorFunctionImpls.$f(x)
+    end
 end
 
-function SpecialFunctions.erfcinv(x::TracedRNumber{T}) where {T<:ReactantFloatInt}
-    return SpecialFunctions.erfinv(one(x) - x)
-end
-
-function SpecialFunctions.logerf(
-    x::TracedRNumber{T}, y::TracedRNumber{T}
-) where {T<:ReactantFloatInt}
-    return log(SpecialFunctions.erf(x, y))
-end
-
-function SpecialFunctions.erfcx(x::TracedRNumber{<:ReactantFloatInt})
-    return exp(float(x^2)) * SpecialFunctions.erfc(x)
-end
-
-function SpecialFunctions.logerfc(x::TracedRNumber{<:ReactantFloatInt})
-    return log(SpecialFunctions.erfc(x))
-end
-
-function SpecialFunctions.logerfcx(x::TracedRNumber{<:ReactantFloatInt})
-    return log(SpecialFunctions.erfcx(x))
+for f in (:erf, :logerf)
+    @eval function SpecialFunctions.$f(
+        x::TracedRNumber{T}, y::TracedRNumber{T}
+    ) where {T<:ReactantFloatInt}
+        return ErrorFunctionImpls.$f(x, y)
+    end
 end
 
 #Unsupported complex

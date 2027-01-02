@@ -1,8 +1,7 @@
 module ReactantErrorFunctionsExt
 
 using ErrorFunctions: ErrorFunctions
-using Reactant: Reactant, TracedRNumber, ReactantFloatInt
-using Reactant.Ops: @opcall
+using Reactant: TracedRNumber, ReactantFloatInt, ErrorFunctionImpls
 
 # TODO: The following are not yet supported:
 # - ErrorFunctions.erfi
@@ -10,41 +9,18 @@ using Reactant.Ops: @opcall
 # - ErrorFunctions.faddeeva
 # - complex arguments, for any of the functions (erf, erfc, erfcx, erfi, dawson, faddeeva)
 
-# TODO: The formulas below for erfcinv, erfcx, logerfc, logerfcx, and the two-argument
-# functions are inaccurate, or give NaN or Inf, for more extreme arguments.
-
-for (fn, op) in ((:erf, :erf), (:erfc, :erfc), (:erfinv, :erf_inv))
-    @eval function ErrorFunctions.$fn(x::TracedRNumber{<:ReactantFloatInt})
-        return @opcall $op(float(x))
+for f in (:erf, :erfc, :erfinv, :erfcinv, :erfcx, :logerfc, :logerfcx)
+    @eval function ErrorFunctions.$f(x::TracedRNumber{<:ReactantFloatInt})
+        return ErrorFunctionImpls.$f(x)
     end
 end
 
-function ErrorFunctions.erfcinv(x::TracedRNumber{<:ReactantFloatInt})
-    return ErrorFunctions.erfinv(one(x) - x)
-end
-
-function ErrorFunctions.erfcx(x::TracedRNumber{<:ReactantFloatInt})
-    return exp(float(x^2)) * ErrorFunctions.erfc(x)
-end
-
-function ErrorFunctions.logerfc(x::TracedRNumber{<:ReactantFloatInt})
-    return log(ErrorFunctions.erfc(x))
-end
-
-function ErrorFunctions.logerfcx(x::TracedRNumber{<:ReactantFloatInt})
-    return log(ErrorFunctions.erfcx(x))
-end
-
-function ErrorFunctions.erf(
-    x::TracedRNumber{T}, y::TracedRNumber{T}
-) where {T<:ReactantFloatInt}
-    return ErrorFunctions.erf(y) - ErrorFunctions.erf(x)
-end
-
-function ErrorFunctions.logerf(
-    x::TracedRNumber{T}, y::TracedRNumber{T}
-) where {T<:ReactantFloatInt}
-    return log(ErrorFunctions.erf(x, y))
+for f in (:erf, :logerf)
+    @eval function ErrorFunctions.$f(
+        x::TracedRNumber{T}, y::TracedRNumber{T}
+    ) where {T<:ReactantFloatInt}
+        return ErrorFunctionImpls.$f(x, y)
+    end
 end
 
 end # module ReactantErrorFunctionsExt

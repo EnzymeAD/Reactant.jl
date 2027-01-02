@@ -304,6 +304,7 @@ include("Enums.jl")
 include("Tracing.jl")
 
 include("integration/MPI.jl")
+include("integration/ErrorFunctions.jl")
 
 include("compiler/Compiler.jl")
 
