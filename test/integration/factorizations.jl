@@ -200,6 +200,9 @@ end
         f = x -> isposdef(eigen(x))
         @test !Bool(@jit(f(A_ra))) # has complex eigenvalues
         @test Bool(@jit(f(Reactant.to_rarray(Matrix(Diagonal(T.(1:5)))))))
+
+        g = x -> inv(eigen(x))
+        @test @jit(g(A_ra)) ≈ inv(A) atol = 1e-4 rtol = 1e-2
     end
 
     @testset "Batched: $T" for T in (Float32, Float64, ComplexF32, ComplexF64)
@@ -213,12 +216,15 @@ end
         values, vectors = @jit eigen(A_ra)
         values, vectors = Array(values), Array(vectors)
         values_only = Array(@jit(eigvals(A_ra)))
+        f = x -> inv(eigen(x))
+        A_inv = Array(@jit(f(A_ra)))
 
         @testset for i in CartesianIndices((3, 2))
             λ, V = values[:, i], vectors[:, :, i]
             @test λ ≈ eigvals(A[:, :, i]) atol = 1e-4 rtol = 1e-2
             @test A[:, :, i] * V ≈ V * Diagonal(λ) atol = 1e-4 rtol = 1e-2
             @test values_only[:, i] ≈ λ atol = 1e-4 rtol = 1e-2
+            @test A_inv[:, :, i] ≈ inv(A[:, :, i]) atol = 1e-4 rtol = 1e-2
         end
     end
 
@@ -274,6 +280,9 @@ end
         h = x -> isposdef(eigen(wrapper(x, uplo)))
         @test Bool(@jit(h(Reactant.to_rarray(A + 10I))))
         @test !Bool(@jit(h(Reactant.to_rarray(A - 10I))))
+
+        k = x -> inv(eigen(wrapper(x, uplo)))
+        @test @jit(k(Reactant.to_rarray(A + 10I))) ≈ inv(H + 10I) atol = 1e-4 rtol = 1e-2
     end
 
     @testset "Batched Ops.eig: $T" for T in (Float32, ComplexF32)

@@ -28,6 +28,21 @@ function LinearAlgebra.isposdef(F::BatchedEigen)
     return all(λ -> isreal(λ) & (real(λ) > 0), F.values)
 end
 
+# inv(A) = V * inv(D) * inv(V)
+function Base.inv(F::BatchedEigen)
+    V = F.vectors
+    VDinv = V ./ reshape(F.values, 1, size(F.values)...)
+
+    # the eigenvalues are only real if the matrix is Hermitian, so `V` is unitary
+    unwrapped_eltype(F.values) <: Real && return VDinv * V'
+
+    # solve X * V = VDinv as V' * X' = VDinv', over the batch dimensions
+    perm = (2, 1, 3:ndims(V)...)
+    lu_Vt = overloaded_lu(@opcall(conj(permutedims(V, perm))), RowMaximum())
+    Xt = lu_Vt \ @opcall(conj(permutedims(VDinv, perm)))
+    return @opcall conj(permutedims(Xt, perm))
+end
+
 function overloaded_eigen(
     A::Union{
         Symmetric{<:TracedRNumber{<:Real}},
