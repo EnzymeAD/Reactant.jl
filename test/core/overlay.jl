@@ -114,3 +114,28 @@ end
         end
     end
 end
+
+_overlay_eligible(::String) = true
+Reactant.@reactant_overlay _overlay_eligible(::Int) = true
+_scale_if_applicable(x) = Core.applicable(_overlay_eligible, 1) ? 3x : 2x
+
+mutable struct OverlayCounter
+    @atomic value::Int
+end
+
+@noinline _combine_counter(x::Int, y::Int) = x + y
+Reactant.@reactant_overlay _combine_counter(x::Int, y::Int) = x - y
+
+function _update_and_scale(x)
+    counter = OverlayCounter(5)
+    update = @atomic counter.value _combine_counter 2
+    return x * update.second
+end
+
+@testset "native builtin dispatch" begin
+    x = ConcreteRNumber(4.0)
+    @test @jit(_scale_if_applicable(x)) == 8.0
+    @test @jit(_update_and_scale(x)) == 28.0
+    @test @jit((x -> _overlay_eligible(1) ? 3x : 2x)(x)) == 12.0
+    @test @jit((x -> x * _combine_counter(5, 2))(x)) == 12.0
+end

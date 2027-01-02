@@ -397,10 +397,12 @@ end
         end
     end
 
-    # Builtins other than `Core.invoke` do not need a native-interpreter handoff
-    # (`Core._apply_iterate` and callback-taking builtins dispatch back through
-    # `abstract_call`, while pure builtins need `sv`/`vtypes` for narrowing).
-    if f isa Core.Builtin && f !== Core.invoke
+    # Keep caller slot information for builtin narrowing and splats.
+    # Applicability and field-update callbacks use the native method table.
+    if f isa Core.Builtin &&
+        f !== Core.invoke &&
+        f !== Core.applicable &&
+        f !== Core.modifyfield!
         return _invoke_abstract_call_known(
             interp, f, arginfo::ArgInfo, si::StmtInfo, vtypes, sv, max_methods
         )
