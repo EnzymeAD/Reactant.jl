@@ -643,3 +643,68 @@ index_plain_mat_linear(idx) = @allowscalar reshape(collect(1.0:10.0), 2, 5)[idx]
     @test @jit(index_plain_mat_linear(Reactant.to_rarray([2, 4, 7]))) ≈ [2.0, 4.0, 7.0]
     @test @jit(index_plain_mat_linear(ConcreteRNumber(5))) ≈ 5.0
 end
+
+@testset "Bounds checking of concrete arrays" begin
+    v = Float32[1, 2, 3]
+    m = Float32[1 4; 2 5; 3 6]
+    v_ra = Reactant.to_rarray(v)
+    m_ra = Reactant.to_rarray(m)
+
+    @testset "scalar getindex" begin
+        @allowscalar begin
+            @test_throws BoundsError v_ra[0]
+            @test_throws BoundsError v_ra[4]
+            @test_throws BoundsError v_ra[CartesianIndex(4)]
+            # in bounds as a linear index, but not as a cartesian one
+            @test_throws BoundsError m_ra[4, 1]
+            @test_throws BoundsError m_ra[1, 3]
+            @test_throws BoundsError m_ra[7]
+
+            @test v_ra[3] == 3
+            @test m_ra[3, 2] == 6
+            @test m_ra[5] == 5
+        end
+    end
+
+    @testset "scalar setindex!" begin
+        @allowscalar begin
+            @test_throws BoundsError v_ra[0] = 9
+            @test_throws BoundsError v_ra[4] = 9
+            @test_throws BoundsError v_ra[CartesianIndex(4)] = 9
+            @test_throws BoundsError m_ra[4, 1] = 9
+            @test_throws BoundsError m_ra[1, 3] = 9
+            @test_throws BoundsError m_ra[7] = 9
+            @test_throws BoundsError m_ra[2, 2, 2] = 9
+        end
+        @test Array(v_ra) == v
+        @test Array(m_ra) == m
+
+        y_ra = Reactant.to_rarray(m)
+        @allowscalar begin
+            y_ra[3, 1] = 7
+            y_ra[5] = 8
+            y_ra[1, 2, 1] = 9
+        end
+        @test Array(y_ra) == Float32[1 9; 2 8; 7 6]
+    end
+
+    @testset "non-scalar getindex" begin
+        @test_throws BoundsError v_ra[2:5]
+        @test_throws BoundsError v_ra[[1, 9]]
+        @test_throws BoundsError m_ra[:, 3]
+        @test_throws BoundsError m_ra[[1, 9], :]
+
+        @test Array(v_ra[2:3]) == v[2:3]
+        @test Array(m_ra[:, 2]) == m[:, 2]
+        @test Array(m_ra[[3, 1], :]) == m[[3, 1], :]
+        @test Array(m_ra[[true, false, true], :]) == m[[true, false, true], :]
+        # the values of device indices are not checked
+        @test Array(v_ra[Reactant.to_rarray([3, 1])]) == v[[3, 1]]
+    end
+
+    @testset "zero-dimensional" begin
+        z_ra = Reactant.to_rarray(fill(1.0f0))
+        @allowscalar z_ra[] = 3
+        @test @allowscalar(z_ra[]) == 3
+    end
+end
