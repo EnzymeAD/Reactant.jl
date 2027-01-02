@@ -37,6 +37,16 @@ function __init__()
             (BLAS.@blasfunc(dgetrf_), :enzymexla_lapack_dgetrf_),
             (BLAS.@blasfunc(cgetrf_), :enzymexla_lapack_cgetrf_),
             (BLAS.@blasfunc(zgetrf_), :enzymexla_lapack_zgetrf_),
+            # General eigendecomposition
+            (BLAS.@blasfunc(sgeev_), :enzymexla_lapack_sgeev_),
+            (BLAS.@blasfunc(dgeev_), :enzymexla_lapack_dgeev_),
+            (BLAS.@blasfunc(cgeev_), :enzymexla_lapack_cgeev_),
+            (BLAS.@blasfunc(zgeev_), :enzymexla_lapack_zgeev_),
+            # Symmetric / Hermitian eigendecomposition
+            (BLAS.@blasfunc(ssyevd_), :enzymexla_lapack_ssyevd_),
+            (BLAS.@blasfunc(dsyevd_), :enzymexla_lapack_dsyevd_),
+            (BLAS.@blasfunc(cheevd_), :enzymexla_lapack_cheevd_),
+            (BLAS.@blasfunc(zheevd_), :enzymexla_lapack_zheevd_),
             # SVD QR Iteration
             (BLAS.@blasfunc(sgesvd_), :enzymexla_lapack_sgesvd_),
             (BLAS.@blasfunc(dgesvd_), :enzymexla_lapack_dgesvd_),

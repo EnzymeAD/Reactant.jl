@@ -374,6 +374,23 @@ for (jlop, rop) in ((:svd, :overloaded_svd),)
     end
 end
 
+for (jlop, rop) in (
+    (:eigen, :overloaded_eigen),
+    (:eigen!, :overloaded_eigen),
+    (:eigvals, :overloaded_eigvals),
+    (:eigvals!, :overloaded_eigvals),
+)
+    @eval begin
+        @reactant_overlay function LinearAlgebra.$(jlop)(x::AbstractArray; kwargs...)
+            if use_overlayed_version(x)
+                return call_with_native(TracedLinearAlgebra.$(rop), x; kwargs...)
+            else
+                return call_with_native(LinearAlgebra.$(jlop), x; kwargs...)
+            end
+        end
+    end
+end
+
 @reactant_overlay function LinearAlgebra.dot(x::AbstractArray, y::AbstractArray)
     if use_overlayed_version(x) || use_overlayed_version(y)
         return call_with_native(TracedLinearAlgebra.overloaded_dot, x, y)

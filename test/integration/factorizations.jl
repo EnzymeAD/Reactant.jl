@@ -178,6 +178,111 @@ end
     end
 end
 
+@testset "General Eigendecomposition" begin
+    @testset "$T" for T in (Float32, Float64, ComplexF32, ComplexF64)
+        RunningOnTPU && continue
+
+        # not symmetric, with both real and complex eigenvalues if `T` is real
+        A = Reactant.TestUtils.construct_test_array(T, 5, 5)
+        A = A - 2 * transpose(A) + Diagonal(T.(1:5))
+        A_ra = Reactant.to_rarray(A)
+
+        values, vectors = @jit eigen(A_ra)
+        values, vectors = Array(values), Array(vectors)
+        @test eltype(values) == eltype(vectors) == complex(T)
+        @test values ≈ eigvals(A) atol = 1e-4 rtol = 1e-2
+        @test A * vectors ≈ vectors * Diagonal(values) atol = 1e-4 rtol = 1e-2
+        @test all(≈(1), sqrt.(sum(abs2, vectors; dims=1)))
+
+        @test @jit(eigvals(A_ra)) ≈ values atol = 1e-4 rtol = 1e-2
+        @test @jit(eigvals(A_ra')) ≈ eigvals(A') atol = 1e-4 rtol = 1e-2
+    end
+
+    @testset "Batched: $T" for T in (Float32, Float64, ComplexF32, ComplexF64)
+        RunningOnTPU && continue
+
+        M = Reactant.TestUtils.construct_test_array(T, 5, 5)
+        M = M - 2 * transpose(M) + Diagonal(T.(1:5))
+        A = stack(i -> i .* M, reshape(1:6, 3, 2))
+        A_ra = Reactant.to_rarray(A)
+
+        values, vectors = @jit eigen(A_ra)
+        values, vectors = Array(values), Array(vectors)
+        values_only = Array(@jit(eigvals(A_ra)))
+
+        @testset for i in CartesianIndices((3, 2))
+            λ, V = values[:, i], vectors[:, :, i]
+            @test λ ≈ eigvals(A[:, :, i]) atol = 1e-4 rtol = 1e-2
+            @test A[:, :, i] * V ≈ V * Diagonal(λ) atol = 1e-4 rtol = 1e-2
+            @test values_only[:, i] ≈ λ atol = 1e-4 rtol = 1e-2
+        end
+    end
+
+    @testset "$wrapper keeps the eigenvalues on the diagonal" for wrapper in (
+        Diagonal, UpperTriangular, LowerTriangular
+    )
+        A = Reactant.TestUtils.construct_test_array(Float32, 5, 5)
+        @test @jit(eigvals(wrapper(Reactant.to_rarray(A)))) ≈ diag(A)
+    end
+
+    @testset "Batched Ops.eig: $T" for T in (Float32, ComplexF32)
+        RunningOnTPU && continue
+
+        M = Reactant.TestUtils.construct_test_array(T, 5, 5)
+        M = M - 2 * transpose(M) + Diagonal(T.(1:5))
+        A = stack(i -> i .* M, 1:3; dims=1)
+        values, left, right, info = @jit Reactant.Ops.eig(Reactant.to_rarray(A))
+        values, left, right = Array(values), Array(left), Array(right)
+        @test all(iszero, Array(info))
+        @testset for i in 1:3
+            D = Diagonal(values[i, :])
+            U, V = left[i, :, :], right[i, :, :]
+            @test A[i, :, :] * V ≈ V * D atol = 1e-4 rtol = 1e-2
+            @test U' * A[i, :, :] ≈ D * U' atol = 1e-4 rtol = 1e-2
+        end
+    end
+end
+
+@testset "Symmetric / Hermitian Eigendecomposition" begin
+    @testset "$T $wrapper $uplo" for T in (Float32, Float64, ComplexF32, ComplexF64),
+        wrapper in (Symmetric, Hermitian),
+        uplo in (:U, :L)
+
+        (T == ComplexF64 || T == Float64) && RunningOnTPU && continue
+        T <: Complex && wrapper === Symmetric && continue
+
+        # not symmetric, so that reading the wrong triangle is an error
+        A = Reactant.TestUtils.construct_test_array(T, 5, 5)
+        A_ra = Reactant.to_rarray(A)
+        H = Matrix(wrapper(A, uplo))
+
+        f = x -> eigen(wrapper(x, uplo))
+        values, vectors = @jit f(A_ra)
+        values, vectors = Array(values), Array(vectors)
+        @test eltype(values) == real(T)
+        @test values ≈ eigvals(wrapper(A, uplo)) atol = 1e-4 rtol = 1e-2
+        @test H * vectors ≈ vectors * Diagonal(values) atol = 1e-4 rtol = 1e-2
+        @test vectors' * vectors ≈ I atol = 1e-4 rtol = 1e-2
+
+        g = x -> eigvals(wrapper(x, uplo))
+        @test @jit(g(A_ra)) ≈ values atol = 1e-4 rtol = 1e-2
+    end
+
+    @testset "Batched Ops.eig: $T" for T in (Float32, ComplexF32)
+        A = Reactant.TestUtils.construct_test_array(T, 3, 5, 5)
+        values, _, vectors, info = @jit Reactant.Ops.eig(
+            Reactant.to_rarray(A); hermitian=true, uplo='U'
+        )
+        values, vectors = Array(values), Array(vectors)
+        @test all(iszero, Array(info))
+        @test all(1:3) do i
+            H = Matrix(Hermitian(A[i, :, :], :U))
+            V = vectors[i, :, :]
+            isapprox(H * V, V * Diagonal(values[i, :]); atol=1e-4, rtol=1e-2)
+        end
+    end
+end
+
 function get_svd_algorithms(backend::String, size=nothing)
     backend = lowercase(backend)
     algorithms = ["DEFAULT"]

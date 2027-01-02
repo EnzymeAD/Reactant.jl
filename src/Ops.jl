@@ -4204,6 +4204,73 @@ end
 end
 
 """
+    eig(
+        x::TracedRArray{T,N},
+        ::Type{iT}=Int32;
+        hermitian::Bool=false,
+        uplo::Union{Char,Nothing}=nothing,
+        location=mlir_stacktrace("eig", @__FILE__, @__LINE__)
+    ) where {T,iT,N}
+
+Compute the eigendecomposition of the square matrix `x` and return the eigenvalues, the left
+eigenvectors, the right eigenvectors, and `info`.
+
+The last two dimensions of `x` are the matrix dimensions. The results are complex and the
+eigenvalues are in no particular order, unless `hermitian` is `true`.
+
+If `hermitian` is `true`, `x` must be Hermitian (symmetric if real). The eigenvalues are then
+real and in ascending order, and the eigenvectors have the element type of `x`. `uplo`
+selects the only triangle of `x` that is read, and is only valid in this case.
+"""
+@noinline function eig(
+    x::TracedRArray{T,N},
+    (::Type{iT})=Int32;
+    hermitian::Bool=false,
+    uplo::Union{Char,Nothing}=nothing,
+    location=mlir_stacktrace("eig", @__FILE__, @__LINE__),
+) where {T,iT,N}
+    @assert N >= 2
+    @assert size(x, N - 1) == size(x, N) "`x` must be square"
+    @assert hermitian || isnothing(uplo) "`uplo` is only valid if `hermitian` is set"
+
+    values_size = size(x)[1:(end - 1)]
+    info_size = size(x)[1:(end - 2)]
+
+    # a real matrix can have complex eigenvalues
+    Tvalues = hermitian ? Base.real(T) : Base.complex(T)
+    Tvectors = hermitian ? T : Base.complex(T)
+
+    if !isnothing(uplo)
+        uplo = MLIR.API.enzymexlaLapackUploAttrGet(
+            MLIR.IR.current_context(), LAPACK_UPLO_MAP[uplo]
+        )
+    end
+
+    eig_op = enzymexla.linalg_eig(
+        Reactant.TracedUtils.get_mlir_data(x);
+        eigenvalues=mlir_type(TracedRArray{Tvalues,N - 1}, values_size),
+        left_eigenvectors=mlir_type(TracedRArray{Tvectors,N}, size(x)),
+        right_eigenvectors=mlir_type(TracedRArray{Tvectors,N}, size(x)),
+        info=mlir_type(TracedRArray{iT,N - 2}, info_size),
+        hermitian=hermitian ? MLIR.IR.UnitAttribute() : nothing,
+        uplo,
+        location,
+    )
+
+    values = TracedRArray{Tvalues,N - 1}((), MLIR.IR.result(eig_op, 1), values_size)
+    left = TracedRArray{Tvectors,N}((), MLIR.IR.result(eig_op, 2), size(x))
+    right = TracedRArray{Tvectors,N}((), MLIR.IR.result(eig_op, 3), size(x))
+
+    if N == 2
+        info = TracedRNumber{iT}((), MLIR.IR.result(eig_op, 4))
+    else
+        info = TracedRArray{iT,N - 2}((), MLIR.IR.result(eig_op, 4), info_size)
+    end
+
+    return values, left, right, info
+end
+
+"""
     tridiagonal_solve(
         dl::TracedRArray{T,N},
         d::TracedRArray{T,N},
