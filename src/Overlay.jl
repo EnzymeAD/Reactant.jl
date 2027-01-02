@@ -314,6 +314,31 @@ end
     end
 end
 
+@reactant_overlay function Base._getindex(
+    style::IndexStyle, V::SubArray{T,N}, I::Vararg{Union{Int,TracedRNumber{<:Integer}},N}
+) where {T,N}
+    if use_overlayed_version(I)
+        @boundscheck checkbounds(V, I...)
+        pidxs = call_with_reactant(Base.reindex, V.indices, I)
+        return @inbounds call_with_reactant(Base.getindex, V.parent, pidxs...)
+    else
+        return call_with_native(Base._getindex, style, V, I...)
+    end
+end
+
+@reactant_overlay function Base._setindex!(
+    style::IndexStyle, V::SubArray{T,N}, x, I::Vararg{Union{Int,TracedRNumber{<:Integer}},N}
+) where {T,N}
+    if use_overlayed_version(I)
+        @boundscheck checkbounds(V, I...)
+        pidxs = call_with_reactant(Base.reindex, V.indices, I)
+        @inbounds call_with_reactant(Base.setindex!, V.parent, x, pidxs...)
+        return V
+    else
+        return call_with_native(Base._setindex!, style, V, x, I...)
+    end
+end
+
 # LinearAlgebra
 ## Various factorizations
 ## TODO(#2258): specialize for `cholesky!` --> cholcopy

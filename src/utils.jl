@@ -183,6 +183,10 @@ end
 # Defined in KernelAbstractions Ext
 function ka_with_reactant end
 
+# Adapt adaptor used to lower traced kernel arguments (defined here so extensions such as
+# `ReactantStructArraysExt` can specialize `Adapt.adapt_structure` without depending on CUDA)
+struct ReactantKernelAdaptor end
+
 """
     Reactant.REDUB_ARGUMENTS_NAME
 

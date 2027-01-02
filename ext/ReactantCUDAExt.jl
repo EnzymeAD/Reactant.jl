@@ -3,6 +3,7 @@ module ReactantCUDAExt
 using BFloat16s: BFloat16
 using Reactant:
     Reactant,
+    ReactantKernelAdaptor,
     TracedRArray,
     AnyConcretePJRTArray,
     MLIR,
@@ -551,8 +552,8 @@ This API can only be used on devices with compute capability 3.5 or higher.
 !!! warning
     Experimental API. Subject to change without deprecation.
 """
-struct Const{T,N,AS} <: DenseArray{T,N}
-    a::CuTracedArray{T,N,AS}
+struct Const{T,N,AS,Size} <: DenseArray{T,N}
+    a::CuTracedArray{T,N,AS,Size}
 end
 Base.Experimental.Const(A::CuTracedArray) = Const(A)
 
@@ -612,7 +613,26 @@ end
     return CuTracedArray{T,N,A,osize}(reinterpret(Core.LLVMPtr{T,A}, a.ptr))
 end
 
-struct ReactantKernelAdaptor end
+# Zero-byte isbits device representation for arrays of singleton types (e.g. `Array{Nothing}`),
+# which have no StableHLO tensor representation and require no device storage.
+struct CuSingletonArray{T,N,Size} <: AbstractArray{T,N} end
+
+Base.size(::CuSingletonArray{<:Any,<:Any,Size}) where {Size} = Size
+Base.IndexStyle(::Type{<:CuSingletonArray}) = Base.IndexLinear()
+Adapt.parent_type(T::Type{<:CuSingletonArray}) = T
+
+Base.@propagate_inbounds function Base.getindex(A::CuSingletonArray{T}, i::Int) where {T}
+    @boundscheck checkbounds(A, i)
+    return T.instance
+end
+
+Base.@propagate_inbounds function Base.setindex!(
+    A::CuSingletonArray{T}, v, i::Int
+) where {T}
+    @boundscheck checkbounds(A, i)
+    convert(T, v)
+    return A
+end
 
 function Adapt.adapt_storage(to::ReactantKernelAdaptor, p::CUDA.CuPtr)
     return error("Cannot convert CuPtr argument of Reactant Kernel")
@@ -620,7 +640,10 @@ end
 function Adapt.adapt_storage(ka::ReactantKernelAdaptor, xs::DenseCuArray)
     return Adapt.adapt_storage(ka, Array(xs))
 end
-function Adapt.adapt_storage(ka::ReactantKernelAdaptor, xs::Array)
+function Adapt.adapt_storage(ka::ReactantKernelAdaptor, xs::Array{T,N}) where {T,N}
+    if Base.issingletontype(T)
+        return CuSingletonArray{T,N,size(xs)}()
+    end
     return Adapt.adapt_storage(ka, @opcall(constant(xs)))
 end
 function Adapt.adapt_structure(

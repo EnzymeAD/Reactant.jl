@@ -71,7 +71,7 @@ end
 end
 
 @inline function traced_getfield(@nospecialize(obj::AbstractArray{T}), field) where {T}
-    (isbitstype(T) || ancestor(obj) isa RArray || obj isa AbstractRange) &&
+    (isbitstype(T) || ancestor(obj) !== obj || obj isa RArray || obj isa AbstractRange) &&
         return Base.getfield(obj, field)
     return Base.getindex(obj, field)
 end
@@ -89,8 +89,7 @@ end
 @inline function traced_setfield!(
     @nospecialize(obj::AbstractArray{T}), field, val, path
 ) where {T}
-    ancestor_obj = ancestor(obj)
-    (isbitstype(T) || ancestor_obj isa RArray) &&
+    (isbitstype(T) || ancestor(obj) !== obj || obj isa RArray) &&
         return setfield_carray!(obj, field, val, path)
     return Base.setindex!(obj, val, field)
 end
