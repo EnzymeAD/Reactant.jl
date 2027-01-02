@@ -14,6 +14,7 @@ const BatchedAdjointFactorization{T} =
     LinearAlgebra.AdjointFactorization{T,<:BatchedFactorization{T}} where {T}
 
 include("Cholesky.jl")
+include("Eigen.jl")
 include("LU.jl")
 include("SVD.jl")
 

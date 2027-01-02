@@ -518,6 +518,65 @@ function math_cosc(
 end
 
 """
+`linalg_eig`
+
+This operation computes the eigenvalues W, the left eigenvectors U and the
+right eigenvectors V of a square matrix A of shape [..., n, n], such that
+U^H * A = diag(W) * U^H and A * V = V * diag(W).
+
+`hermitian` states that A is Hermitian, or symmetric if A is real. The
+results are unspecified if that is not the case. It determines the element
+types of the results:
+
+- If set, `eigenvalues` is real and the eigenvectors have the element type
+  of `input`. The eigenvalues are in ascending order, the eigenvectors are
+  orthonormal and U = V, such that A = V * diag(W) * V^H.
+- Otherwise, all of them are complex, because a real matrix can have complex
+  eigenvalues. The eigenvalues are in no particular order and the
+  eigenvectors have unit norm.
+
+`uplo` is only valid if `hermitian` is set. `U` or `L` selects the triangle
+of `input` that defines A; the other triangle is not read and can hold any
+values. If it is `F` or not set, `input` must hold all of A.
+
+`eigenvalues` has shape [..., n]. The columns of `left_eigenvectors` and
+`right_eigenvectors` are the eigenvectors. `info` has shape [...] and is
+non-zero for the matrices whose decomposition failed.
+
+WARNING If `hermitian` is not set, `left_eigenvectors` can be inaccurate on
+CUDA, where they are computed by inverting V. See `enzymexla.lapack.geev`.
+"""
+function linalg_eig(
+    input::Value;
+    eigenvalues::IR.Type,
+    left_eigenvectors::IR.Type,
+    right_eigenvectors::IR.Type,
+    info::IR.Type,
+    hermitian=nothing,
+    uplo=nothing,
+    location=Location(),
+)
+    op_ty_results = IR.Type[eigenvalues, left_eigenvectors, right_eigenvectors, info]
+    operands = Value[input,]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[]
+    !isnothing(hermitian) && push!(attributes, NamedAttribute("hermitian", hermitian))
+    !isnothing(uplo) && push!(attributes, NamedAttribute("uplo", uplo))
+
+    return create_operation(
+        "enzymexla.linalg.eig",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=op_ty_results,
+        result_inference=false,
+    )
+end
+
+"""
 `math_elu`
 
 Exponential linear unit:
@@ -814,6 +873,74 @@ function blas_gemm(
 
     return create_operation(
         "enzymexla.blas.gemm",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=op_ty_results,
+        result_inference=false,
+    )
+end
+
+"""
+`lapack_geev`
+
+This operation is modeled after LAPACK\'s *GEEV routines. It computes the
+eigenvalues W, the left eigenvectors U and the right eigenvectors V of a
+square matrix A of shape [..., n, n], such that U^H * A = diag(W) * U^H and
+A * V = V * diag(W).
+
+The results are complex for any A. For a real A, LAPACK returns the real and
+imaginary parts of the eigenvalues separately and packs each conjugate pair
+of eigenvectors into two real columns; this operation returns them unpacked.
+
+`eigenvalues` has shape [..., n], in no particular order. The columns of
+`left_eigenvectors` and `right_eigenvectors` are the eigenvectors, with unit
+norm; their contents are unspecified if `compute_left_eigenvectors` or
+`compute_right_eigenvectors`, respectively, is false. `info` has shape [...]
+and is non-zero for the matrices whose decomposition failed.
+
+**Numerical accuracy of the left eigenvectors on CUDA:** cuSOLVER only
+computes V, so this operation is lowered to U = inv(V)^H, with the columns
+scaled to unit norm. This is a possible source of numerical errors:
+
+- The error in U grows with the condition number of V, which is large if A
+  is far from normal or has close eigenvalues.
+- If A is defective, V is singular up to rounding and U can lose most of its
+  accuracy.
+- `info` does not report this loss of accuracy.
+
+If this matters, compute the right eigenvectors of A^H instead, which are
+the left eigenvectors of A. Their eigenvalues are conj(W), but can be in a
+different order. The other results, and the CPU backend, are not affected.
+"""
+function lapack_geev(
+    input::Value;
+    eigenvalues::IR.Type,
+    left_eigenvectors::IR.Type,
+    right_eigenvectors::IR.Type,
+    info::IR.Type,
+    compute_left_eigenvectors=nothing,
+    compute_right_eigenvectors=nothing,
+    location=Location(),
+)
+    op_ty_results = IR.Type[eigenvalues, left_eigenvectors, right_eigenvectors, info]
+    operands = Value[input,]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[]
+    !isnothing(compute_left_eigenvectors) && push!(
+        attributes,
+        NamedAttribute("compute_left_eigenvectors", compute_left_eigenvectors),
+    )
+    !isnothing(compute_right_eigenvectors) && push!(
+        attributes,
+        NamedAttribute("compute_right_eigenvectors", compute_right_eigenvectors),
+    )
+
+    return create_operation(
+        "enzymexla.lapack.geev",
         location;
         operands,
         owned_regions,
@@ -1213,6 +1340,42 @@ function special_hankelh2x(
         attributes,
         results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
         result_inference=(length(op_ty_results) == 0 ? true : false),
+    )
+end
+
+"""
+`lapack_heevd`
+
+This operation is modeled after LAPACK\'s *HEEVD routines. It is the complex
+counterpart of `enzymexla.lapack.syevd`: it decomposes a Hermitian matrix A
+as A = V * diag(W) * V^H, where the eigenvalues W are real.
+"""
+function lapack_heevd(
+    input::Value;
+    eigenvalues::IR.Type,
+    eigenvectors::IR.Type,
+    info::IR.Type,
+    uplo,
+    compute_eigenvectors=nothing,
+    location=Location(),
+)
+    op_ty_results = IR.Type[eigenvalues, eigenvectors, info]
+    operands = Value[input,]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[NamedAttribute("uplo", uplo),]
+    !isnothing(compute_eigenvectors) &&
+        push!(attributes, NamedAttribute("compute_eigenvectors", compute_eigenvectors))
+
+    return create_operation(
+        "enzymexla.lapack.heevd",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=op_ty_results,
+        result_inference=false,
     )
 end
 
@@ -2513,6 +2676,48 @@ function subindex(source::Value, index::Value; result::IR.Type, location=Locatio
 
     return create_operation(
         "enzymexla.subindex",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=op_ty_results,
+        result_inference=false,
+    )
+end
+
+"""
+`lapack_syevd`
+
+This operation is modeled after LAPACK\'s *SYEVD routines. It decomposes a
+symmetric matrix A of shape [..., n, n] as A = V * diag(W) * V^T.
+
+`eigenvalues` has shape [..., n], in ascending order. The columns of
+`eigenvectors` are the orthonormal eigenvectors; its contents are
+unspecified if `compute_eigenvectors` is false. `info` has shape [...] and
+is non-zero for the matrices whose decomposition failed.
+
+Only the triangle of `input` selected by `uplo` is read.
+"""
+function lapack_syevd(
+    input::Value;
+    eigenvalues::IR.Type,
+    eigenvectors::IR.Type,
+    info::IR.Type,
+    uplo,
+    compute_eigenvectors=nothing,
+    location=Location(),
+)
+    op_ty_results = IR.Type[eigenvalues, eigenvectors, info]
+    operands = Value[input,]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[NamedAttribute("uplo", uplo),]
+    !isnothing(compute_eigenvectors) &&
+        push!(attributes, NamedAttribute("compute_eigenvectors", compute_eigenvectors))
+
+    return create_operation(
+        "enzymexla.lapack.syevd",
         location;
         operands,
         owned_regions,
