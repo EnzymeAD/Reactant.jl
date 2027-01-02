@@ -518,6 +518,49 @@ function math_cosc(
 end
 
 """
+`linalg_eigh`
+
+This operation decomposes a symmetric (Hermitian if complex) matrix A of
+shape [..., n, n] as A = V * diag(W) * V^H, where the eigenvalues W are
+real.
+
+`eigenvalues` has shape [..., n], in ascending order. The columns of
+`eigenvectors` are the orthonormal eigenvectors; its contents are
+unspecified if `compute_eigenvectors` is false. `info` has shape [...] and
+is non-zero for the matrices whose decomposition failed.
+
+Only the triangle of `input` selected by `uplo` is read.
+"""
+function linalg_eigh(
+    input::Value;
+    eigenvalues::IR.Type,
+    eigenvectors::IR.Type,
+    info::IR.Type,
+    uplo,
+    compute_eigenvectors=nothing,
+    location=Location(),
+)
+    op_ty_results = IR.Type[eigenvalues, eigenvectors, info]
+    operands = Value[input,]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[NamedAttribute("uplo", uplo),]
+    !isnothing(compute_eigenvectors) &&
+        push!(attributes, NamedAttribute("compute_eigenvectors", compute_eigenvectors))
+
+    return create_operation(
+        "enzymexla.linalg.eigh",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=op_ty_results,
+        result_inference=false,
+    )
+end
+
+"""
 `math_elu`
 
 Exponential linear unit:
@@ -1144,8 +1187,13 @@ end
 `lapack_gtsv`
 
 This operation is modeled after LAPACK\'s *GTSV routines. Unlike LAPACK,
-all three diagonals have the same length m as the system: dl[0] and
-du[m-1] are ignored.
+where the off-diagonals have length m-1, all three diagonals have the same
+length m as the system: dl[0] and du[m-1] are ignored.
+
+This is the layout of `linalg.tridiagonal_solve` and of the GPU solvers
+(gtsv2), where dl[i], d[i] and du[i] are the coefficients of equation i. In
+LAPACK, dl[i] belongs to equation i+1 instead, so the CPU lowering passes a
+pointer to dl[1].
 
 `dl`, `d` and `du` have shape [..., m] and `B` has shape [..., m, nrhs].
 `info` has shape [...] and is non-zero for the systems that could not be
@@ -1213,6 +1261,42 @@ function special_hankelh2x(
         attributes,
         results=(length(op_ty_results) == 0 ? nothing : op_ty_results),
         result_inference=(length(op_ty_results) == 0 ? true : false),
+    )
+end
+
+"""
+`lapack_heevd`
+
+This operation is modeled after LAPACK\'s *HEEVD routines. It is the complex
+counterpart of `enzymexla.lapack.syevd`: it decomposes a Hermitian matrix A
+as A = V * diag(W) * V^H, where the eigenvalues W are real.
+"""
+function lapack_heevd(
+    input::Value;
+    eigenvalues::IR.Type,
+    eigenvectors::IR.Type,
+    info::IR.Type,
+    uplo,
+    compute_eigenvectors=nothing,
+    location=Location(),
+)
+    op_ty_results = IR.Type[eigenvalues, eigenvectors, info]
+    operands = Value[input,]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[NamedAttribute("uplo", uplo),]
+    !isnothing(compute_eigenvectors) &&
+        push!(attributes, NamedAttribute("compute_eigenvectors", compute_eigenvectors))
+
+    return create_operation(
+        "enzymexla.lapack.heevd",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=op_ty_results,
+        result_inference=false,
     )
 end
 
@@ -2220,18 +2304,24 @@ reflections. Mathematically, it decomposes A into the product of an
 orthogonal (unitary if complex) matrix Q and an upper triangular matrix R,
 such that A = QR.
 
-If A has size m x n and m > n, Q is an m x n isometric matrix. If m < n, R
-will be a m x n trapezoidal matrix.
+If A has shape [..., m, n] and k = min(m, n):
+- When `full = false` (default, thin/reduced QR), Q has shape [..., m, k]
+  and R has shape [..., k, n].
+- When `full = true` (full/complete QR), Q has shape [..., m, m] and R has
+  shape [..., m, n].
 
 This operation is modeled after the mathematical formulation of the QR
 factorization, and not after LAPACK\'s compact formats.
 """
-function linalg_qr(input::Value; Q::IR.Type, R::IR.Type, info::IR.Type, location=Location())
+function linalg_qr(
+    input::Value; Q::IR.Type, R::IR.Type, info::IR.Type, full=nothing, location=Location()
+)
     op_ty_results = IR.Type[Q, R, info]
     operands = Value[input,]
     owned_regions = Region[]
     successors = Block[]
     attributes = NamedAttribute[]
+    !isnothing(full) && push!(attributes, NamedAttribute("full", full))
 
     return create_operation(
         "enzymexla.linalg.qr",
@@ -2513,6 +2603,48 @@ function subindex(source::Value, index::Value; result::IR.Type, location=Locatio
 
     return create_operation(
         "enzymexla.subindex",
+        location;
+        operands,
+        owned_regions,
+        successors,
+        attributes,
+        results=op_ty_results,
+        result_inference=false,
+    )
+end
+
+"""
+`lapack_syevd`
+
+This operation is modeled after LAPACK\'s *SYEVD routines. It decomposes a
+symmetric matrix A of shape [..., n, n] as A = V * diag(W) * V^T.
+
+`eigenvalues` has shape [..., n], in ascending order. The columns of
+`eigenvectors` are the orthonormal eigenvectors; its contents are
+unspecified if `compute_eigenvectors` is false. `info` has shape [...] and
+is non-zero for the matrices whose decomposition failed.
+
+Only the triangle of `input` selected by `uplo` is read.
+"""
+function lapack_syevd(
+    input::Value;
+    eigenvalues::IR.Type,
+    eigenvectors::IR.Type,
+    info::IR.Type,
+    uplo,
+    compute_eigenvectors=nothing,
+    location=Location(),
+)
+    op_ty_results = IR.Type[eigenvalues, eigenvectors, info]
+    operands = Value[input,]
+    owned_regions = Region[]
+    successors = Block[]
+    attributes = NamedAttribute[NamedAttribute("uplo", uplo),]
+    !isnothing(compute_eigenvectors) &&
+        push!(attributes, NamedAttribute("compute_eigenvectors", compute_eigenvectors))
+
+    return create_operation(
+        "enzymexla.lapack.syevd",
         location;
         operands,
         owned_regions,
