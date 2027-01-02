@@ -178,6 +178,81 @@ end
     end
 end
 
+@testset "QR Factorization" begin
+    @testset "Un-batched: $T $m x $n" for T in (Float32, Float64, ComplexF32, ComplexF64),
+        (m, n) in ((4, 4), (6, 4), (4, 6))
+
+        (T == ComplexF64 || T == Float64) && RunningOnTPU && continue
+
+        # `construct_test_array` is rank-deficient, for which the factors are not unique
+        A = Reactant.TestUtils.construct_test_array(T, m, n) + 10 * Matrix{T}(I, m, n)
+        Q, R = qr(A)
+        Q_ra, R_ra = @jit qr(Reactant.to_rarray(A))
+
+        @test Q_ra ≈ Matrix(Q) atol = 1e-4 rtol = 1e-2
+        @test R_ra ≈ R atol = 1e-4 rtol = 1e-2
+    end
+
+    @testset "Batched: $T" for T in (Float32, Float64, ComplexF32, ComplexF64)
+        (T == ComplexF64 || T == Float64) && RunningOnTPU && continue
+
+        A =
+            Reactant.TestUtils.construct_test_array(T, 6, 4, 3, 2) .+
+            10 * Matrix{T}(I, 6, 4)
+        Q_ra, R_ra = @jit qr(Reactant.to_rarray(A))
+        Q_ra, R_ra = Array(Q_ra), Array(R_ra)
+
+        @testset for i in CartesianIndices((3, 2))
+            Q, R = qr(A[:, :, i])
+            @test Q_ra[:, :, i] ≈ Matrix(Q) atol = 1e-4 rtol = 1e-2
+            @test R_ra[:, :, i] ≈ R atol = 1e-4 rtol = 1e-2
+        end
+    end
+end
+
+@testset "QR solve" begin
+    @testset "Un-batched: $T $m x $n" for T in (Float32, Float64, ComplexF32, ComplexF64),
+        (m, n) in ((4, 4), (6, 4), (4, 6))
+
+        (T == ComplexF64 || T == Float64) && RunningOnTPU && continue
+
+        A = Reactant.TestUtils.construct_test_array(T, m, n) + 10 * Matrix{T}(I, m, n)
+        A_ra = Reactant.to_rarray(A)
+
+        @testset "size(b) = $(size(b))" for b in (
+            Reactant.TestUtils.construct_test_array(T, m),
+            Reactant.TestUtils.construct_test_array(T, m, 3),
+        )
+            x = Array(@jit(solve_with_fact(qr, A_ra, Reactant.to_rarray(b))))
+            if m >= n
+                @test x ≈ qr(A) \ b atol = 1e-4 rtol = 1e-2
+            else
+                # underdetermined, so the solution is not unique
+                @test A * x ≈ b atol = 1e-4 rtol = 1e-2
+            end
+        end
+    end
+
+    @testset "Batched: $T" for T in (Float32, Float64, ComplexF32, ComplexF64)
+        (T == ComplexF64 || T == Float64) && RunningOnTPU && continue
+
+        A =
+            Reactant.TestUtils.construct_test_array(T, 6, 4, 3, 2) .+
+            10 * Matrix{T}(I, 6, 4)
+        A_ra = Reactant.to_rarray(A)
+        b = Reactant.TestUtils.construct_test_array(T, 6, 3, 2)
+        B = Reactant.TestUtils.construct_test_array(T, 6, 5, 3, 2)
+
+        x = Array(@jit(solve_with_fact(qr, A_ra, Reactant.to_rarray(b))))
+        X = Array(@jit(solve_with_fact(qr, A_ra, Reactant.to_rarray(B))))
+
+        @testset for i in CartesianIndices((3, 2))
+            @test x[:, i] ≈ qr(A[:, :, i]) \ b[:, i] atol = 1e-4 rtol = 1e-2
+            @test X[:, :, i] ≈ qr(A[:, :, i]) \ B[:, :, i] atol = 1e-4 rtol = 1e-2
+        end
+    end
+end
+
 function get_svd_algorithms(backend::String, size=nothing)
     backend = lowercase(backend)
     algorithms = ["DEFAULT"]
