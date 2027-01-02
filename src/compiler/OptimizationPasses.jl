@@ -517,6 +517,55 @@ function export_sdy_to_stablehlo!(mod::MLIR.IR.Module, name::AbstractString)
     return nothing
 end
 
+# Gives each use of a `tensor.empty` in `op` its own buffer from XLA's `AllocateBuffer`, a
+# custom call whose output XLA's GPU backend allocates and leaves alone. Equal `tensor.empty`s
+# are merged on the way here, and XLA copies a buffer for every kernel that writes to it but
+# is not its only user. The labels keep XLA from merging the buffers again.
+function allocate_uninitialized!(op::MLIR.IR.Operation, count::Base.RefValue{Int}=Ref(0))
+    for region in op, block in region, nested in collect(block)
+        if MLIR.IR.name(nested) != "tensor.empty"
+            allocate_uninitialized!(nested, count)
+            continue
+        end
+        MLIR.IR.noperands(nested) == 0 || continue # dynamic shape
+        result = MLIR.IR.result(nested)
+        use = MLIR.IR.first_use(result)
+        while !isnothing(use)
+            user = MLIR.IR.owner(use)
+            index = MLIR.IR.operandindex(use) + 1
+            use = MLIR.IR.next(use)
+            buffer = MLIR.IR.create_operation_common(
+                "stablehlo.custom_call",
+                MLIR.IR.location(nested);
+                results=[MLIR.IR.type(result)],
+                attributes=[
+                    MLIR.IR.NamedAttribute("call_target_name", "AllocateBuffer"),
+                    MLIR.IR.NamedAttribute("has_side_effect", false),
+                    MLIR.IR.NamedAttribute("api_version", Int32(1)),
+                    MLIR.IR.NamedAttribute(
+                        "backend_config", "uninitialized_$(count[] += 1)"
+                    ),
+                ],
+            )
+            MLIR.IR.insert_before!(MLIR.IR.block(user), user, buffer)
+            MLIR.IR.setoperand!(user, index, MLIR.IR.result(buffer))
+        end
+        MLIR.IR.dispose(nested)
+    end
+    return nothing
+end
+
+# Lowers the `tensor.empty`s that `similar` leaves in `mod`: to uninitialized buffers on
+# CUDA, to zeros elsewhere.
+function lower_uninitialized!(mod::MLIR.IR.Module, backend::String)
+    if backend == "cuda"
+        allocate_uninitialized!(MLIR.IR.Operation(mod))
+    else
+        run_pass_pipeline!(mod, "tensor-empty-raise", "tensor_empty_raise")
+    end
+    return nothing
+end
+
 function get_stablehlo_to_hlo_passes(; stablehlo_to_mhlo::Bool=true)
     passes = (
         "func.func(stablehlo-ext-chlo-recompose-ops)",
