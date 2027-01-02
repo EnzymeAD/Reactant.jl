@@ -1,4 +1,4 @@
-using SpecialFunctions, Reactant
+using SpecialFunctions, ErrorFunctions, Reactant
 
 const RunningOnTPU = Reactant.XLA.platform_name(Reactant.XLA.default_backend()) == "tpu"
 
@@ -51,65 +51,62 @@ end
     )
 end
 
-@testset "erf" begin
-    @test SpecialFunctions.erf(0.5) ≈ @jit(SpecialFunctions.erf(ConcreteRNumber(0.5)))
-    @test SpecialFunctions.erf(Int32(2)) ≈
-        @jit(SpecialFunctions.erf(ConcreteRNumber(Int32(2)))) atol = 1e-5 rtol = 1e-3
-end
+@testset "$M" for M in (SpecialFunctions, ErrorFunctions)
+    @testset "erf" begin
+        @test M.erf(0.5) ≈ @jit(M.erf(ConcreteRNumber(0.5)))
+        @test M.erf(Int32(2)) ≈ @jit(M.erf(ConcreteRNumber(Int32(2)))) atol = 1e-5 rtol =
+            1e-3
+    end
 
-@testset "erf with 2 arguments" begin
-    @test SpecialFunctions.erf(0.5, 0.6) ≈
-        @jit(SpecialFunctions.erf(ConcreteRNumber(0.5), ConcreteRNumber(0.6)))
-    @test SpecialFunctions.erf(Int32(2), Int32(4)) ≈
-        @jit(SpecialFunctions.erf(ConcreteRNumber(Int32(2)), ConcreteRNumber(Int32(4)))) atol =
-        1e-5 rtol = 1e-3
-end
+    @testset "erf with 2 arguments" begin
+        @test M.erf(0.5, 0.6) ≈ @jit(M.erf(ConcreteRNumber(0.5), ConcreteRNumber(0.6)))
+        @test M.erf(Int32(2), Int32(4)) ≈
+            @jit(M.erf(ConcreteRNumber(Int32(2)), ConcreteRNumber(Int32(4)))) atol = 1e-5 rtol =
+            1e-3
+    end
 
-@testset "erfinv" begin
-    @test SpecialFunctions.erfinv(0.5) ≈ @jit(SpecialFunctions.erfinv(ConcreteRNumber(0.5)))
-    @test SpecialFunctions.erfinv(Int32(0)) ≈
-        @jit(SpecialFunctions.erfinv(ConcreteRNumber(Int32(0)))) atol = 1e-5 rtol = 1e-3
-end
+    @testset "erfinv" begin
+        @test M.erfinv(0.5) ≈ @jit(M.erfinv(ConcreteRNumber(0.5)))
+        @test M.erfinv(Int32(0)) ≈ @jit(M.erfinv(ConcreteRNumber(Int32(0)))) atol = 1e-5 rtol =
+            1e-3
+    end
 
-@testset "erfc" begin
-    @test SpecialFunctions.erfc(0.5) ≈ @jit(SpecialFunctions.erfc(ConcreteRNumber(0.5)))
-    @test SpecialFunctions.erfc(Int32(2)) ≈
-        @jit(SpecialFunctions.erfc(ConcreteRNumber(Int32(2)))) atol = 1e-5 rtol = 1e-3
-end
+    @testset "erfc" begin
+        @test M.erfc(0.5) ≈ @jit(M.erfc(ConcreteRNumber(0.5)))
+        @test M.erfc(Int32(2)) ≈ @jit(M.erfc(ConcreteRNumber(Int32(2)))) atol = 1e-5 rtol =
+            1e-3
+    end
 
-@testset "erfcinv" begin
-    @test SpecialFunctions.erfcinv(0.5) ≈
-        @jit(SpecialFunctions.erfcinv(ConcreteRNumber(0.5)))
-    @test SpecialFunctions.erfcinv(Int32(1)) ≈
-        @jit(SpecialFunctions.erfcinv(ConcreteRNumber(Int32(1)))) atol = 1e-5 rtol = 1e-3
-end
+    @testset "erfcinv" begin
+        @test M.erfcinv(0.5) ≈ @jit(M.erfcinv(ConcreteRNumber(0.5)))
+        @test M.erfcinv(Int32(1)) ≈ @jit(M.erfcinv(ConcreteRNumber(Int32(1)))) atol = 1e-5 rtol =
+            1e-3
+    end
 
-@testset "logerf" begin
-    @test SpecialFunctions.logerf(0.5, 0.6) ≈
-        @jit(SpecialFunctions.logerf(ConcreteRNumber(0.5), ConcreteRNumber(0.6)))
-    @test SpecialFunctions.logerf(Int32(2), Int32(4)) ≈ @jit(
-        SpecialFunctions.logerf(ConcreteRNumber(Int32(2)), ConcreteRNumber(Int32(4)))
-    ) atol = 1e-5 rtol = 1e-3
-end
+    @testset "logerf" begin
+        @test M.logerf(0.5, 0.6) ≈
+            @jit(M.logerf(ConcreteRNumber(0.5), ConcreteRNumber(0.6)))
+        @test M.logerf(Int32(2), Int32(4)) ≈
+            @jit(M.logerf(ConcreteRNumber(Int32(2)), ConcreteRNumber(Int32(4)))) atol = 1e-5 rtol =
+            1e-3
+    end
 
-@testset "erfcx" begin
-    @test SpecialFunctions.erfcx(0.5) ≈ @jit(SpecialFunctions.erfcx(ConcreteRNumber(0.5)))
-    @test SpecialFunctions.erfcx(Int32(2)) ≈
-        @jit(SpecialFunctions.erfcx(ConcreteRNumber(Int32(2)))) atol = 1e-5 rtol = 1e-3
-end
+    @testset "erfcx" begin
+        @test M.erfcx(0.5) ≈ @jit(M.erfcx(ConcreteRNumber(0.5)))
+        @test M.erfcx(Int32(2)) ≈ @jit(M.erfcx(ConcreteRNumber(Int32(2)))) atol = 1e-5 rtol =
+            1e-3
+    end
 
-@testset "logerfc" begin
-    @test SpecialFunctions.logerfc(0.5) ≈
-        @jit(SpecialFunctions.logerfc(ConcreteRNumber(0.5)))
-    @test SpecialFunctions.logerfc(Int32(2)) ≈
-        @jit(SpecialFunctions.logerfc(ConcreteRNumber(Int32(2))))
-end
+    @testset "logerfc" begin
+        @test M.logerfc(0.5) ≈ @jit(M.logerfc(ConcreteRNumber(0.5)))
+        @test M.logerfc(Int32(2)) ≈ @jit(M.logerfc(ConcreteRNumber(Int32(2))))
+    end
 
-@testset "logerfcx" begin
-    @test SpecialFunctions.logerfcx(0.5) ≈
-        @jit(SpecialFunctions.logerfcx(ConcreteRNumber(0.5)))
-    @test SpecialFunctions.logerfcx(Int32(2)) ≈
-        @jit(SpecialFunctions.logerfcx(ConcreteRNumber(Int32(2)))) atol = 1e-5 rtol = 1e-3
+    @testset "logerfcx" begin
+        @test M.logerfcx(0.5) ≈ @jit(M.logerfcx(ConcreteRNumber(0.5)))
+        @test M.logerfcx(Int32(2)) ≈ @jit(M.logerfcx(ConcreteRNumber(Int32(2)))) atol = 1e-5 rtol =
+            1e-3
+    end
 end
 
 @testset "loggamma1p" begin
