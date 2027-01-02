@@ -12,7 +12,8 @@ const AUTOTUNE_CACHE_ENABLED = Ref(false)
 
 function __init__()
     persistent_cache_enabled = load_preference(Reactant, "persistent_cache_enabled", true)
-    persistent_cache_directory = load_preference(Reactant, "persistent_cache_directory", "")
+    persistent_cache_directory =
+        String(load_preference(Reactant, "persistent_cache_directory", ""))::String
 
     if persistent_cache_enabled
         if isempty(persistent_cache_directory)

@@ -489,13 +489,13 @@ end
 
 function scalar_index_to_cartesian(idx::T, sz::NTuple{N,Int}) where {T<:Number,N}
     idx = idx - 1
-    idxs = (idx % T(sz[1]),)
+    idxs = (idx % T(sz[1]) + 1,)
     idx = idx ÷ T(sz[1])
     for i in 2:N
-        idxs = (idxs..., idx % T(sz[i]))
+        idxs = (idxs..., idx % T(sz[i]) + 1)
         idx = idx ÷ T(sz[i])
     end
-    return idxs .+ 1
+    return idxs
 end
 
 function getindex_cartesian(a::TracedRArray{T,N}, index::CartesianIndex{N}) where {T,N}

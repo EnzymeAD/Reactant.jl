@@ -279,7 +279,7 @@ mutable struct CompiledMlirFnResult{F,TR,Re,Rt,LA,LR,PA,CR,M,MA,RS,GD,DA}
     f::F
     traced_result::TR
     result::Re
-    seen_args::OrderedIdDict
+    seen_args::OrderedIdDict{Any,Any}
     ret::Rt
     linear_args::Vector{LA}
     skipped_args::Vector{LA}
@@ -1361,7 +1361,7 @@ function elem_apply(f, args::Vararg{Any,Nargs}) where {Nargs}
     fnwrap = mlir_fn_res.fnwrapped
     func2 = mlir_fn_res.f
     (; result, linear_args, linear_results) = mlir_fn_res
-    seen_args = mlir_fn_res.seen_args::OrderedIdDict
+    seen_args = mlir_fn_res.seen_args::OrderedIdDict{Any,Any}
 
     invmap = IdDict()
     for (k, v) in seen_args

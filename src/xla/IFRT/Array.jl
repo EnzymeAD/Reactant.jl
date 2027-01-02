@@ -183,6 +183,11 @@ function XLA.buffer_on_cpu(::Array)
     return error("IFRT.Array does not support `XLA.buffer_on_cpu`")
 end
 
+@inline function _ref_host_ptr(data::Base.RefValue{T}) where {T}
+    @assert Base.allocatedinline(T)
+    return pointer_from_objref(data)
+end
+
 function XLA.to_host(buffer::Array, data, reactant_sharding)
     reactant_sharding = Reactant.Sharding.unwrap_shardinfo(reactant_sharding)
 
@@ -195,8 +200,9 @@ function XLA.to_host(buffer::Array, data, reactant_sharding)
         @assert size(data) == data_buffer_shape LazyString(
             "Expected data to be of size ", size(data), ", got ", data_buffer_shape
         )
-        GC.@preserve data_buffer begin
-            MLIR.API.ifrt_array_copy_to_host_buffer(data_buffer.buffer, data)
+        GC.@preserve data_buffer data begin
+            ptr = data isa Base.RefValue ? _ref_host_ptr(data) : data
+            MLIR.API.ifrt_array_copy_to_host_buffer(data_buffer.buffer, ptr)
         end
         return data
     end

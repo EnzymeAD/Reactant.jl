@@ -422,7 +422,7 @@ to_host_buffer!(::Ptr, ::Buffer)
     if dst_size < src_size
         throw(
             invalid_argument(
-                "passed a host buffer of $dst_size bytes when $src_size bytes at least are required",
+                lazy"passed a host buffer of $dst_size bytes when $src_size bytes at least are required",
             ),
         )
     end
@@ -434,7 +434,9 @@ to_host_buffer!(::Ptr, ::Buffer)
         host_layout = MemoryLayout(c_host_layout)
         buffer_layout = memory_layout(buffer)::MemoryLayout
         host_layout == buffer_layout || throw(
-            unimplemented("relayout from $buffer_layout to $host_layout is not supported"),
+            unimplemented(
+                lazy"relayout from $buffer_layout to $host_layout is not supported"
+            ),
         )
     end
 

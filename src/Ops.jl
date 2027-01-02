@@ -768,7 +768,7 @@ end
     @assert length(x) == prod(dims)
 
     # HLO reshape semantics collapse the opposite way
-    res1 = transpose(x, Int64[N:-1:1...])
+    res1 = transpose(x, collect(Int64, (N::Int):-1:1))
     restype = mlir_type(TracedRArray{T,length(dims)}, collect(Int64, Base.reverse(dims)))
     res = MLIR.IR.result(
         stablehlo.reshape(
@@ -778,7 +778,7 @@ end
     result = TracedRArray{T,length(dims)}((), res, collect(Int64, Base.reverse(dims)))
     # NOTE this last `transpose` is required for consistency with Julia's column-major order
     # do not remove, as it will be optimized away by the compiler
-    return transpose(result, Int64[length(dims):-1:1...])
+    return transpose(result, collect(Int64, length(dims):-1:1))
 end
 
 @noinline function get_dimension_size(
@@ -844,7 +844,11 @@ end
     interior=Base.fill(0, N),
     location=mlir_stacktrace("pad", @__FILE__, @__LINE__),
 ) where {T,N}
-    rsize = size(x) .+ low .+ high .+ max.(size(x) .- 1, 0) .* interior
+    sx = size(x)
+    rsize = Int[
+        sx[i] + Int(low[i]) + Int(high[i]) + max(sx[i] - 1, 0) * Int(interior[i]) for
+        i in 1:(N::Int)
+    ]
     res = MLIR.IR.result(
         stablehlo.pad(
             Reactant.TracedUtils.get_mlir_data(x),
@@ -3834,7 +3838,7 @@ end
     fn::F;
     location=mlir_stacktrace("reduce", @__FILE__, @__LINE__),
 ) where {F}
-    @assert allequal(size.(xs)) "All input arrays must have the same size."
+    @assert allequal(size(x) for x in xs) "All input arrays must have the same size."
 
     reduced_shape = Tuple(deleteat!(collect(Int64, size(xs[1])), dimensions))
 
@@ -3846,7 +3850,7 @@ end
                 TracedRArray{unwrapped_eltype(x),length(reduced_shape)}, reduced_shape
             ) for x in xs
         ],
-        dimensions=MLIR.IR.Attribute(dimensions .- 1),
+        dimensions=MLIR.IR.Attribute(Int[d - 1 for d in dimensions]),
         body=_construct_reduce_function(fn, [unwrapped_eltype(x) for x in xs]...),
         location,
     )

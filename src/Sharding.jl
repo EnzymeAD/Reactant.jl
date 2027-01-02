@@ -69,7 +69,7 @@ struct Mesh{D,ID<:AbstractVector{Int}}
                    `Reactant.set_default_backend(\"cpu\")`." maxlog = 1
         end
         return new{D,typeof(logical_device_ids)}(
-            sorted_device_ids, logical_device_ids, Symbol.(axis_names), axis_sizes
+            sorted_device_ids, logical_device_ids, map(Symbol, axis_names), axis_sizes
         )
     end
 
@@ -714,7 +714,17 @@ function sharding_to_array_slices(
                 condensed_op_sharding, size_x, sharding.mesh.logical_device_ids
             )
 
-            @assert !needs_padding "This shouldn't happen. Open an issue on Reactant.jl.\nInput shape: $(size_x).\nOriginal Sharding: $(string(hlo_sharding.hlo_sharding)).\nNew sharding: $(string(new_hlo_sharding)).\nArray Slices: $(device_to_array_slices)."
+            @assert !needs_padding LazyString(
+                "This shouldn't happen. Open an issue on Reactant.jl.\nInput shape: ",
+                size_x,
+                ".\nOriginal Sharding: ",
+                hlo_sharding.hlo_sharding,
+                ".\nNew sharding: ",
+                new_hlo_sharding,
+                ".\nArray Slices: ",
+                device_to_array_slices,
+                ".",
+            )
         finally
             Reactant.Compiler.deactivate_sdycache!(sdycache)
             MLIR.IR.deactivate(ctx)
@@ -906,6 +916,18 @@ struct HloSharding{D,PS,M<:Mesh} <: AbstractSharding
         return new{length(is_closed),typeof(parent_sharding),M}(
             hlo_sharding, parent_sharding, mesh, is_closed, priority
         )
+    end
+end
+
+# Concrete `getproperty` methods with static `fieldnames` so property reads on
+# non-concrete parametric sharding types constant-fold instead of widening to
+# `Union{FieldType, typeof(sharding)}`.
+@inline Base.getproperty(sharding::NoSharding, ::Symbol) = sharding
+for S in (NamedSharding, DimsSharding, Replicated, HloSharding)
+    fnames = fieldnames(S)
+    @eval @inline function Base.getproperty(sharding::$S, name::Symbol)
+        name ∈ $fnames && return getfield(sharding, name)
+        return sharding
     end
 end
 
