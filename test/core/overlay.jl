@@ -132,10 +132,54 @@ function _update_and_scale(x)
     return x * update.second
 end
 
+@static if isdefined(Core, :AtomicMemory) && isdefined(Core, :memoryrefmodify!)
+    const _atomic_memory_counter = AtomicMemory{Int}(undef, 1)
+
+    function _update_memory_and_scale(x)
+        update = @atomic _atomic_memory_counter[1] _combine_counter 2
+        return x * update.second
+    end
+end
+
+@static if isdefined(Core, :modifyglobal!)
+    global _atomic_global_counter::Int = 0
+
+    function _update_global_and_scale(x)
+        update = Core.modifyglobal!(
+            @__MODULE__,
+            :_atomic_global_counter,
+            _combine_counter,
+            2,
+            :sequentially_consistent,
+        )
+        return x * update.second
+    end
+end
+
 @testset "native builtin dispatch" begin
     x = ConcreteRNumber(4.0)
     @test @jit(_scale_if_applicable(x)) == 8.0
     @test @jit(_update_and_scale(x)) == 28.0
     @test @jit((x -> _overlay_eligible(1) ? 3x : 2x)(x)) == 12.0
     @test @jit((x -> x * _combine_counter(5, 2))(x)) == 12.0
+
+    @static if isdefined(Core, :AtomicMemory) && isdefined(Core, :memoryrefmodify!)
+        @testset "atomic memory update" begin
+            for (initial, stored) in ((5, 7), (10, 12))
+                @atomic _atomic_memory_counter[1] = initial
+                @test @jit(_update_memory_and_scale(x)) == 4.0 * stored
+                @test (@atomic _atomic_memory_counter[1]) == stored
+            end
+        end
+    end
+
+    @static if isdefined(Core, :modifyglobal!)
+        @testset "atomic global update" begin
+            for (initial, stored) in ((5, 7), (10, 12))
+                global _atomic_global_counter = initial
+                @test @jit(_update_global_and_scale(x)) == 4.0 * stored
+                @test _atomic_global_counter == stored
+            end
+        end
+    end
 end

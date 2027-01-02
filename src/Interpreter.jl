@@ -397,12 +397,16 @@ end
         end
     end
 
-    # Keep caller slot information for builtin narrowing and splats.
-    # Applicability and field-update callbacks use the native method table.
-    if f isa Core.Builtin &&
-        f !== Core.invoke &&
-        f !== Core.applicable &&
-        f !== Core.modifyfield!
+    # Keep the caller frame for Julia's local slot refinements. Splats use the
+    # ordinary rewrite path below, and callback builtins use native inference.
+    if f === Core.ifelse ||
+        f === Core.getfield ||
+        f === Core.isa ||
+        f === (===) ||
+        f === Core.Intrinsics.not_int ||
+        f === Core.isdefined ||
+        f === Core.typeassert ||
+        f === Core.setfield!
         return _invoke_abstract_call_known(
             interp, f, arginfo::ArgInfo, si::StmtInfo, vtypes, sv, max_methods
         )
