@@ -1139,12 +1139,13 @@ function _lower_constgv_relocations!(
     return Core.svec(globals_vals...), reloc_gvs
 end
 
+# Julia 1.14 reports type-valued arguments as Core.TypeEgal singletons (`<: Type`, not `DataType`).
 function call_llvm_generator(
     world::UInt,
     source,
     self,
     ::Type{typeof(call_with_reactant)},
-    @nospecialize(args::Tuple{Vararg{DataType}})
+    @nospecialize(args::Tuple{Vararg{Type}})
 )
     RT = nothing
     ensure_return_type = false
