@@ -11,11 +11,12 @@ using Reactant:
     ErrorFunctionImpls
 using Reactant.Ops: @opcall
 
-for fn in [:digamma, (:loggamma, :lgamma)]
-    (fns, fno) = fn isa Tuple ? fn : (fn, fn)
-    @eval(function SpecialFunctions.$fns(x::TracedRNumber{<:ReactantFloatInt})
-        return @opcall $fno(float(x))
-    end)
+function SpecialFunctions.digamma(x::TracedRNumber{<:ReactantFloatInt})
+    return @opcall digamma(float(x))
+end
+
+function SpecialFunctions.loggamma(x::TracedRNumber{<:ReactantFloatInt})
+    return @opcall lgamma(float(x))
 end
 
 function SpecialFunctions.gamma(x::TracedRNumber{<:ReactantFloat})
